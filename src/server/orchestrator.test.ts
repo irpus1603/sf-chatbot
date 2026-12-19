@@ -124,4 +124,63 @@ describe('answerQuestion', () => {
       expect(out).not.toContain(bad);
     }
   });
+
+  it('a turn with run_report and final_answer runs others first, then answers', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('final_answer', final()), tc('run_report', { report_id: RID }))]);
+    expect((await h.run()).at(-1)?.type).toBe('answer');
+  });
+
+  it('an 18-char id in final_answer matches the 15-char run id', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_id: `${RID}XYZ` })))]);
+    expect((await h.run()).at(-1)?.type).toBe('answer');
+  });
+
+  it('a later successful run replaces an earlier one', async () => {
+    const second: GroupedResult = { ...result, grandTotal: { [AMT]: 5e9 } };
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final()))]);
+    let runs = 0;
+    h.dispatch.mockImplementation(async (_c, _x, name) =>
+      name === 'run_report' ? { ok: true, data: ++runs === 1 ? result : second }
+        : name === 'list_reports' ? list : { ok: true, data: info });
+    const last = (await h.run()).at(-1);
+    expect(last?.type === 'answer' && last.answer.text).toBe('Total is Rp 5B.');
+  });
+
+  it('SESSION_EXPIRED stops immediately', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('list_reports'))],
+      { run_report: { ok: false, code: 'SESSION_EXPIRED', message: 'x' } });
+    const ev = await h.run();
+    expect(ev.at(-1)).toEqual({ type: 'error', code: 'SESSION_EXPIRED' });
+    expect(h.llm.complete).toHaveBeenCalledTimes(2);
+    expect(h.dispatch).toHaveBeenCalledTimes(2);
+  });
+
+  it('SF_UNAVAILABLE then the turn cap gives SF_UNAVAILABLE', async () => {
+    const h = harness(Array.from({ length: 6 }, () => turn(tc('list_reports'))),
+      { list_reports: { ok: false, code: 'SF_UNAVAILABLE', message: 'x' } });
+    expect((await h.run()).at(-1)).toEqual({ type: 'error', code: 'SF_UNAVAILABLE' });
+  });
+
+  it('a successful run clears an earlier failure', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_id: 'NONE' })))]);
+    let calls = 0;
+    h.dispatch.mockImplementation(async (_c, _x, name) =>
+      name === 'list_reports' ? (calls++ ? list : { ok: false, code: 'NO_ACCESS', message: 'x' })
+        : name === 'run_report' ? { ok: true, data: result } : { ok: true, data: info });
+    expect((await h.run()).at(-1)).toMatchObject({ code: 'NO_MATCH' });
+  });
+
+  it('logs only allowed filter fields, answered and ABORTED on early close', async () => {
+    const h = harness([turn(tc('list_reports')),
+      turn(tc('run_report', { report_id: RID, filters: [{ field: 'SEGMENT', operator: 'equals', value: 'v' }, { field: 'Free text', operator: 'equals', value: 'v' }] })),
+      turn(tc('final_answer', final()))]);
+    await h.run();
+    expect(h.lines[0]).toContain('"filters":[{"field":"SEGMENT","operator":"equals"}]');
+    expect(h.lines[0]).toContain('"answered":true');
+    const h2 = harness([turn(tc('list_reports'))]);
+    const gen = answerQuestion({ cfg, ctx, llm: h2.llm, dispatch: h2.dispatch, locale: 'en', logger: { info: (o) => void h2.lines.push(JSON.stringify(o)) } }, 'q');
+    await gen.next();
+    await gen.return(undefined);
+    expect(h2.lines[0]).toContain('"code":"ABORTED"');
+  });
 });

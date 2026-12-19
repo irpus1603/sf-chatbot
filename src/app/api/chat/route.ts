@@ -26,17 +26,30 @@ export async function POST(req: NextRequest) {
   }
 
   const { question, locale } = parsed.data;
-  const events = answerQuestion({ cfg, ctx, llm: getProvider(cfg), dispatch: dispatchTool, locale }, question);
+  let events: AsyncGenerator<ChatEvent>;
+  try {
+    events = answerQuestion({ cfg, ctx, llm: getProvider(cfg), dispatch: dispatchTool, locale }, question);
+  } catch {
+    return NextResponse.json({ code: 'LLM_ERROR' }, { status: 500 });
+  }
   const enc = new TextEncoder();
   const line = (e: ChatEvent) => enc.encode(`${JSON.stringify(e)}\n`);
+  let closed = false;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       try {
-        for await (const e of events) controller.enqueue(line(e));
+        for await (const e of events) {
+          if (closed) return;
+          controller.enqueue(line(e));
+        }
       } catch {
-        controller.enqueue(line({ type: 'error', code: 'LLM_ERROR' }));
+        if (!closed) controller.enqueue(line({ type: 'error', code: 'LLM_ERROR' }));
       }
-      controller.close();
+      if (!closed) { closed = true; controller.close(); }
+    },
+    async cancel() {
+      closed = true;
+      await events.return(undefined);
     },
   });
   return new Response(stream, { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } });
