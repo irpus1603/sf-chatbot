@@ -8,7 +8,10 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "eval": "tsx --env-file-if-exists=.env scripts/eval-llm.ts"
+    "eval": "tsx --env-file-if-exists=.env scripts/eval-llm.ts",
+    "cert:lan": "bash scripts/make-lan-cert.sh",
+    "start:lan": "next build && node --env-file-if-exists=.env server.mjs",
+    "serve:lan": "node --env-file-if-exists=.env server.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",

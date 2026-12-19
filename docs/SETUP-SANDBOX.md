@@ -8,7 +8,11 @@ Use an External Client App (preferred) or a Connected App. Setup, then App Manag
 
 1. Name it "AI Chatbot Leadership" and set a contact email.
 2. Turn on OAuth settings.
-3. Callback URL: `http://localhost:3000/api/auth/callback`. For a hosted pilot, add that host's `/api/auth/callback` URL as well and use the same value for `SF_CALLBACK_URL`.
+3. Callback URLs, one per line:
+   - `http://localhost:3000/api/auth/callback` (developer machine);
+   - `https://<LAN IP>:3000/api/auth/callback` when colleagues open the app on the office network (see "Network access" in part G), for example `https://192.168.18.16:3000/api/auth/callback`;
+   - `https://<domain>/api/auth/callback` for a hosted pilot.
+   Salesforce accepts plain `http` only for `localhost`. `SF_CALLBACK_URL` in `.env` must equal one of these exactly.
 4. Selected OAuth scopes: `api` (Manage user data via APIs) and `refresh_token` (Perform requests at any time). Nothing else.
 5. Require Proof Key for Code Exchange (PKCE): on. Do not enable the client credentials or JWT flows. A client secret is not used.
 6. Save. Salesforce can take a few minutes to activate the app.
@@ -83,6 +87,18 @@ Without that sign-off use `openai` or `anthropic`.
 2. `pnpm dev`
 3. Open `http://localhost:3000/en` (Bahasa Indonesia: `/id`).
 4. Sign in with Salesforce on Salesforce's own page. The first sign-in asks the user to approve the app.
+
+### Network access (open the app by IP address)
+
+`pnpm dev` and `pnpm start` serve `http://localhost:3000` only. To let colleagues on the same network open the app, serve it over HTTPS on all interfaces. HTTPS is required: the sign-in cookies are `Secure`, and browsers only relax that for `localhost`.
+
+1. `pnpm cert:lan` creates a self-signed certificate in `.data/certs/` (git-ignored) for `localhost`, `127.0.0.1` and every IPv4 address of this machine. Add other names as arguments, e.g. `pnpm cert:lan chatbot.local`. Run it again whenever the machine's IP changes.
+2. In `.env`, set `SF_CALLBACK_URL=https://<LAN IP>:3000/api/auth/callback` and ask the admin to add that URL to the app (part A, step 3).
+3. `pnpm start:lan` builds the app and serves it on `https://0.0.0.0:3000` (`pnpm serve:lan` skips the build). `HOST`, `PORT`, `LAN_CERT` and `LAN_KEY` override the defaults. It prints every address it can be reached on.
+4. Everyone opens `https://<LAN IP>:3000/en`. Sign-in always runs on the `SF_CALLBACK_URL` address: a visitor on `localhost` or another address is sent there first, because Salesforce returns to that exact URL.
+5. macOS firewall: the first start may ask whether `node` may accept incoming connections. Allow it (System Settings > Network > Firewall > Options), otherwise other devices can connect but never get a page.
+6. The certificate is self-signed, so each browser warns once. To remove the warning, install `.data/certs/lan.crt` as trusted on the colleague's device. Never share `lan.key`.
+7. Give this machine a fixed address (a DHCP reservation on the router), or the callback URL breaks when the IP changes.
 
 ### Token storage and remaining exposure
 
