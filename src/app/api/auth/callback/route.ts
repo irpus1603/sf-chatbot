@@ -1,0 +1,42 @@
+import { NextResponse, type NextRequest } from 'next/server';
+import { loadConfig } from '@/server/config';
+import { exchangeCode } from '@/server/auth/oauth';
+import { saveTokens } from '@/server/auth/tokenStore';
+import { SESSION_COOKIE, SESSION_TTL_MS, createSessionCookie } from '@/server/auth/session';
+import { PKCE_COOKIE, STATE_COOKIE, baseCookie, localeOf } from '@/server/auth/cookies';
+import { AppError } from '@/server/types';
+
+export async function GET(req: NextRequest) {
+  const cfg = loadConfig();
+  const locale = localeOf(req);
+  const params = req.nextUrl.searchParams;
+  const verifier = req.cookies.get(PKCE_COOKIE)?.value;
+  const expectedState = req.cookies.get(STATE_COOKIE)?.value;
+  const code = params.get('code');
+
+  const finish = (res: NextResponse) => {
+    res.cookies.delete({ name: PKCE_COOKIE, path: '/api/auth' });
+    res.cookies.delete({ name: STATE_COOKIE, path: '/api/auth' });
+    return res;
+  };
+
+  if (params.get('error')) {
+    return finish(NextResponse.redirect(new URL(`/${locale}/login?error=denied`, req.url)));
+  }
+  if (!code || !verifier || !expectedState || params.get('state') !== expectedState) {
+    return finish(NextResponse.json({ error: 'invalid_state' }, { status: 400 }));
+  }
+
+  try {
+    const tokens = await exchangeCode(cfg, code, verifier);
+    await saveTokens(cfg, tokens);
+    const res = NextResponse.redirect(new URL(`/${locale}`, req.url));
+    res.cookies.set(SESSION_COOKIE, createSessionCookie(cfg, tokens.userId), {
+      ...baseCookie, path: '/', maxAge: SESSION_TTL_MS / 1000,
+    });
+    return finish(res);
+  } catch (e) {
+    const reason = e instanceof AppError ? e.code : 'ERROR';
+    return finish(NextResponse.redirect(new URL(`/${locale}/login?error=${reason}`, req.url)));
+  }
+}
