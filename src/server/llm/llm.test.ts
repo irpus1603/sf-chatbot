@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import type { Config } from '../config';
+import { AppError } from '../types';
+import { getProvider, type LlmMessage } from './index';
+
+const tools = [{ name: 'get_report', description: 'd', inputSchema: { type: 'object', properties: { report_id: { type: 'string' } } } }];
+const cfg = (p: Config['llmProvider']) => ({ llmProvider: p, llmModel: 'm-1', llmApiKey: 'SECRET-KEY' }) as Config;
+
+function fakeOpenAi(response: unknown, record: { args?: unknown[]; reqs: any[] }) {
+  return class {
+    constructor(...a: unknown[]) { record.args = a; }
+    chat = { completions: { create: async (r: unknown) => { record.reqs.push(r); if (response instanceof Error) throw response; return response; } } };
+  };
+}
+function fakeAnthropic(response: unknown, record: { args?: unknown[]; reqs: any[] }) {
+  return class {
+    constructor(...a: unknown[]) { record.args = a; }
+    messages = { create: async (r: unknown) => { record.reqs.push(r); if (response instanceof Error) throw response; return response; } };
+  };
+}
+
+const convo: LlmMessage[] = [
+  { role: 'system', content: 'sys1' },
+  { role: 'system', content: 'sys2' },
+  { role: 'user', content: 'hi' },
+  { role: 'assistant', toolCalls: [{ id: 'a', name: 'get_report', input: { report_id: 'x' } }, { id: 'b', name: 'get_report', input: { report_id: 'y' } }] },
+  { role: 'tool', toolCallId: 'a', name: 'get_report', content: '{"r":1}' },
+  { role: 'tool', toolCallId: 'b', name: 'get_report', content: '{"r":2}' },
+];
+
+describe('OpenAI adapter', () => {
+  it('maps request and response', async () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    const resp = { choices: [{ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{"report_id":"x"}' } }] } }] };
+    const p = getProvider(cfg('openai'), { openai: fakeOpenAi(resp, rec) });
+    const turn = await p.complete(convo, tools);
+    const req = rec.reqs[0];
+    expect(req.model).toBe('m-1');
+    expect(req.temperature).toBe(0);
+    expect(req.tools[0]).toEqual({ type: 'function', function: { name: 'get_report', description: 'd', parameters: tools[0].inputSchema } });
+    expect(req.messages[3]).toEqual({ role: 'assistant', content: null, tool_calls: [
+      { id: 'a', type: 'function', function: { name: 'get_report', arguments: '{"report_id":"x"}' } },
+      { id: 'b', type: 'function', function: { name: 'get_report', arguments: '{"report_id":"y"}' } },
+    ] });
+    expect(req.messages[4]).toEqual({ role: 'tool', tool_call_id: 'a', content: '{"r":1}' });
+    expect(turn).toEqual({ text: null, toolCalls: [{ id: 'c1', name: 'get_report', input: { report_id: 'x' } }] });
+  });
+
+  it('flags invalid JSON arguments instead of throwing, and returns text', async () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    const resp = { choices: [{ message: { content: 'ok', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{bad' } }] } }] };
+    const turn = await getProvider(cfg('openai'), { openai: fakeOpenAi(resp, rec) }).complete([{ role: 'user', content: 'q' }], tools);
+    expect(turn.text).toBe('ok');
+    expect(turn.toolCalls[0].input).toEqual({ __invalid_json: true });
+  });
+
+  it('constructs client with timeout/retries and no baseURL for openai', () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    getProvider(cfg('openai'), { openai: fakeOpenAi({}, rec) });
+    expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 2 }]);
+  });
+
+  it('deepseek uses the DeepSeek baseURL', () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    getProvider(cfg('deepseek'), { openai: fakeOpenAi({}, rec) });
+    expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 2, baseURL: 'https://api.deepseek.com' }]);
+  });
+
+  it('maps SDK errors to a safe LLM_ERROR', async () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    const err = Object.assign(new Error('bad key SECRET-KEY body'), { status: 401 });
+    const p = getProvider(cfg('openai'), { openai: fakeOpenAi(err, rec) });
+    const e = await p.complete(convo, tools).catch((x) => x);
+    expect(e).toBeInstanceOf(AppError);
+    expect(e.code).toBe('LLM_ERROR');
+    expect(e.message).toBe('The AI service is unavailable');
+    expect(e.detail).toEqual({ status: 401 });
+    expect(JSON.stringify(e.detail)).not.toContain('SECRET');
+  });
+});
+
+describe('Anthropic adapter', () => {
+  it('maps request and response', async () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    const resp = { content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }, { type: 'tool_use', id: 'tu1', name: 'get_report', input: { report_id: 'x' } }] };
+    const turn = await getProvider(cfg('anthropic'), { anthropic: fakeAnthropic(resp, rec) }).complete(convo, tools);
+    const req = rec.reqs[0];
+    expect(req.system).toBe('sys1\n\nsys2');
+    expect(req.max_tokens).toBe(2048);
+    expect(req.temperature).toBe(0);
+    expect(req.tools[0]).toEqual({ name: 'get_report', description: 'd', input_schema: tools[0].inputSchema });
+    expect(req.messages).toEqual([
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: [
+        { type: 'tool_use', id: 'a', name: 'get_report', input: { report_id: 'x' } },
+        { type: 'tool_use', id: 'b', name: 'get_report', input: { report_id: 'y' } },
+      ] },
+      { role: 'user', content: [
+        { type: 'tool_result', tool_use_id: 'a', content: '{"r":1}' },
+        { type: 'tool_result', tool_use_id: 'b', content: '{"r":2}' },
+      ] },
+    ]);
+    expect(turn).toEqual({ text: 'ab', toolCalls: [{ id: 'tu1', name: 'get_report', input: { report_id: 'x' } }] });
+  });
+
+  it('returns null text when there are no text blocks; errors map to LLM_ERROR', async () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    const t = await getProvider(cfg('anthropic'), { anthropic: fakeAnthropic({ content: [] }, rec) }).complete([{ role: 'user', content: 'q' }], tools);
+    expect(t).toEqual({ text: null, toolCalls: [] });
+    expect(rec.reqs[0].system).toBeUndefined();
+    const p = getProvider(cfg('anthropic'), { anthropic: fakeAnthropic(new Error('boom'), rec) });
+    await expect(p.complete([{ role: 'user', content: 'q' }], tools)).rejects.toMatchObject({ code: 'LLM_ERROR', message: 'The AI service is unavailable' });
+  });
+});
