@@ -22,6 +22,7 @@ export async function POST(req: NextRequest) {
     ({ ctx } = await getUserCtx(cfg, req.cookies.get(SESSION_COOKIE)?.value));
   } catch (e) {
     if (e instanceof AppError && e.code === 'SESSION_EXPIRED') return NextResponse.json({ code: 'SESSION_EXPIRED' }, { status: 401 });
+    if (e instanceof AppError && e.code === 'AUTH_ERROR') return NextResponse.json({ code: 'AUTH_ERROR' }, { status: 502 });
     return NextResponse.json({ code: 'SF_UNAVAILABLE' }, { status: 502 });
   }
 

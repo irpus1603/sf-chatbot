@@ -23,16 +23,24 @@ export function AnswerCard({ answer, currency, onAsk, busy = false }: { answer: 
   const [view, setView] = useState<'chart' | 'table'>(answer.chart ? 'chart' : 'table');
   const chartRef = useRef<ChartHandle | null>(null);
   const onReady = useCallback((c: ChartHandle) => { chartRef.current = c; }, []);
+  const [pngFailed, setPngFailed] = useState(false);
   const showChart = view === 'chart' && answer.chart !== null;
 
   const downloadPng = async () => {
-    const res = await chartRef.current?.dataURI();
-    if (res && 'imgURI' in res && res.imgURI) download(res.imgURI, fileName(answer, 'png'));
+    setPngFailed(false);
+    try {
+      const res = await chartRef.current?.dataURI();
+      if (res && 'imgURI' in res && res.imgURI) download(res.imgURI, fileName(answer, 'png'));
+      else setPngFailed(true);
+    } catch {
+      setPngFailed(true);
+    }
   };
   const downloadCsv = () => {
     const url = URL.createObjectURL(new Blob(['\uFEFF', buildCsv(answer.table)], { type: 'text/csv;charset=utf-8' }));
     download(url, fileName(answer, 'csv'));
-    URL.revokeObjectURL(url);
+    // Revoking synchronously can cancel the download in some browsers.
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   return (
@@ -53,13 +61,14 @@ export function AnswerCard({ answer, currency, onAsk, busy = false }: { answer: 
         <button type="button" className="g-btn" onClick={downloadCsv}>{t('downloadCsv')}</button>
       </div>
 
+      {pngFailed && <p className="c-card__note" role="status">{t('pngFailed')}</p>}
       {answer.notes.includes('chart_fallback') && !answer.chart && <p className="c-card__note">{t('chartUnavailable')}</p>}
       {showChart && answer.chart
         ? <ChartView chart={answer.chart} currency={currency} onReady={onReady} />
         : <ResultTable table={answer.table} label={t('tableLabel')} />}
 
       <SourceFooter source={answer.source} />
-      <FollowUpChips items={answer.followUps} onAsk={onAsk} disabled={busy} />
+      <FollowUpChips items={answer.followUps} onAsk={onAsk} disabled={busy} onShowTable={showChart ? () => setView('table') : undefined} />
     </article>
   );
 }

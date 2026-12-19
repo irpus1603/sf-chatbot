@@ -18,7 +18,7 @@ import { buildCsv } from './csv';
 
 vi.mock('@/lib/chatClient', () => ({ askQuestion: vi.fn(), pushRecent: vi.fn(), getRecent: vi.fn(() => []) }));
 vi.mock('@/i18n/navigation', () => ({ Link: () => null, usePathname: () => '/', useRouter: () => ({ replace: vi.fn() }) }));
-vi.mock('./ChartView', () => ({ ChartView: () => <div data-testid="chart" /> }));
+vi.mock('./ChartView', () => ({ ChartView: vi.fn(() => <div data-testid="chart" />) }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -32,7 +32,7 @@ const answer = (over: Partial<Answer> = {}): Answer => ({
   chart: { type: 'bar', categories: ['Cloud', 'Voice'], series: [{ key: 's', name: 'Revenue', data: [900, 600] }], unit: 'currency' },
   table: { columns: ['Service', 'Revenue'], rows: [['Cloud', 900], ['=Voice', 600]] },
   source: { reportId: '00O000000000001AAA', reportName: 'Revenue per Service', url: 'https://example.my.salesforce.com/lightning/r/Report/00O000000000001AAA/view', period: 'THIS_YEAR', filters: [], fetchedAt: '2026-12-19T10:00:00Z' },
-  followUps: [{ label: 'Same, previous period', question: 'Show the same results for the previous period.' }, { label: 'Show as table', question: 'Show these results as a table.' }],
+  followUps: [{ label: 'Same, previous period', question: 'Show the same results for the previous period.' }],
   notes: [],
   ...over,
 });
@@ -47,8 +47,35 @@ describe('AnswerCard', () => {
     expect(link.getAttribute('href')).toBe(a.source.url);
     expect(link.getAttribute('target')).toBe('_blank');
     for (const f of a.followUps) expect(screen.getByRole('button', { name: f.label })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Same, previous period' }));
+    expect(onAsk).toHaveBeenCalledWith('Show the same results for the previous period.');
+  });
+
+  it('"Show as table" switches the card to the table without asking a new question, both locales', async () => {
+    const onAsk = vi.fn();
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={onAsk} />));
     await userEvent.click(screen.getByRole('button', { name: 'Show as table' }));
-    expect(onAsk).toHaveBeenCalledWith('Show these results as a table.');
+    expect(onAsk).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('chart')).toBeNull();
+    expect(screen.getByRole('table')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Show as table' })).toBeNull();
+    cleanup();
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={onAsk} />, 'id'));
+    expect(screen.getByRole('button', { name: 'Tampilkan sebagai tabel' })).toBeTruthy();
+    cleanup();
+    render(wrap(<AnswerCard answer={answer({ chart: null })} currency="IDR" onAsk={onAsk} />));
+    expect(screen.queryByRole('button', { name: 'Show as table' })).toBeNull();
+  });
+
+  it('a failed PNG export shows a message instead of failing silently', async () => {
+    const { ChartView } = await import('./ChartView');
+    vi.mocked(ChartView).mockImplementation((({ onReady }: { onReady: (c: unknown) => void }) => {
+      onReady({ dataURI: () => Promise.reject(new Error('canvas')) });
+      return <div data-testid="chart" />;
+    }) as never);
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
+    await userEvent.click(screen.getByRole('button', { name: 'Download PNG' }));
+    expect(await screen.findByText('The chart image could not be created. Try again, or download the CSV.')).toBeTruthy();
   });
 
   it('toggles between chart and table', async () => {
@@ -75,6 +102,22 @@ describe('AnswerCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
     const text = (await blob!.text()).replace(/^\uFEFF/, '');
     expect(text.split('\r\n')[0].split(',')).toEqual(answer().table.columns);
+  });
+
+  it('revokes the CSV object URL only after the download has started', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:y');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
+    vi.useFakeTimers();
+    try {
+      screen.getByRole('button', { name: 'Download CSV' }).click();
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:y');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -4,8 +4,12 @@ import { LocaleSwitch } from '@/components/shell/LocaleSwitch';
 import { LoginCard } from '@/components/shell/LoginCard';
 import { ThemeToggle } from '@/components/shell/ThemeToggle';
 
-export default async function LoginPage({ params }: { params: Promise<{ locale: string }> }) {
+export default async function LoginPage({ params, searchParams }: {
+  params: Promise<{ locale: string }>;
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
+}) {
   const { locale } = await params;
+  const { error } = await searchParams;
   setRequestLocale(locale);
   return (
     <main className="app-glass">
@@ -16,7 +20,7 @@ export default async function LoginPage({ params }: { params: Promise<{ locale: 
             <LocaleSwitch />
             <ThemeToggle />
           </div>
-          <LoginCard />
+          <LoginCard error={typeof error === 'string' ? error : undefined} />
         </div>
       </div>
     </main>

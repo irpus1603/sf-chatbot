@@ -243,7 +243,7 @@ describe('answerQuestion', () => {
   it('a turn with neither text nor tool calls is nudged without an empty assistant message', async () => {
     const h = harness([{ text: null, toolCalls: [] }, turn(tc('final_answer', final({ report_id: 'NONE' })))]);
     await h.run();
-    const msgs = (h.llm.complete as any).mock.calls[1][0] as { role: string; content?: string }[];
+    const msgs = vi.mocked(h.llm.complete).mock.calls[1][0] as { role: string; content?: string }[];
     expect(msgs.some((m) => m.role === 'assistant' && !('toolCalls' in m) && !m.content)).toBe(false);
     // The array is shared with later turns: [system, question, nudge, ...].
     expect(msgs[2]).toEqual({ role: 'user', content: 'Use the tools and finish with final_answer.' });

@@ -13,7 +13,7 @@ describe('askQuestion', () => {
   it('emits one event per NDJSON line, even when a line is split across chunks', async () => {
     const lines = [
       { type: 'step', step: 'finding' },
-      { type: 'step', step: 'running', reportName: 'Revenue', period: 'THIS_YEAR' },
+      { type: 'step', step: 'running', reportName: 'Revenue' },
       { type: 'error', code: 'NO_DATA' },
     ];
     const text = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
@@ -37,5 +37,16 @@ describe('askQuestion', () => {
     await askQuestion('q', 'en', (e) => got.push(e), (async () => { throw new Error('x'); }) as unknown as typeof fetch);
     await askQuestion('q', 'en', (e) => got.push(e), (async () => new Response('boom', { status: 500 })) as unknown as typeof fetch);
     expect(got.map((e) => e.type === 'error' && e.code)).toEqual(['SF_UNAVAILABLE', 'LLM_ERROR']);
+  });
+  it('uses the code from a JSON error body when present', async () => {
+    const got: ChatEvent[] = [];
+    const res = (status: number, body: unknown) =>
+      (async () => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })) as unknown as typeof fetch;
+    await askQuestion('q', 'en', (e) => got.push(e), res(502, { code: 'SF_UNAVAILABLE' }));
+    await askQuestion('q', 'en', (e) => got.push(e), res(400, { code: 'INVALID_TOOL_INPUT' }));
+    await askQuestion('q', 'en', (e) => got.push(e), res(502, { code: 'AUTH_ERROR' }));
+    await askQuestion('q', 'en', (e) => got.push(e), res(500, { code: 'Some server text' }));
+    await askQuestion('q', 'en', (e) => got.push(e), res(401, { code: 'NO_DATA' }));
+    expect(got.map((e) => e.type === 'error' && e.code)).toEqual(['SF_UNAVAILABLE', 'INVALID_TOOL_INPUT', 'AUTH_ERROR', 'LLM_ERROR', 'SESSION_EXPIRED']);
   });
 });

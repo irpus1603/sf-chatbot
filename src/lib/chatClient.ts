@@ -1,9 +1,21 @@
 import type { ChatEvent } from '@/server/orchestrator';
+import type { ErrorCode } from '@/server/types';
 
 export { getRecent, pushRecent } from './recent';
 
+const CODES: ReadonlySet<string> = new Set<ErrorCode>([
+  'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'INVALID_TOOL_INPUT', 'AUTH_ERROR',
+]);
+
+// A known error code from a JSON error body ({ code }), else LLM_ERROR. Only codes are read, never text.
+async function codeOf(res: Response): Promise<ErrorCode> {
+  const code = await res.json().then((b: { code?: unknown }) => b?.code, () => undefined);
+  return typeof code === 'string' && CODES.has(code) ? (code as ErrorCode) : 'LLM_ERROR';
+}
+
 /* Sends one question and reads the NDJSON stream, one ChatEvent per line. A 401 means the
-   session is gone. Any other failure becomes a generic code so the UI never shows server text. */
+   session is gone. Other failures use the body's error code when it is a known one, so the UI
+   never shows server text. */
 export async function askQuestion(
   question: string,
   locale: 'en' | 'id',
@@ -22,7 +34,8 @@ export async function askQuestion(
     return;
   }
   if (res.status === 401) { onEvent({ type: 'error', code: 'SESSION_EXPIRED' }); return; }
-  if (!res.ok || !res.body) { onEvent({ type: 'error', code: 'LLM_ERROR' }); return; }
+  if (!res.ok) { onEvent({ type: 'error', code: await codeOf(res) }); return; }
+  if (!res.body) { onEvent({ type: 'error', code: 'LLM_ERROR' }); return; }
 
   const emit = (line: string) => {
     if (!line.trim()) return;

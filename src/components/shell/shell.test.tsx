@@ -6,8 +6,10 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NextIntlClientProvider } from 'next-intl';
 import en from '../../../messages/en.json';
+import idMessages from '../../../messages/id.json';
 import { Sidebar } from './Sidebar';
 import { LoginCard } from './LoginCard';
+import AppError from '@/app/[locale]/(app)/error';
 
 vi.mock('@/i18n/navigation', () => ({
   Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
@@ -17,8 +19,8 @@ vi.mock('@/i18n/navigation', () => ({
 
 afterEach(cleanup);
 
-const wrap = (ui: React.ReactNode) => (
-  <NextIntlClientProvider locale="en" messages={en}>{ui}</NextIntlClientProvider>
+const wrap = (ui: React.ReactNode, locale: 'en' | 'id' = 'en') => (
+  <NextIntlClientProvider locale={locale} messages={locale === 'en' ? en : idMessages}>{ui}</NextIntlClientProvider>
 );
 
 const reports = [
@@ -78,6 +80,33 @@ describe('LoginCard', () => {
   it('links to the Salesforce sign-in route', () => {
     render(wrap(<LoginCard />));
     expect(screen.getByRole('link', { name: /Salesforce/ }).getAttribute('href')).toBe('/api/auth/login');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('shows a localized message for ?error= codes', () => {
+    const cases: [string | undefined, 'en' | 'id', RegExp][] = [
+      ['denied', 'en', /cancelled or not allowed/],
+      ['AUTH_ERROR', 'en', /not set up correctly/],
+      ['SF_UNAVAILABLE', 'id', /tidak dapat dihubungi/],
+      ['SESSION_EXPIRED', 'en', /sign in again/],
+      ['<script>', 'en', /did not complete/],
+      ['ERROR', 'id', /belum selesai/],
+    ];
+    for (const [error, locale, text] of cases) {
+      render(wrap(<LoginCard error={error} />, locale));
+      expect(screen.getByRole('alert').textContent, error).toMatch(text);
+      cleanup();
+    }
+  });
+});
+
+describe('(app) error boundary', () => {
+  it('shows a localized message, never the error text, and retries', async () => {
+    const retry = vi.fn();
+    render(wrap(<AppError error={new Error('RangeError: secret detail')} retry={retry} />, 'id'));
+    expect(screen.getByRole('alert').textContent).toContain('Terjadi kesalahan');
+    expect(screen.getByRole('alert').textContent).not.toContain('secret detail');
+    await userEvent.click(screen.getByRole('button', { name: 'Coba lagi' }));
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 });
 

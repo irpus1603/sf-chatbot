@@ -8,7 +8,14 @@
     "title": "Masuk",
     "lead": "Ajukan pertanyaan ke laporan Salesforce Anda dengan bahasa sehari-hari.",
     "button": "Masuk dengan Salesforce",
-    "note": "Anda masuk melalui halaman resmi Salesforce. Aplikasi ini tidak pernah melihat kata sandi Anda."
+    "note": "Anda masuk melalui halaman resmi Salesforce. Aplikasi ini tidak pernah melihat kata sandi Anda.",
+    "errors": {
+      "denied": "Proses masuk dibatalkan atau tidak diizinkan. Coba lagi, atau minta admin Salesforce Anda memberi akses ke aplikasi ini.",
+      "SESSION_EXPIRED": "Proses masuk terlalu lama atau sudah pernah digunakan. Silakan masuk kembali.",
+      "AUTH_ERROR": "Proses masuk Salesforce belum diatur dengan benar untuk aplikasi ini. Silakan hubungi administrator Anda.",
+      "SF_UNAVAILABLE": "Salesforce tidak dapat dihubungi. Silakan coba lagi sebentar lagi.",
+      "generic": "Proses masuk belum selesai. Silakan coba lagi."
+    }
   },
   "sidebar": {
     "newQuestion": "Pertanyaan baru",
@@ -58,7 +65,9 @@
       "chartLoading": "Memuat grafik…",
       "followUps": "Anda juga dapat bertanya",
       "chartLabel": "Grafik hasil",
-      "tableLabel": "Tabel hasil"
+      "tableLabel": "Tabel hasil",
+      "showTable": "Tampilkan sebagai tabel",
+      "pngFailed": "Gambar grafik tidak dapat dibuat. Coba lagi, atau unduh CSV."
     },
     "source": {
       "report": "Buka laporan di Salesforce",
@@ -77,7 +86,13 @@
       "NO_DATA": "Laporan tidak mengembalikan data untuk periode ini. Coba periode yang lebih luas, misalnya tahun ini, bukan bulan ini.",
       "SF_UNAVAILABLE": "Salesforce tidak dapat dihubungi. Silakan coba lagi sebentar lagi.",
       "LLM_ERROR": "Saya belum dapat menyiapkan jawaban saat ini. Silakan coba lagi.",
-      "INVALID_TOOL_INPUT": "Saya belum cukup memahami permintaan ini untuk menjalankan laporan. Coba susun ulang pertanyaannya."
+      "INVALID_TOOL_INPUT": "Saya belum cukup memahami permintaan ini untuk menjalankan laporan. Coba susun ulang pertanyaannya.",
+      "AUTH_ERROR": "Proses masuk Salesforce belum diatur dengan benar untuk aplikasi ini. Silakan hubungi administrator Anda."
     }
+  },
+  "boundary": {
+    "title": "Terjadi kesalahan",
+    "lead": "Halaman ini tidak dapat ditampilkan. Data Salesforce Anda tidak berubah.",
+    "retry": "Coba lagi"
   }
 }

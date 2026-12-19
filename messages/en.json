@@ -8,7 +8,14 @@
     "title": "Sign in",
     "lead": "Ask your Salesforce reports questions in plain language.",
     "button": "Sign in with Salesforce",
-    "note": "You sign in on Salesforce's own page. This app never sees your password."
+    "note": "You sign in on Salesforce's own page. This app never sees your password.",
+    "errors": {
+      "denied": "Sign-in was cancelled or not allowed. Try again, or ask your Salesforce admin for access to this app.",
+      "SESSION_EXPIRED": "The sign-in took too long or was already used. Please sign in again.",
+      "AUTH_ERROR": "Salesforce sign-in is not set up correctly for this app. Please contact your administrator.",
+      "SF_UNAVAILABLE": "Salesforce could not be reached. Please try again in a moment.",
+      "generic": "Sign-in did not complete. Please try again."
+    }
   },
   "sidebar": {
     "newQuestion": "New question",
@@ -58,7 +65,9 @@
       "chartLoading": "Loading chart…",
       "followUps": "You could also ask",
       "chartLabel": "Chart of the results",
-      "tableLabel": "Results table"
+      "tableLabel": "Results table",
+      "showTable": "Show as table",
+      "pngFailed": "The chart image could not be created. Try again, or download the CSV."
     },
     "source": {
       "report": "Open report in Salesforce",
@@ -77,7 +86,13 @@
       "NO_DATA": "The report returned no data for this period. Try a wider period, for example this year instead of this month.",
       "SF_UNAVAILABLE": "Salesforce could not be reached. Please try again in a moment.",
       "LLM_ERROR": "I could not prepare an answer just now. Please try again.",
-      "INVALID_TOOL_INPUT": "I could not understand that request well enough to run a report. Try rephrasing it."
+      "INVALID_TOOL_INPUT": "I could not understand that request well enough to run a report. Try rephrasing it.",
+      "AUTH_ERROR": "Salesforce sign-in is not set up correctly for this app. Please contact your administrator."
     }
+  },
+  "boundary": {
+    "title": "Something went wrong",
+    "lead": "This page could not be shown. Your Salesforce data was not changed.",
+    "retry": "Try again"
   }
 }

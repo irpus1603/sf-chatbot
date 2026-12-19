@@ -7,7 +7,7 @@ import type { Config } from '@/server/config';
 import summary from './__fixtures__/describe-summary.json';
 
 type Cb = (err: unknown, out?: { stdout: string; stderr: string }) => void;
-const sf = vi.hoisted(() => ({ handler: (_args: string[]): { stdout: string } | { fail: { stdout: string; stderr: string } } => ({ stdout: '' }) }));
+const sf = vi.hoisted(() => ({ handler: (() => ({ stdout: '' })) as (args: string[]) => { stdout: string } | { fail: { stdout: string; stderr: string } } }));
 vi.mock('node:child_process', () => ({
   execFile: (_file: string, args: string[], _opts: unknown, cb: Cb) => {
     const r = sf.handler(args);
