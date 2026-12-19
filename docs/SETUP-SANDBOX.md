@@ -101,7 +101,7 @@ Without that sign-off use `openai` or `anthropic`.
 
 `evals/leadership-questions.json` holds 15 questions (8 English, 7 Indonesian) with the expected Report and date literal. At least 2 expect "no matching Report". `pnpm eval` runs the real orchestrator, real LLM and real Salesforce tools, and scores the Report chosen and the date literal used. It exits non-zero below 80%.
 
-Setup: sign in once through the app as a pilot user (this stores that user's encrypted tokens in `DATA_DIR`), then find that user's Salesforce user id (18-character id starting `005`).
+Setup: sign in once through the app as a pilot user (this stores that user's encrypted tokens in `DATA_DIR`), then find that user's Salesforce user id: in Salesforce open Setup, Users, the user record; the 18-character id (starting `005`) is in the page URL. Node 22 or later is required (`.env` loading uses `--env-file-if-exists`).
 
 ```
 EVAL_USER_ID=<salesforce user id> pnpm eval
@@ -111,7 +111,8 @@ EVAL_USER_ID=<salesforce user id> pnpm eval --provider deepseek
 ```
 
 - `.env` is read automatically. `--provider` replaces `LLM_PROVIDER` only: `LLM_MODEL` and `LLM_API_KEY` still come from the environment, so set them for that provider when running the command, for example `LLM_MODEL=<model> LLM_API_KEY=<key> pnpm eval --provider anthropic`.
-- Exit code 2 means setup is missing (no `EVAL_USER_ID`, or no stored tokens). Exit code 1 means accuracy below 80%.
+- Exit codes: 0 = accuracy at least 80%; 1 = accuracy below 80%; 2 = setup problem (missing or invalid config, no `EVAL_USER_ID`, or no stored tokens; config errors list the variable names only); 3 = unexpected error.
+- Each question runs in its own `locale` (`en` or `id`) from the test set file.
 - Output per question: the question, expected Report and literal, chosen Report and literal, PASS or FAIL, then total accuracy. It never prints report rows, figures, labels or answer text.
 - The scoring logic is unit tested without network access: `pnpm test src/eval`.
 

@@ -3,6 +3,7 @@ import type { dispatchTool } from '@/server/tools/tools';
 
 export type EvalCase = {
   question: string;
+  locale: 'en' | 'id';
   expectReport?: string;
   expectLiteral?: string;
   expectNoMatch?: boolean;
@@ -55,6 +56,7 @@ export async function observe(
   answer: (deps: RunDeps, q: string) => AsyncGenerator<ChatEvent>,
   deps: RunDeps,
   question: string,
+  locale: 'en' | 'id' = deps.locale,
 ): Promise<Observed> {
   const runs: Observed['runs'] = [];
   const dispatch: typeof dispatchTool = async (cfg, ctx, name, input) => {
@@ -68,7 +70,7 @@ export async function observe(
     return deps.dispatch(cfg, ctx, name, input);
   };
   let last: ChatEvent | undefined;
-  for await (const e of answer({ ...deps, dispatch }, question)) last = e;
+  for await (const e of answer({ ...deps, dispatch, locale }, question)) last = e;
   return { runs, last };
 }
 
@@ -82,7 +84,7 @@ export async function runCases(
 ): Promise<{ results: CaseResult[]; accuracy: number }> {
   const results: CaseResult[] = [];
   for (const c of cases) {
-    const o = await observe(answer, deps, c.question);
+    const o = await observe(answer, deps, c.question, c.locale);
     const r = { c, chosen: chosenOf(o), score: scoreCase(c, o) };
     results.push(r);
     onResult?.(r);

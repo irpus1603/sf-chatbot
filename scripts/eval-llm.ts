@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { ZodError } from 'zod';
 import { loadConfig } from '@/server/config';
 import { getProvider } from '@/server/llm';
 import { dispatchTool } from '@/server/tools/tools';
@@ -11,9 +12,10 @@ import { meetsThreshold, runCases, type CaseResult, type EvalCase } from '@/eval
 
 const PROVIDERS = ['openai', 'anthropic', 'deepseek'] as const;
 
-function fail(msg: string): never {
+// Exit 2 = setup problem, 3 = unexpected error, 1 = accuracy below threshold.
+function fail(msg: string, code = 2): never {
   console.error(msg);
-  process.exit(2);
+  process.exit(code);
 }
 
 async function main() {
@@ -23,7 +25,15 @@ async function main() {
   const userId = process.env.EVAL_USER_ID;
   if (!userId) fail('EVAL_USER_ID is not set. Set it to the Salesforce user id of a pilot user who has signed in through the app on this machine.');
 
-  const base = loadConfig();
+  let base;
+  try {
+    base = loadConfig();
+  } catch (e) {
+    if (e instanceof ZodError) {
+      fail(`Invalid or missing configuration: ${[...new Set(e.issues.map((x) => x.path.join('.') || '(root)'))].join(', ')}`);
+    }
+    throw e;
+  }
   const cfg = override ? { ...base, llmProvider: override as (typeof PROVIDERS)[number] } : base;
   const tokens = await getTokens(cfg, userId);
   if (!tokens) fail('No stored tokens for EVAL_USER_ID in DATA_DIR. Sign in through the app (pnpm dev) as that user first.');
@@ -38,7 +48,7 @@ async function main() {
   };
   const { results, accuracy } = await runCases(
     cases, answerQuestion,
-    { cfg, ctx, llm: getProvider(cfg), dispatch: dispatchTool, locale: 'en' },
+    { cfg, ctx, llm: getProvider(cfg), dispatch: dispatchTool, locale: 'en' }, // per-case locale overrides this
     show,
   );
   const passed = results.filter((r) => r.score.pass).length;
@@ -46,4 +56,4 @@ async function main() {
   process.exit(meetsThreshold(accuracy) ? 0 : 1);
 }
 
-main().catch((e) => fail(`Eval failed: ${e instanceof Error ? e.constructor.name : 'error'}`));
+main().catch((e) => fail(`Eval failed: ${e instanceof Error ? e.constructor.name : 'error'}`, 3));

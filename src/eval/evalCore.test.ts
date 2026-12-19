@@ -14,7 +14,7 @@ const answerEvent = (name: string): ChatEvent => ({
   answer: { source: { reportId: RID, reportName: name, url: '', period: '', filters: [], fetchedAt: '' } } as never,
 });
 const obs = (name: string, literal?: string): Observed => ({ runs: [{ reportId: RID, literal }], last: answerEvent(name) });
-const c: EvalCase = { question: 'q', expectReport: 'Revenue per Service', expectLiteral: 'THIS_FISCAL_QUARTER' };
+const c: EvalCase = { question: 'q', locale: 'en', expectReport: 'Revenue per Service', expectLiteral: 'THIS_FISCAL_QUARTER' };
 
 describe('scoreCase', () => {
   it('passes on correct report and literal', () => {
@@ -25,13 +25,13 @@ describe('scoreCase', () => {
   });
   it('fails on wrong literal when expectLiteral is set, ignores literal otherwise', () => {
     expect(scoreCase(c, obs('Revenue per Service', 'THIS_YEAR'))).toMatchObject({ pass: false, reason: 'wrong date literal' });
-    expect(scoreCase({ question: 'q', expectReport: 'Revenue per Service' }, obs('Revenue per Service', 'THIS_YEAR')).pass).toBe(true);
+    expect(scoreCase({ question: 'q', locale: 'en', expectReport: 'Revenue per Service' }, obs('Revenue per Service', 'THIS_YEAR')).pass).toBe(true);
   });
   it('fails when the run ended in an error', () => {
     expect(scoreCase(c, { runs: [], last: { type: 'error', code: 'LLM_ERROR' } }).pass).toBe(false);
   });
   it('expectNoMatch passes only on NO_MATCH with no run_report', () => {
-    const nm: EvalCase = { question: 'q', expectNoMatch: true };
+    const nm: EvalCase = { question: 'q', locale: 'en', expectNoMatch: true };
     expect(scoreCase(nm, { runs: [], last: { type: 'error', code: 'NO_MATCH' } }).pass).toBe(true);
     expect(scoreCase(nm, { runs: [{ reportId: RID }], last: { type: 'error', code: 'NO_MATCH' } }).pass).toBe(false);
     expect(scoreCase(nm, { runs: [], last: { type: 'error', code: 'LLM_ERROR' } }).pass).toBe(false);
@@ -52,6 +52,8 @@ describe('test set file', () => {
   const cases = JSON.parse(readFileSync('evals/leadership-questions.json', 'utf8')) as EvalCase[];
   it('has 15 questions, at least 2 expectNoMatch, and valid literals', () => {
     expect(cases).toHaveLength(15);
+    expect(cases.filter((x) => x.locale === 'en')).toHaveLength(8);
+    expect(cases.filter((x) => x.locale === 'id')).toHaveLength(7);
     expect(cases.filter((x) => x.expectNoMatch).length).toBeGreaterThanOrEqual(2);
     const lits = ['THIS_FISCAL_QUARTER', 'LAST_FISCAL_QUARTER', 'NEXT_FISCAL_QUARTER', 'THIS_FISCAL_YEAR', 'LAST_FISCAL_YEAR',
       'THIS_QUARTER', 'LAST_QUARTER', 'THIS_YEAR', 'LAST_YEAR', 'THIS_MONTH', 'LAST_MONTH'];
@@ -99,6 +101,7 @@ describe('runCases wiring (fake llm and dispatch)', () => {
     const queue: typeof script[string] = [];
     const llm: LlmProvider = {
       complete: vi.fn(async (msgs) => {
+        if (msgs.length === 2) locales.push((msgs[0] as { content: string }).content.includes('Bahasa Indonesia') ? 'id' : 'en');
         if (msgs.length === 2) {
           const q = (msgs[1] as { content: string }).content;
           queue.splice(0, queue.length, ...(q.startsWith('NONE') ? script.none : script.ans));
@@ -107,11 +110,12 @@ describe('runCases wiring (fake llm and dispatch)', () => {
         return { text: null, toolCalls: step.map((s) => ({ id: `c${n++}`, ...s })) };
       }),
     };
+    const locales: string[] = [];
     const dispatch = vi.fn(async (_c: Config, _x: UserCtx, name: string) => outs[name]);
     const cases: EvalCase[] = [
-      { question: 'ANS', expectReport: 'Revenue per Service', expectLiteral: 'THIS_FISCAL_QUARTER' },
-      { question: 'NONE', expectNoMatch: true },
-      { question: 'ANS again', expectReport: 'Revenue by Product' },
+      { question: 'ANS', locale: 'id', expectReport: 'Revenue per Service', expectLiteral: 'THIS_FISCAL_QUARTER' },
+      { question: 'NONE', locale: 'en', expectNoMatch: true },
+      { question: 'ANS again', locale: 'en', expectReport: 'Revenue by Product' },
     ];
     const seen: string[] = [];
     const { results, accuracy: acc } = await runCases(
@@ -123,5 +127,6 @@ describe('runCases wiring (fake llm and dispatch)', () => {
     expect(results[0].chosen).toEqual({ reportName: 'Revenue per Service', literal: 'THIS_FISCAL_QUARTER' });
     expect(acc).toBeCloseTo(2 / 3);
     expect(seen).toHaveLength(3);
+    expect(locales).toEqual(['id', 'en', 'en']);
   });
 });
