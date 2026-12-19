@@ -70,11 +70,34 @@ const STRINGS = {
 const norm = (s: string) => s.trim().toLowerCase();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SENTINEL = '\u0001';
-const MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|januari|februari|maret|mei|juni|juli|agustus|oktober|desember|agu|okt|des';
-const CUES = `Q[1-4]|FY|H[12]|in|since|during|of|tahun|sejak|pada|kuartal|${MONTHS}`;
-const PERIOD_TOKEN = `Q[1-4]|H[12]|FY\\d{2,4}|${MONTHS}`;
-// A bare year counts as a period word only after a cue and before end/punctuation/period token, and only near the data's year.
-const YEAR_PHRASE = new RegExp(`\\b(?:${CUES})\\s+((?:19|20)\\d{2})(?=\\s*$|[.,;:!?)]|\\s+(?:${PERIOD_TOKEN})\\b)`, 'gi');
+const LITERALS = {
+  en: {
+    THIS_FISCAL_QUARTER: 'this fiscal quarter', LAST_FISCAL_QUARTER: 'last fiscal quarter', NEXT_FISCAL_QUARTER: 'next fiscal quarter',
+    THIS_FISCAL_YEAR: 'this fiscal year', LAST_FISCAL_YEAR: 'last fiscal year',
+    THIS_QUARTER: 'this quarter', LAST_QUARTER: 'last quarter', THIS_YEAR: 'this year', LAST_YEAR: 'last year',
+    THIS_MONTH: 'this month', LAST_MONTH: 'last month',
+  },
+  id: {
+    THIS_FISCAL_QUARTER: 'kuartal fiskal ini', LAST_FISCAL_QUARTER: 'kuartal fiskal lalu', NEXT_FISCAL_QUARTER: 'kuartal fiskal depan',
+    THIS_FISCAL_YEAR: 'tahun fiskal ini', LAST_FISCAL_YEAR: 'tahun fiskal lalu',
+    THIS_QUARTER: 'kuartal ini', LAST_QUARTER: 'kuartal lalu', THIS_YEAR: 'tahun ini', LAST_YEAR: 'tahun lalu',
+    THIS_MONTH: 'bulan ini', LAST_MONTH: 'bulan lalu',
+  },
+} as const;
+
+// Readable period label made by code from the effective date range (the LLM never writes it).
+function periodLabel(dateRange: string, locale: Locale): string {
+  const range = dateRange.trim();
+  if (!range) return STRINGS[locale].defaultPeriod;
+  const lit = (LITERALS[locale] as Record<string, string>)[range];
+  if (lit) return lit;
+  const m = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(range);
+  if (m) {
+    const f = new Intl.DateTimeFormat(locale === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+    return `${f.format(new Date(`${m[1]}T00:00:00Z`))} – ${f.format(new Date(`${m[2]}T00:00:00Z`))}`;
+  }
+  return range;
+}
 
 function sortRows(rows: GroupedRow[], aggKey: string, sort: 'desc' | 'asc' | 'report'): GroupedRow[] {
   if (sort === 'report') return rows;
@@ -154,7 +177,8 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   const fmtAgg = (key: string, v: number | null) => formatValue(v, aggByKey.get(key)?.dataType ?? 'number', locale, currency);
   let unknown = false;
   const rawText = input.text.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '');
-  const filled = rawText.replace(/\{\{\s*(total|value|share)\s*:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, key: string, group?: string) => {
+  const period = periodLabel(result.effective.dateRange, locale);
+  const filled = rawText.replace(/\{\{\s*period\s*\}\}/gi, () => SENTINEL + period + SENTINEL).replace(/\{\{\s*(total|value|share)\s*:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, key: string, group?: string) => {
     const agg = aggByKey.get(key);
     if (!agg) { unknown = true; return ''; }
     if (kind === 'total') return SENTINEL + fmtAgg(key, result.grandTotal[key] ?? null) + SENTINEL;
@@ -172,24 +196,19 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   if (/\{\{|\}\}/.test(filled)) unknown = true;
   const groupValues = new Set<string>();
   for (const r of [...result.rows, ...result.subtotals]) for (const gr of r.groups) if (gr.value.trim()) groupValues.add(gr.value);
-  const names = [info.name, result.reportName, result.effective.dateRange].filter((s) => s.trim() !== '').map(escapeRe);
+  const names = [info.name, result.reportName].filter((s) => s.trim() !== '').map(escapeRe);
   // Group values are Salesforce labels ("5G", "Tier 1"); only ones with a letter, whole-token, so a label "9" cannot excuse a stray 9.
   const labels = [...groupValues].filter((v) => /\p{L}/u.test(v)).sort((x, y) => y.length - x.length)
     .map((v) => `(?<![\\p{L}\\p{Nd}])${escapeRe(v)}(?![\\p{L}\\p{Nd}])`);
-  const fetchedYear = new Date(result.fetchedAt).getUTCFullYear();
-  const okYears = new Set<number>(Number.isFinite(fetchedYear) ? Array.from({ length: 11 }, (_, k) => fetchedYear - 5 + k) : []);
-  for (const y of result.effective.dateRange.match(/\b(?:19|20)\d{2}\b/g) ?? []) okYears.add(Number(y));
   let stripped = filled.replace(new RegExp(`${SENTINEL}[^${SENTINEL}]*${SENTINEL}`, 'g'), ' ');
   const stripWith = [...names, ...labels];
   if (stripWith.length) stripped = stripped.replace(new RegExp(stripWith.join('|'), 'giu'), ' ');
   stripped = stripped
-    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
-    .replace(YEAR_PHRASE, (m, y: string) => (okYears.has(Number(y)) ? ' ' : m))
     .replace(/\bFY\s?\d{2,4}\b/gi, ' ')
-    .replace(/\bQ[1-4]\b/gi, ' ');
+    .replace(/\b(?:Q[1-4]|H[12])\b/gi, ' ');
   let text = filled.split(SENTINEL).join('');
   if (unknown || /\p{N}/u.test(stripped)) {
-    text = STRINGS[locale].fallback(result.reportName, result.effective.dateRange || STRINGS[locale].defaultPeriod);
+    text = STRINGS[locale].fallback(result.reportName, periodLabel(result.effective.dateRange, locale));
     notes.push('text_fallback');
   }
 

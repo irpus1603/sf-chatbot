@@ -119,5 +119,6 @@ describe('TOOL_DEFS', () => {
     const d = TOOL_DEFS.find((t) => t.name === 'final_answer')!.description;
     expect(d).toMatch(/never write numbers/i);
     expect(d).toContain('"NONE"');
+    expect(d).toContain('{{period}}');
   });
 });

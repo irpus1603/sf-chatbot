@@ -78,8 +78,8 @@ describe('text validation', () => {
     expect(compose(base({ text: 'Revenue is 9 billion' }), 'id').text)
       .toBe('Berikut hasil dari Revenue by Segment untuk This Fiscal Quarter.');
   });
-  it('keeps period words, dates, report name and the effective date range', () => {
-    const t = 'Revenue rose in Q4 FY26, Q1–Q4 2026, since 2026-01-01 in Revenue by Segment (This Fiscal Quarter).';
+  it('keeps period tokens and the report name', () => {
+    const t = 'Revenue rose in Q4 FY26, H1 and Q1–Q4 in Revenue by Segment.';
     const a = compose(base({ text: t }));
     expect(a.text).toBe(t);
     expect(a.notes).toEqual([]);
@@ -101,16 +101,35 @@ describe('text hardening', () => {
       expect(compose(base({ text })).notes).toContain('text_fallback');
     }
   });
-  it('years only count as period words in a cue + year + boundary shape near the data year', () => {
-    for (const text of ['Revenue rose in Q4 FY26', 'Revenue rose in 2026.', 'since March 2026, revenue grew', 'Revenue rose in 2026']) {
-      expect(compose(base({ text })).notes).toEqual([]);
-    }
+  it('bare years and dates are digits: always text_fallback', () => {
     for (const text of [
-      'A total of 2010 deals closed.', 'Revenue of 2050 million.', 'An increase in 1999 new accounts.', 'During 2000 calls we closed.',
-      'Terjadi pada 2015 transaksi.', 'Sales may 2010 units.', 'Revenue reached 2020 Q1 levels', 'We closed 2010 deals.', 'Revenue rose in 1999.',
+      'Revenue rose in 2026.', 'Revenue rose in 2026', 'since March 2026, revenue grew', 'A total of 2024.',
+      'Deals closed rose to a total of 2025.', 'Open opportunities: count of 2026, up.', 'Jumlah akun mencapai total sejak 2023!',
+      'Total transaksi pada 2025.', 'The count is in 2028 jan', 'A total of 2010 deals closed.', 'Revenue of 2050 million.',
+      'An increase in 1999 new accounts.', 'During 2000 calls we closed.', 'Terjadi pada 2015 transaksi.', 'Sales may 2010 units.',
+      'Revenue reached 2020 Q1 levels', 'We closed 2010 deals.', 'Revenue rose in 1999.', 'Since 2026-01-01 it rose.',
     ]) {
       expect(compose(base({ text })).notes, text).toContain('text_fallback');
     }
+    expect(compose(base({ text: 'Revenue rose in Q4 FY26' })).notes).toEqual([]);
+  });
+  it('{{period}} is filled by code, localized, and not subject to the digit check', () => {
+    const t = 'Revenue for {{period}} was {{total:s!CDF1}}.';
+    const withRange = (dateRange: string): GroupedResult => ({ ...result, effective: { dateRange, filters: [] } });
+    const lit = compose(base({ text: t }), 'en', withRange('THIS_FISCAL_QUARTER'));
+    expect(lit.text).toBe('Revenue for this fiscal quarter was Rp 8.5B.');
+    expect(lit.notes).toEqual([]);
+    expect(compose(base({ text: t }), 'id', withRange('LAST_FISCAL_YEAR')).text).toBe('Revenue for tahun fiskal lalu was Rp 8,5 M.');
+    const custom = '2026-10-01..2026-12-31';
+    const en = compose(base({ text: t }), 'en', withRange(custom));
+    expect(en.text).toBe('Revenue for 1 Oct 2026 – 31 Dec 2026 was Rp 8.5B.');
+    expect(en.notes).toEqual([]);
+    expect(compose(base({ text: '{{period}}' }), 'id', withRange(custom)).text).toBe('1 Okt 2026 – 31 Des 2026');
+    expect(compose(base({ text: '{{period}}' }), 'en', withRange('')).text).toBe("the report's default period");
+  });
+  it('fallback template uses the readable period label', () => {
+    const r: GroupedResult = { ...result, effective: { dateRange: 'THIS_YEAR', filters: [] } };
+    expect(compose(base({ text: 'is 9' }), 'en', r).text).toBe('Here are the results from Revenue by Segment for this year.');
   });
   it('other numeric characters are not digits to hide behind', () => {
     for (const text of ['Revenue is \u2468 billion', 'Revenue is 2\u00b3']) {
