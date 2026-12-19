@@ -1,0 +1,197 @@
+{
+  "reportMetadata": {
+    "aggregates": [
+      "s!OrderItem.vlocity_cmt__EffectiveRecurringTotal__c",
+      "s!OrderItem.vlocity_cmt__EffectiveOneTimeTotal__c",
+      "s!CDF1",
+      "RowCount"
+    ],
+    "chart": null,
+    "crossFilters": [],
+    "currency": "USD",
+    "customDetailFormula": {
+      "CDF1": {
+        "dataType": "double",
+        "decimalPlaces": 2,
+        "description": null,
+        "formula": "OrderItem.vlocity_cmt__EffectiveRecurringTotal__c * Order.vlocity_cmt__NumberOfContractedMonths__c + OrderItem.vlocity_cmt__EffectiveOneTimeTotal__c",
+        "formulaType": "number",
+        "label": "Revenue (MRC x Duration + OTC)"
+      }
+    },
+    "dashboardSetting": null,
+    "description": "Chart: Revenue per Detail Service (L3 Offer of order products).",
+    "detailColumns": [
+      "Order.OrderNumber",
+      "Quote.Opportunity.Account.Name",
+      "OrderItem.vlocity_cmt__EffectiveRecurringTotal__c",
+      "OrderItem.vlocity_cmt__EffectiveOneTimeTotal__c",
+      "CDF1"
+    ],
+    "developerName": "CS_SOT_Revenue_per_Detail_Service",
+    "division": null,
+    "folderId": "00lMS0000009jh5YAA",
+    "groupingsAcross": [
+      {
+        "dateGranularity": "None",
+        "name": "Quote.RecordType",
+        "sortAggregate": null,
+        "sortOrder": "Asc"
+      }
+    ],
+    "groupingsDown": [
+      {
+        "dateGranularity": "None",
+        "name": "OrderItem.Product2.Name",
+        "sortAggregate": null,
+        "sortOrder": "Asc"
+      }
+    ],
+    "hasDetailRows": true,
+    "hasRecordCount": true,
+    "historicalSnapshotDates": [],
+    "id": "00OSYNTHETIC0001AAA",
+    "name": "Synthetic Matrix",
+    "presentationOptions": {
+      "hasStackedSummaries": false
+    },
+    "reportBooleanFilter": null,
+    "reportFilters": [
+      {
+        "column": "Quote.RecordType",
+        "filterType": "fieldValue",
+        "isRunPageEditable": true,
+        "operator": "equals",
+        "value": "Enterprise Quote,Master Quote"
+      },
+      {
+        "column": "OrderItem.Product2.ProductCode",
+        "filterType": "fieldValue",
+        "isRunPageEditable": true,
+        "operator": "startsWith",
+        "value": "O_"
+      },
+      {
+        "column": "Order.vlocity_cmt__ParentOrderId__c.OrderNumber",
+        "filterType": "fieldValue",
+        "isRunPageEditable": true,
+        "operator": "notEqual",
+        "value": ""
+      }
+    ],
+    "reportFormat": "MATRIX",
+    "reportType": {
+      "label": "CPQ Quotes with Orders and Products",
+      "type": "CPQ_Quotes_with_Orders_and_Products__c"
+    },
+    "scope": "organization",
+    "showGrandTotal": true,
+    "showSubtotals": true,
+    "sortBy": [],
+    "standardDateFilter": {
+      "column": "Quote.Opportunity.CloseDate",
+      "durationValue": "THIS_FISCAL_QUARTER",
+      "endDate": "2026-12-31",
+      "startDate": "2026-10-01"
+    },
+    "standardFilters": null,
+    "supportsRoleHierarchy": false,
+    "userOrHierarchyFilterId": null
+  },
+  "reportExtendedMetadata": {
+    "aggregateColumnInfo": {
+      "RowCount": {
+        "dataType": "int",
+        "label": "Record Count"
+      },
+      "s!OrderItem.vlocity_cmt__EffectiveOneTimeTotal__c": {
+        "dataType": "currency",
+        "label": "Sum of Effective One Time Total"
+      },
+      "s!OrderItem.vlocity_cmt__EffectiveRecurringTotal__c": {
+        "dataType": "currency",
+        "label": "Sum of Effective Recurring Total"
+      },
+      "s!CDF1": {
+        "dataType": "double",
+        "label": "Sum of Revenue (MRC x Duration + OTC)"
+      }
+    },
+    "detailColumnInfo": {
+      "Order.OrderNumber": {
+        "dataType": "string",
+        "entityColumnName": "Order.OrderNumber",
+        "filterValues": [],
+        "filterable": true,
+        "fullyQualifiedName": "Order.OrderNumber",
+        "inactiveFilterValues": [],
+        "isLookup": true,
+        "label": "Order Number",
+        "uniqueCountable": true
+      },
+      "Quote.Opportunity.Account.Name": {
+        "dataType": "string",
+        "entityColumnName": "Account.Name",
+        "filterValues": [],
+        "filterable": true,
+        "fullyQualifiedName": "Quote.Opportunity.Account.Name",
+        "inactiveFilterValues": [],
+        "isLookup": true,
+        "label": "Opportunity Name: Account Name: Account Name",
+        "uniqueCountable": true
+      },
+      "OrderItem.vlocity_cmt__EffectiveRecurringTotal__c": {
+        "dataType": "currency",
+        "entityColumnName": "OrderItem.vlocity_cmt__EffectiveRecurringTotal__c",
+        "filterValues": [],
+        "filterable": true,
+        "fullyQualifiedName": "OrderItem.vlocity_cmt__EffectiveRecurringTotal__c",
+        "inactiveFilterValues": [],
+        "isLookup": false,
+        "label": "Effective Recurring Total",
+        "uniqueCountable": true
+      },
+      "OrderItem.vlocity_cmt__EffectiveOneTimeTotal__c": {
+        "dataType": "currency",
+        "entityColumnName": "OrderItem.vlocity_cmt__EffectiveOneTimeTotal__c",
+        "filterValues": [],
+        "filterable": true,
+        "fullyQualifiedName": "OrderItem.vlocity_cmt__EffectiveOneTimeTotal__c",
+        "inactiveFilterValues": [],
+        "isLookup": false,
+        "label": "Effective One Time Total",
+        "uniqueCountable": true
+      },
+      "CDF1": {
+        "dataType": "double",
+        "entityColumnName": "CDF1",
+        "filterValues": [],
+        "filterable": true,
+        "inactiveFilterValues": [],
+        "isLookup": false,
+        "label": "Revenue (MRC x Duration + OTC)",
+        "uniqueCountable": true
+      }
+    },
+    "groupingColumnInfo": {
+      "OrderItem.Product2.Name": {
+        "dataType": "string",
+        "entityColumnName": "Product2.Name",
+        "filterValues": [],
+        "filterable": true,
+        "fullyQualifiedName": "OrderItem.Product2.Name",
+        "groupingLevel": 0,
+        "inactiveFilterValues": [],
+        "isLookup": true,
+        "label": "Product: Product Offer",
+        "uniqueCountable": true
+      },
+      "Quote.RecordType": {
+        "dataType": "string",
+        "groupingLevel": 0,
+        "label": "Quote Record Type",
+        "filterable": true
+      }
+    }
+  }
+}

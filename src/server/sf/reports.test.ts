@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Config } from '@/server/config';
+import { AppError, type UserCtx } from '@/server/types';
+import summary from './__fixtures__/describe-summary.json';
+import matrix from './__fixtures__/describe-matrix.json';
+
+vi.mock('./cli', () => ({ runSf: vi.fn() }));
+import { runSf } from './cli';
+import { clearReportCache, describeReport, isAllowedReport, listReports } from './reports';
+
+const cfg = { sfApiVersion: 'v62.0', chatbotFolders: ['AI Chatbot'] } as unknown as Config;
+const ctx: UserCtx = { userId: 'u1', instanceUrl: 'https://example.my.salesforce.com', accessToken: 't' };
+const ID = '00OMS000000DluJ2AS';
+const run = vi.mocked(runSf);
+
+const withFormat = (format: string) => ({
+  ...summary,
+  reportMetadata: { ...summary.reportMetadata, reportFormat: format },
+});
+
+function fake(opts: { describes?: Record<string, unknown>; records?: unknown[] } = {}) {
+  const describes = opts.describes ?? { [ID]: summary };
+  const records = opts.records ?? [
+    { Id: ID, Name: 'Revenue per Detail Service', Description: 'd', FolderName: 'AI Chatbot', Format: 'Summary' },
+  ];
+  run.mockImplementation(async (_c, _x, args) => {
+    if (args[0] === 'data') return { records };
+    const id = args[3].split('/')[6];
+    const v = describes[id];
+    if (v instanceof Error) throw v;
+    return v;
+  });
+}
+
+beforeEach(() => { run.mockReset(); clearReportCache(); });
+afterEach(() => vi.useRealTimers());
+
+describe('describeReport', () => {
+  it('maps a summary report', async () => {
+    fake();
+    const r = await describeReport(cfg, ctx, ID, 'AI Chatbot');
+    expect(r).toMatchObject({
+      id: ID, name: 'Revenue per Detail Service', folder: 'AI Chatbot', format: 'SUMMARY', supported: true,
+      url: `https://example.my.salesforce.com/lightning/r/Report/${ID}/view`,
+    });
+    expect(r.groupings).toEqual([
+      { field: 'OrderItem.Product2.Name', label: 'Product: Product Offer', level: 0, axis: 'down' },
+    ]);
+    expect(r.aggregates).toContainEqual({
+      key: 's!OrderItem.vlocity_cmt__EffectiveRecurringTotal__c',
+      label: 'Sum of Effective Recurring Total', dataType: 'currency', uniqueCount: false,
+    });
+    expect(r.aggregates).toContainEqual({ key: 'RowCount', label: 'Record Count', dataType: 'int', uniqueCount: false });
+    expect(r.dateFilter).toEqual({
+      column: 'Quote.Opportunity.CloseDate', label: 'Quote.Opportunity.CloseDate', defaultLiteral: 'THIS_FISCAL_QUARTER',
+    });
+    const fields = r.filterableFields.map((f) => f.field);
+    expect(fields).toContain('Order.OrderNumber');
+    expect(fields).toContain('OrderItem.Product2.Name');
+    expect(new Set(fields).size).toBe(fields.length);
+  });
+
+  it('marks u! aggregates as unique counts', async () => {
+    const m = structuredClone(summary);
+    m.reportMetadata.aggregates = ['u!Order.OrderNumber'];
+    fake({ describes: { [ID]: m } });
+    const r = await describeReport(cfg, ctx, ID);
+    expect(r.aggregates[0]).toMatchObject({ key: 'u!Order.OrderNumber', uniqueCount: true });
+  });
+
+  it('maps matrix groupings across, and null date filter / CUSTOM literal', async () => {
+    const m = structuredClone(matrix) as unknown as typeof summary;
+    delete (m.reportMetadata as { standardDateFilter?: unknown }).standardDateFilter;
+    fake({ describes: { [ID]: m } });
+    const r = await describeReport(cfg, ctx, ID);
+    expect(r.format).toBe('MATRIX');
+    expect(r.groupings.map((g) => [g.field, g.axis, g.level])).toEqual([
+      ['OrderItem.Product2.Name', 'down', 0], ['Quote.RecordType', 'across', 0],
+    ]);
+    expect(r.dateFilter).toBeNull();
+    clearReportCache();
+    const c = structuredClone(summary);
+    c.reportMetadata.standardDateFilter.durationValue = 'CUSTOM';
+    fake({ describes: { [ID]: c } });
+    expect((await describeReport(cfg, ctx, ID)).dateFilter?.defaultLiteral).toBeNull();
+  });
+
+  it.each(['MULTI_BLOCK', 'TABULAR'])('%s is unsupported', async (f) => {
+    fake({ describes: { [ID]: withFormat(f) } });
+    const r = await describeReport(cfg, ctx, ID);
+    expect(r.format).toBe(f);
+    expect(r.supported).toBe(false);
+  });
+
+  it('calls the describe endpoint raw', async () => {
+    fake();
+    await describeReport(cfg, ctx, ID);
+    expect(run).toHaveBeenCalledWith(
+      cfg, ctx, ['api', 'request', 'rest', `/services/data/v62.0/analytics/reports/${ID}/describe`], { raw: true },
+    );
+  });
+});
+
+describe('listReports', () => {
+  it('escapes folder names in the SOQL', async () => {
+    fake({ records: [] });
+    await listReports({ ...cfg, chatbotFolders: ["O'Brien", 'a\\b'] } as Config, ctx);
+    const q = run.mock.calls[0][2][3];
+    expect(q).toContain("'O''Brien'");
+    expect(q).toContain("'a\\\\b'");
+    expect(q).toMatch(/^SELECT Id, Name, Description, FolderName, Format FROM Report WHERE FolderName IN \(.*\) ORDER BY Name$/);
+  });
+
+  it('describes each report with the folder from the query', async () => {
+    fake();
+    const l = await listReports(cfg, ctx);
+    expect(l).toHaveLength(1);
+    expect(l[0].folder).toBe('AI Chatbot');
+  });
+
+  it('skips reports the user cannot access, propagates other errors', async () => {
+    const records = [
+      { Id: ID, Name: 'A', Description: null, FolderName: 'F', Format: 'Summary' },
+      { Id: '00OMS000000DluK2AS', Name: 'B', Description: null, FolderName: 'F', Format: 'Summary' },
+    ];
+    fake({ records, describes: { [ID]: summary, '00OMS000000DluK2AS': new AppError('NO_ACCESS', 'no') } });
+    expect((await listReports(cfg, ctx)).map((r) => r.id)).toEqual([ID]);
+    clearReportCache();
+    fake({ records, describes: { [ID]: summary, '00OMS000000DluK2AS': new AppError('SF_UNAVAILABLE', 'down') } });
+    await expect(listReports(cfg, ctx)).rejects.toMatchObject({ code: 'SF_UNAVAILABLE' });
+  });
+
+  it('describes at most 4 at a time', async () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `00OMS00000000${String(i).padStart(2, '0')}AAA`);
+    let active = 0; let peak = 0;
+    run.mockImplementation(async (_c, _x, args) => {
+      if (args[0] === 'data') return { records: ids.map((Id) => ({ Id, Name: Id, Description: '', FolderName: 'F', Format: 'Summary' })) };
+      active++; peak = Math.max(peak, active);
+      await new Promise((r) => setTimeout(r, 5));
+      active--;
+      return summary;
+    });
+    expect(await listReports(cfg, ctx)).toHaveLength(10);
+    expect(peak).toBe(4);
+  });
+
+  it('caches for 300 s per user, then refetches', async () => {
+    vi.useFakeTimers();
+    fake();
+    await listReports(cfg, ctx);
+    const n = run.mock.calls.length;
+    await listReports(cfg, ctx);
+    expect(run.mock.calls.length).toBe(n);
+    await listReports(cfg, { ...ctx, userId: 'u2' });
+    expect(run.mock.calls.length).toBe(n * 2);
+    vi.advanceTimersByTime(301_000);
+    await listReports(cfg, ctx);
+    expect(run.mock.calls.length).toBe(n * 3);
+  });
+});
+
+describe('isAllowedReport', () => {
+  it('accepts listed ids in 15 or 18 chars, rejects others', async () => {
+    fake();
+    expect(await isAllowedReport(cfg, ctx, ID)).toBe(true);
+    expect(await isAllowedReport(cfg, ctx, ID.slice(0, 15))).toBe(true);
+    expect(await isAllowedReport(cfg, ctx, ID.slice(0, 15) + 'XYZ')).toBe(true);
+    expect(await isAllowedReport(cfg, ctx, '00OXX0000000000AAA')).toBe(false);
+    expect(await isAllowedReport(cfg, ctx, '')).toBe(false);
+  });
+});
