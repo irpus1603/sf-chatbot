@@ -24,7 +24,14 @@ const fresh = <T>(e: Entry<T> | undefined): e is Entry<T> => !!e && Date.now() -
 
 const soqlString = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
 
+export const isReportId = (id: string): boolean => /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/.test(id);
+
+function assertReportId(id: string): void {
+  if (!isReportId(id)) throw new AppError('INVALID_TOOL_INPUT', 'Invalid report id');
+}
+
 export async function describeReportRaw(cfg: Config, ctx: UserCtx, id: string): Promise<any> {
+  assertReportId(id);
   const uc = userCache(ctx.userId);
   const hit = uc.raw.get(id);
   if (fresh(hit)) return hit.value;
@@ -41,6 +48,7 @@ type ColInfo = Record<string, { label?: string; dataType?: string } | undefined>
 
 /** `folder` is not part of the describe payload; listReports passes it from the SOQL row. */
 export async function describeReport(cfg: Config, ctx: UserCtx, id: string, folder = ''): Promise<ReportInfo> {
+  assertReportId(id);
   const raw = await describeReportRaw(cfg, ctx, id);
   const md = raw.reportMetadata ?? {};
   const ext = raw.reportExtendedMetadata ?? {};
@@ -57,7 +65,7 @@ export async function describeReport(cfg: Config, ctx: UserCtx, id: string, fold
   const aggregates: ReportInfo['aggregates'] = (md.aggregates ?? []).map((key: string) => ({
     key,
     label: aggInfo[key]?.label ?? key,
-    dataType: aggInfo[key]?.dataType ?? 'double',
+    dataType: key === 'RowCount' ? 'int' : (aggInfo[key]?.dataType ?? 'double'),
     uniqueCount: key.startsWith('u!'),
   }));
 
@@ -129,8 +137,12 @@ export async function listReports(cfg: Config, ctx: UserCtx): Promise<ReportInfo
   return value;
 }
 
-export async function isAllowedReport(cfg: Config, ctx: UserCtx, id: string): Promise<boolean> {
-  if (id.length < 15) return false;
+export async function resolveAllowedReport(cfg: Config, ctx: UserCtx, id: string): Promise<ReportInfo | null> {
+  if (!isReportId(id)) return null;
   const key = id.slice(0, 15);
-  return (await listReports(cfg, ctx)).some((r) => r.id.slice(0, 15) === key);
+  return (await listReports(cfg, ctx)).find((r) => r.id.slice(0, 15) === key) ?? null;
+}
+
+export async function isAllowedReport(cfg: Config, ctx: UserCtx, id: string): Promise<boolean> {
+  return (await resolveAllowedReport(cfg, ctx, id)) !== null;
 }

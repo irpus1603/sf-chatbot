@@ -6,7 +6,7 @@ import matrix from './__fixtures__/describe-matrix.json';
 
 vi.mock('./cli', () => ({ runSf: vi.fn() }));
 import { runSf } from './cli';
-import { clearReportCache, describeReport, isAllowedReport, listReports } from './reports';
+import { clearReportCache, describeReport, describeReportRaw, isAllowedReport, listReports, resolveAllowedReport } from './reports';
 
 const cfg = { sfApiVersion: 'v62.0', chatbotFolders: ['AI Chatbot'] } as unknown as Config;
 const ctx: UserCtx = { userId: 'u1', instanceUrl: 'https://example.my.salesforce.com', accessToken: 't' };
@@ -160,12 +160,32 @@ describe('listReports', () => {
 });
 
 describe('isAllowedReport', () => {
-  it('accepts listed ids in 15 or 18 chars, rejects others', async () => {
+  it('accepts listed 15- and 18-char ids, rejects others', async () => {
     fake();
     expect(await isAllowedReport(cfg, ctx, ID)).toBe(true);
     expect(await isAllowedReport(cfg, ctx, ID.slice(0, 15))).toBe(true);
-    expect(await isAllowedReport(cfg, ctx, ID.slice(0, 15) + 'XYZ')).toBe(true);
     expect(await isAllowedReport(cfg, ctx, '00OXX0000000000AAA')).toBe(false);
     expect(await isAllowedReport(cfg, ctx, '')).toBe(false);
+  });
+
+  it('rejects malformed ids', async () => {
+    fake();
+    const p = ID.slice(0, 15);
+    for (const bad of [`${p}/../../sobjects/x`, `${p}?x=1`, `${p}..`, `${p} AA`, ID + 'A', ID.slice(0, 16), ID.slice(0, 17), `${ID}AB`]) {
+      expect(await isAllowedReport(cfg, ctx, bad)).toBe(false);
+    }
+  });
+
+  it('resolves to the listed canonical report', async () => {
+    fake();
+    expect((await resolveAllowedReport(cfg, ctx, ID.slice(0, 15)))?.id).toBe(ID);
+    expect(await resolveAllowedReport(cfg, ctx, 'bad/id')).toBeNull();
+  });
+
+  it('describeReportRaw with a bad id makes no runSf call', async () => {
+    fake();
+    await expect(describeReportRaw(cfg, ctx, `${ID.slice(0, 15)}/../x`)).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    await expect(describeReport(cfg, ctx, 'x?y')).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    expect(run).not.toHaveBeenCalled();
   });
 });
