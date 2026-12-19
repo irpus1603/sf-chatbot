@@ -35,7 +35,7 @@ function enqueue<T>(userId: string, job: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function userHome(cfg: Config, userId: string): Promise<string> {
+export async function userHome(cfg: Config, userId: string): Promise<string> {
   const home = path.join(cfg.dataDir, 'sfhome', sha256(userId));
   await fs.mkdir(home, { recursive: true, mode: 0o700 });
   await fs.chmod(home, 0o700);
