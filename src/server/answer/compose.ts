@@ -71,10 +71,10 @@ const norm = (s: string) => s.trim().toLowerCase();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SENTINEL = '\u0001';
 const MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|januari|februari|maret|mei|juni|juli|agustus|oktober|desember|agu|okt|des';
-const YEAR = '(?:19|20)\\d{2}';
-// A 4-digit year is only treated as a period word when it sits next to a period cue.
-const YEAR_BEFORE = new RegExp(`\\b(?:Q[1-4]|FY|H[12]|in|since|during|of|tahun|sejak|pada|kuartal|${MONTHS})\\s+${YEAR}\\b`, 'gi');
-const YEAR_AFTER = new RegExp(`\\b${YEAR}\\s+(?:Q[1-4]|H[12])\\b`, 'gi');
+const CUES = `Q[1-4]|FY|H[12]|in|since|during|of|tahun|sejak|pada|kuartal|${MONTHS}`;
+const PERIOD_TOKEN = `Q[1-4]|H[12]|FY\\d{2,4}|${MONTHS}`;
+// A bare year counts as a period word only after a cue and before end/punctuation/period token, and only near the data's year.
+const YEAR_PHRASE = new RegExp(`\\b(?:${CUES})\\s+((?:19|20)\\d{2})(?=\\s*$|[.,;:!?)]|\\s+(?:${PERIOD_TOKEN})\\b)`, 'gi');
 
 function sortRows(rows: GroupedRow[], aggKey: string, sort: 'desc' | 'asc' | 'report'): GroupedRow[] {
   if (sort === 'report') return rows;
@@ -176,17 +176,19 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   // Group values are Salesforce labels ("5G", "Tier 1"); only ones with a letter, whole-token, so a label "9" cannot excuse a stray 9.
   const labels = [...groupValues].filter((v) => /\p{L}/u.test(v)).sort((x, y) => y.length - x.length)
     .map((v) => `(?<![\\p{L}\\p{Nd}])${escapeRe(v)}(?![\\p{L}\\p{Nd}])`);
+  const fetchedYear = new Date(result.fetchedAt).getUTCFullYear();
+  const okYears = new Set<number>(Number.isFinite(fetchedYear) ? Array.from({ length: 11 }, (_, k) => fetchedYear - 5 + k) : []);
+  for (const y of result.effective.dateRange.match(/\b(?:19|20)\d{2}\b/g) ?? []) okYears.add(Number(y));
   let stripped = filled.replace(new RegExp(`${SENTINEL}[^${SENTINEL}]*${SENTINEL}`, 'g'), ' ');
   const stripWith = [...names, ...labels];
   if (stripWith.length) stripped = stripped.replace(new RegExp(stripWith.join('|'), 'giu'), ' ');
   stripped = stripped
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
-    .replace(YEAR_BEFORE, ' ')
-    .replace(YEAR_AFTER, ' ')
+    .replace(YEAR_PHRASE, (m, y: string) => (okYears.has(Number(y)) ? ' ' : m))
     .replace(/\bFY\s?\d{2,4}\b/gi, ' ')
     .replace(/\bQ[1-4]\b/gi, ' ');
   let text = filled.split(SENTINEL).join('');
-  if (unknown || /\p{Nd}/u.test(stripped)) {
+  if (unknown || /\p{N}/u.test(stripped)) {
     text = STRINGS[locale].fallback(result.reportName, result.effective.dateRange || STRINGS[locale].defaultPeriod);
     notes.push('text_fallback');
   }

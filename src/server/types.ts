@@ -28,7 +28,7 @@ export type GroupedRow = {
 export type GroupedResult = {
   reportId: string; reportName: string; url: string; fetchedAt: string;
   rows: GroupedRow[];                         // leaf groups only
-  subtotals: GroupedRow[];                    // one per non-leaf group, same shape
+  subtotals: GroupedRow[];                    // non-leaf groups, same shape; for MATRIX also each down-leaf total (across summed)
   grandTotal: Record<string, number | null>;
   effective: { dateRange: string; filters: string[] };  // human-readable
 };

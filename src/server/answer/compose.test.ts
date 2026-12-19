@@ -101,11 +101,21 @@ describe('text hardening', () => {
       expect(compose(base({ text })).notes).toContain('text_fallback');
     }
   });
-  it('years only count as period words next to a period cue', () => {
-    expect(compose(base({ text: 'Revenue rose in Q4 FY26' })).notes).toEqual([]);
-    expect(compose(base({ text: 'Revenue rose in 2026' })).notes).toEqual([]);
-    expect(compose(base({ text: 'Revenue rose since March 2026' })).notes).toEqual([]);
-    expect(compose(base({ text: 'We closed 2010 deals.' })).notes).toContain('text_fallback');
+  it('years only count as period words in a cue + year + boundary shape near the data year', () => {
+    for (const text of ['Revenue rose in Q4 FY26', 'Revenue rose in 2026.', 'since March 2026, revenue grew', 'Revenue rose in 2026']) {
+      expect(compose(base({ text })).notes).toEqual([]);
+    }
+    for (const text of [
+      'A total of 2010 deals closed.', 'Revenue of 2050 million.', 'An increase in 1999 new accounts.', 'During 2000 calls we closed.',
+      'Terjadi pada 2015 transaksi.', 'Sales may 2010 units.', 'Revenue reached 2020 Q1 levels', 'We closed 2010 deals.', 'Revenue rose in 1999.',
+    ]) {
+      expect(compose(base({ text })).notes, text).toContain('text_fallback');
+    }
+  });
+  it('other numeric characters are not digits to hide behind', () => {
+    for (const text of ['Revenue is \u2468 billion', 'Revenue is 2\u00b3']) {
+      expect(compose(base({ text })).notes).toContain('text_fallback');
+    }
   });
   it('strips known group labels that contain digits', () => {
     const r: GroupedResult = { ...result, rows: [{ groups: g('5G'), values: { [AMT]: 1, [UNQ]: 1 } }], subtotals: [] };
