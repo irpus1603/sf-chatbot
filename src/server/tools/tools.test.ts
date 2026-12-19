@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Config } from '@/server/config';
+import { AppError, type ReportInfo, type UserCtx } from '@/server/types';
+
+vi.mock('@/server/sf/reports', () => ({ listReports: vi.fn(), resolveAllowedReport: vi.fn() }));
+vi.mock('@/server/sf/runReport', () => ({ runReport: vi.fn() }));
+vi.mock('@/server/auth/tokenStore', () => ({ getTokens: vi.fn() }));
+vi.mock('@/server/sf/cli', () => ({ withRefresh: vi.fn() }));
+import { listReports, resolveAllowedReport } from '@/server/sf/reports';
+import { runReport } from '@/server/sf/runReport';
+import { getTokens } from '@/server/auth/tokenStore';
+import { withRefresh } from '@/server/sf/cli';
+import { TOOL_DEFS, dispatchTool } from './tools';
+
+const cfg = {} as Config;
+const ctx: UserCtx = { userId: 'u1', instanceUrl: 'https://x.my.salesforce.com', accessToken: 't' };
+const ID = '00OMS000000DluJ2AS';
+const report: ReportInfo = {
+  id: ID, name: 'Rev', description: 'd', folder: 'F', format: 'SUMMARY', supported: true,
+  groupings: [], aggregates: [{ key: 's!AMOUNT', label: 'Amount', dataType: 'currency', uniqueCount: false }],
+  dateFilter: null, filterableFields: [{ field: 'STAGE_NAME', label: 'Stage', dataType: 'picklist' }],
+  url: 'https://x/r',
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.mocked(getTokens).mockResolvedValue({ userId: 'u1' } as never);
+  vi.mocked(withRefresh).mockImplementation(async (_c, _t, fn) => fn(ctx));
+  vi.mocked(resolveAllowedReport).mockImplementation(async (_c, _x, id) => (id === ID ? report : null));
+  vi.mocked(listReports).mockResolvedValue([report, { ...report, id: 'X'.repeat(15), supported: false, folder: 'secret' }]);
+});
+
+const run = (input: unknown) => dispatchTool(cfg, ctx, 'run_report', input);
+
+describe('dispatchTool run_report', () => {
+  it('rejects an unknown report id without running', async () => {
+    expect(await run({ report_id: '00OMS000000Zzzz2AS' })).toMatchObject({ ok: false, code: 'NO_ACCESS' });
+    expect(runReport).not.toHaveBeenCalled();
+  });
+  it('rejects an invalid date literal', async () => {
+    expect(await run({ report_id: ID, date_range: { literal: 'NEXT_CENTURY' } })).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+    expect(runReport).not.toHaveBeenCalled();
+  });
+  it('rejects bad custom dates', async () => {
+    for (const date_range of [{ start: '2026-02-01', end: '2026-01-01' }, { start: '2026-1-1', end: '2026-02-01' }]) {
+      expect(await run({ report_id: ID, date_range })).toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    }
+  });
+  it('rejects a filter on a non-filterable field', async () => {
+    const r = await run({ report_id: ID, filters: [{ field: 'SECRET', operator: 'equals', value: 'a' }] });
+    expect(r).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+    expect(runReport).not.toHaveBeenCalled();
+  });
+  it('rejects bad operator, long value, too many filters, extra keys', async () => {
+    const f = { field: 'STAGE_NAME', operator: 'equals', value: 'a' };
+    expect(await run({ report_id: ID, filters: [{ ...f, operator: 'like' }] })).toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    expect(await run({ report_id: ID, filters: [{ ...f, value: 'a'.repeat(201) }] })).toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    expect(await run({ report_id: ID, filters: Array(6).fill(f) })).toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    expect(await run({ report_id: ID, groupBy: 'x' })).toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    expect(runReport).not.toHaveBeenCalled();
+  });
+  it('passes exactly (id, {literal}, [filter]) to runReport and returns the result', async () => {
+    const result = { reportId: ID, rows: [] };
+    vi.mocked(runReport).mockResolvedValue(result as never);
+    const filter = { field: 'STAGE_NAME', operator: 'equals', value: 'Won' };
+    const r = await run({ report_id: ID, date_range: { literal: 'THIS_YEAR' }, filters: [filter] });
+    expect(r).toEqual({ ok: true, data: result });
+    expect(runReport).toHaveBeenCalledWith(cfg, ctx, ID, { literal: 'THIS_YEAR' }, [filter]);
+  });
+  it('accepts a custom range and omits absent options', async () => {
+    vi.mocked(runReport).mockResolvedValue({} as never);
+    await run({ report_id: ID, date_range: { start: '2026-01-01', end: '2026-01-31' } });
+    expect(runReport).toHaveBeenCalledWith(cfg, ctx, ID, { start: '2026-01-01', end: '2026-01-31' }, undefined);
+  });
+  it('maps AppError and hides other errors', async () => {
+    vi.mocked(runReport).mockRejectedValueOnce(new AppError('NO_DATA', 'nothing'));
+    expect(await run({ report_id: ID })).toEqual({ ok: false, code: 'NO_DATA', message: 'nothing' });
+    vi.mocked(runReport).mockRejectedValueOnce(new Error('token abc123 leaked'));
+    expect(await run({ report_id: ID })).toEqual({ ok: false, code: 'SF_UNAVAILABLE', message: 'Salesforce is unavailable' });
+    vi.mocked(runReport).mockRejectedValueOnce(new AppError('SESSION_EXPIRED', 'expired'));
+    expect(await run({ report_id: ID })).toMatchObject({ ok: false, code: 'SESSION_EXPIRED' });
+  });
+  it('returns SESSION_EXPIRED when no stored tokens', async () => {
+    vi.mocked(getTokens).mockResolvedValue(null);
+    expect(await run({ report_id: ID })).toMatchObject({ ok: false, code: 'SESSION_EXPIRED' });
+  });
+});
+
+describe('dispatchTool other tools', () => {
+  it('unknown tool and final_answer give INVALID_TOOL_INPUT', async () => {
+    expect(await dispatchTool(cfg, ctx, 'drop_tables', {})).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+    expect(await dispatchTool(cfg, ctx, 'final_answer', {})).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+  });
+  it('list_reports returns only the allowed fields, unsupported included', async () => {
+    const r = await dispatchTool(cfg, ctx, 'list_reports', {});
+    expect(r.ok && (r.data as unknown[]).length).toBe(2);
+    const first = (r as { data: Record<string, unknown>[] }).data[0];
+    expect(Object.keys(first).sort()).toEqual(['aggregates', 'dateFilter', 'description', 'groupings', 'id', 'name', 'supported']);
+  });
+  it('describe_report returns canonical info, NO_ACCESS when unknown, validates input', async () => {
+    expect(await dispatchTool(cfg, ctx, 'describe_report', { report_id: ID })).toEqual({ ok: true, data: report });
+    expect(await dispatchTool(cfg, ctx, 'describe_report', { report_id: 'nope' })).toMatchObject({ code: 'NO_ACCESS' });
+    expect(await dispatchTool(cfg, ctx, 'describe_report', {})).toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    expect(await dispatchTool(cfg, ctx, 'describe_report', null)).toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+  });
+});
+
+describe('TOOL_DEFS', () => {
+  it('lists the four tools with object schemas; every non-final tool is dispatchable', async () => {
+    expect(TOOL_DEFS.map((t) => t.name)).toEqual(['list_reports', 'describe_report', 'run_report', 'final_answer']);
+    for (const t of TOOL_DEFS) {
+      expect(t.inputSchema.type).toBe('object');
+      if (t.name === 'final_answer') continue;
+      const r = await dispatchTool(cfg, ctx, t.name, { __bad: 1 });
+      expect(r).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+    }
+  });
+  it('final_answer description forbids numbers and explains NONE', () => {
+    const d = TOOL_DEFS.find((t) => t.name === 'final_answer')!.description;
+    expect(d).toMatch(/never write numbers/i);
+    expect(d).toContain('"NONE"');
+  });
+});

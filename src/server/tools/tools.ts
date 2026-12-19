@@ -1,0 +1,194 @@
+import { z } from 'zod';
+import type { Config } from '@/server/config';
+import { AppError, type ErrorCode, type UserCtx } from '@/server/types';
+import { getTokens } from '@/server/auth/tokenStore';
+import { withRefresh } from '@/server/sf/cli';
+import { listReports, resolveAllowedReport } from '@/server/sf/reports';
+import { runReport } from '@/server/sf/runReport';
+
+export type ToolDef = { name: string; description: string; inputSchema: Record<string, unknown> };
+export type ToolOutput = { ok: true; data: unknown } | { ok: false; code: ErrorCode; message: string };
+
+const DATE_LITERALS = [
+  'THIS_FISCAL_QUARTER', 'LAST_FISCAL_QUARTER', 'NEXT_FISCAL_QUARTER', 'THIS_FISCAL_YEAR', 'LAST_FISCAL_YEAR',
+  'THIS_QUARTER', 'LAST_QUARTER', 'THIS_YEAR', 'LAST_YEAR', 'THIS_MONTH', 'LAST_MONTH',
+] as const;
+const FILTER_OPS = ['equals', 'notEqual', 'contains', 'greaterThan', 'lessThan'] as const;
+const MAX_FILTERS = 5;
+const MAX_VALUE = 200; // matches runReport's own cap
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => {
+  const d = new Date(`${s}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}, 'not a real date');
+
+const dateRange = z.union([
+  z.strictObject({ literal: z.enum(DATE_LITERALS) }),
+  z.strictObject({ start: isoDate, end: isoDate }).refine((r) => r.start <= r.end, 'start must be <= end'),
+]);
+
+const filter = z.strictObject({
+  field: z.string().min(1).max(200),
+  operator: z.enum(FILTER_OPS),
+  value: z.string().max(MAX_VALUE),
+});
+
+const reportIdInput = z.strictObject({ report_id: z.string().min(1).max(30) });
+const listInput = z.strictObject({});
+const runInput = z.strictObject({
+  report_id: z.string().min(1).max(30),
+  date_range: dateRange.optional(),
+  filters: z.array(filter).max(MAX_FILTERS).optional(),
+});
+
+const reportIdProp = { type: 'string', description: 'Salesforce Report ID taken from list_reports' };
+
+export const TOOL_DEFS: ToolDef[] = [
+  {
+    name: 'list_reports',
+    description:
+      'List the Reports the user may query: id, name, description, groupings, aggregates, date filter and whether it is supported. ' +
+      'Reports with supported=false cannot be run yet; tell the user so. Call this first.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'describe_report',
+    description: 'Describe one Report: its groupings, aggregates, date filter and the fields that can be used as filters.',
+    inputSchema: { type: 'object', properties: { report_id: reportIdProp }, required: ['report_id'], additionalProperties: false },
+  },
+  {
+    name: 'run_report',
+    description:
+      'Run a Report and return grouped totals only (no detail rows). Optionally override the standard date filter and add up to 5 extra filters ' +
+      'on the fields listed by describe_report. Groupings and the Report\'s own filters cannot be changed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        report_id: reportIdProp,
+        date_range: {
+          description: 'Either a date literal or a custom inclusive range.',
+          oneOf: [
+            {
+              type: 'object',
+              properties: { literal: { type: 'string', enum: [...DATE_LITERALS] } },
+              required: ['literal'], additionalProperties: false,
+            },
+            {
+              type: 'object',
+              properties: {
+                start: { type: 'string', description: 'YYYY-MM-DD', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+                end: { type: 'string', description: 'YYYY-MM-DD, on or after start', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+              },
+              required: ['start', 'end'], additionalProperties: false,
+            },
+          ],
+        },
+        filters: {
+          type: 'array', maxItems: MAX_FILTERS,
+          items: {
+            type: 'object',
+            properties: {
+              field: { type: 'string', description: 'A field from describe_report filterableFields' },
+              operator: { type: 'string', enum: [...FILTER_OPS] },
+              value: { type: 'string', maxLength: MAX_VALUE },
+            },
+            required: ['field', 'operator', 'value'], additionalProperties: false,
+          },
+        },
+      },
+      required: ['report_id'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'final_answer',
+    description:
+      'Give the final answer once you have the data (or know none fits). Never write numbers in text: use only placeholders ' +
+      '{{total:<aggKey>}}, {{value:<aggKey>:<groupValue>}} and {{share:<aggKey>:<groupValue>}}; the system fills in the figures. ' +
+      'Set report_id to "NONE" when no Report fits the question.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        report_id: { type: 'string', description: 'The Report used, or "NONE" when no Report fits' },
+        text: { type: 'string', description: 'Answer text with placeholders instead of numbers' },
+        headline_aggregate: { type: 'string', description: 'Aggregate key for the headline figure' },
+        chart: {
+          oneOf: [
+            { type: 'null' },
+            {
+              type: 'object',
+              properties: {
+                type: { type: 'string', enum: ['bar', 'line', 'pie', 'table'] },
+                group_level: { type: 'integer', minimum: 1 },
+                aggregates: { type: 'array', items: { type: 'string' } },
+                sort: { type: 'string', enum: ['desc', 'asc', 'report'] },
+                top_n: { type: 'integer', minimum: 1 },
+              },
+              required: ['type', 'group_level', 'aggregates', 'sort'], additionalProperties: false,
+            },
+          ],
+        },
+      },
+      required: ['report_id', 'text', 'headline_aggregate', 'chart'], additionalProperties: false,
+    },
+  },
+];
+
+const invalid = (message: string): ToolOutput => ({ ok: false, code: 'INVALID_TOOL_INPUT', message });
+
+function parse<T extends z.ZodType>(schema: T, input: unknown): { ok: true; value: z.infer<T> } | { ok: false; out: ToolOutput } {
+  const r = schema.safeParse(input);
+  if (r.success) return { ok: true, value: r.data };
+  const msg = r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ');
+  return { ok: false, out: invalid(`Invalid input: ${msg}`) };
+}
+
+async function authed<T>(cfg: Config, ctx: UserCtx, fn: (c: UserCtx) => Promise<T>): Promise<T> {
+  const tokens = await getTokens(cfg, ctx.userId);
+  if (!tokens) throw new AppError('SESSION_EXPIRED', 'No stored tokens');
+  return withRefresh(cfg, tokens, fn);
+}
+
+export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, input: unknown): Promise<ToolOutput> {
+  try {
+    switch (name) {
+      case 'list_reports': {
+        const p = parse(listInput, input ?? {});
+        if (!p.ok) return p.out;
+        const reports = await authed(cfg, ctx, (c) => listReports(cfg, c));
+        return {
+          ok: true,
+          data: reports.map((r) => ({
+            id: r.id, name: r.name, description: r.description, groupings: r.groupings,
+            aggregates: r.aggregates, dateFilter: r.dateFilter, supported: r.supported,
+          })),
+        };
+      }
+      case 'describe_report': {
+        const p = parse(reportIdInput, input);
+        if (!p.ok) return p.out;
+        const info = await authed(cfg, ctx, (c) => resolveAllowedReport(cfg, c, p.value.report_id));
+        if (!info) return { ok: false, code: 'NO_ACCESS', message: 'Report not available' };
+        return { ok: true, data: info };
+      }
+      case 'run_report': {
+        const p = parse(runInput, input);
+        if (!p.ok) return p.out;
+        const { report_id, date_range, filters } = p.value;
+        const data = await authed(cfg, ctx, async (c) => {
+          const info = await resolveAllowedReport(cfg, c, report_id);
+          if (!info) throw new AppError('NO_ACCESS', 'Report not available');
+          const allowed = new Set(info.filterableFields.map((f) => f.field));
+          const bad = filters?.find((f) => !allowed.has(f.field));
+          if (bad) throw new AppError('INVALID_TOOL_INPUT', `Field "${bad.field}" cannot be used as a filter on this Report`);
+          return runReport(cfg, c, report_id, date_range, filters);
+        });
+        return { ok: true, data };
+      }
+      default:
+        return invalid(name === 'final_answer' ? 'final_answer is handled by the orchestrator' : `Unknown tool: ${name}`);
+    }
+  } catch (e) {
+    if (e instanceof AppError) return { ok: false, code: e.code, message: e.message };
+    return { ok: false, code: 'SF_UNAVAILABLE', message: 'Salesforce is unavailable' };
+  }
+}
