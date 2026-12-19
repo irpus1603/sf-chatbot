@@ -1,4 +1,146 @@
-# Sandbox pilot setup
+# Sandbox setup
+
+For the Salesforce admin (parts A to D) and the developer (parts E to H). The pilot runs against the sandbox only. The chatbot is read-only: it never writes to Salesforce and never asks for a Salesforce password.
+
+## A. Create the app in Salesforce (admin)
+
+Use an External Client App (preferred) or a Connected App. Setup, then App Manager (or External Client App Manager), then New.
+
+1. Name it "AI Chatbot Leadership" and set a contact email.
+2. Turn on OAuth settings.
+3. Callback URL: `http://localhost:3000/api/auth/callback`. For a hosted pilot, add that host's `/api/auth/callback` URL as well and use the same value for `SF_CALLBACK_URL`.
+4. Selected OAuth scopes: `api` (Manage user data via APIs) and `refresh_token` (Perform requests at any time). Nothing else.
+5. Require Proof Key for Code Exchange (PKCE): on. Do not enable the client credentials or JWT flows. A client secret is not used.
+6. Save. Salesforce can take a few minutes to activate the app.
+7. Copy the **Consumer Key** and give it to the developer through a private channel. It goes into `SF_CLIENT_ID` in `.env` (part E). Do not post it in chat rooms or commit it.
+
+## B. Report folder and Reports (admin)
+
+The chatbot only sees Reports inside the folder named in `CHATBOT_FOLDERS` (default `AI Chatbot – Leadership`, with an en dash).
+
+1. Reports tab, then New Folder. Name: `AI Chatbot – Leadership`.
+2. Share the folder with the pilot users (a public group or the users) as **Viewer** (read-only). Nobody else needs access.
+3. Save these 5 Reports in the folder. Each must be a Summary or Matrix Report (Tabular and Joined Reports are not supported):
+   - Revenue per Service
+   - Revenue per Detail Service
+   - Potential Revenue per Order Date
+   - Status Order Count
+   - Revenue by Product
+4. Open each Report, then Edit, then Properties, and write a short **Description**. The chatbot reads it to choose the right Report, so state in plain words what the Report answers and any business terms it defines. Example: "Revenue grouped by service. Use for questions about revenue per service or product line." Do not put customer names or figures in the description.
+5. Keep the Reports' own filters as they should be. The chatbot only overrides the standard date filter and adds extra filters; it never removes a Report's filters or changes its groupings. Give each Report a standard date field (for example Order Date) so period questions work.
+6. Check that every pilot user can open every Report in the folder (folder access plus access to the underlying objects and fields).
+
+## C. API access for pilot users (admin)
+
+1. Each pilot user needs the **API Enabled** system permission. Add it to their profile or, better, to a permission set assigned to them.
+2. If the org restricts connected apps, set the app's policy to allow the pilot users (Permitted Users: admin-approved, then assign the profile or permission set).
+
+## D. Information for the developer
+
+Send the developer: the Consumer Key, the sandbox login URL, the exact folder name, and the list of pilot users.
+
+## E. Configure `.env` (developer)
+
+1. Copy `.env.example` to `.env`. Never commit `.env`.
+2. Fill in the variables:
+
+| Variable | Value |
+| --- | --- |
+| `SF_LOGIN_URL` | Sandbox URL, `https://b2b-io--cpqpro.sandbox.my.salesforce.com` |
+| `SF_CLIENT_ID` | Consumer Key from part A |
+| `SF_CALLBACK_URL` | `http://localhost:3000/api/auth/callback` (must match the app exactly) |
+| `SF_API_VERSION` | `v62.0` |
+| `SF_BIN` | Path or name of the Salesforce CLI, default `sf` |
+| `CHATBOT_FOLDERS` | `AI Chatbot – Leadership` (comma-separated for several folders) |
+| `DATA_DIR` | Where encrypted tokens are stored, default `./.data` |
+| `SESSION_SECRET` | Random string, at least 32 characters: `openssl rand -base64 48` |
+| `TOKEN_ENC_KEY` | Base64 of exactly 32 random bytes: `openssl rand -base64 32` |
+| `LLM_PROVIDER` | `openai`, `anthropic` or `deepseek` |
+| `LLM_MODEL` | Model name for that provider |
+| `LLM_API_KEY` | API key for that provider |
+| `CURRENCY` | `IDR` |
+
+Empty values fall back to the defaults where one exists. `SF_CLIENT_ID`, `SF_CALLBACK_URL`, `SESSION_SECRET`, `TOKEN_ENC_KEY`, `LLM_PROVIDER`, `LLM_MODEL` and `LLM_API_KEY` are required.
+
+3. The Salesforce CLI (`sf`) must be installed and on the PATH of the server process (or set `SF_BIN`). It is used only to run Reports for the signed-in user.
+
+## F. Choosing the LLM provider, and the DeepSeek check
+
+The model sees Report names, descriptions, grouping labels and the grouped totals needed to write an answer. Grouping labels can contain customer names.
+
+Before setting `LLM_PROVIDER=deepseek`, get written sign-off from security and data protection on:
+
+1. Where DeepSeek processes and stores the data (data residency), and whether that is allowed for this org's customer data.
+2. Whether API inputs are retained or used for training, and the retention period.
+3. The contract or data processing terms that apply to the API (not the consumer app).
+4. Whether the hosted API or a self-hosted model is intended.
+
+Without that sign-off use `openai` or `anthropic`.
+
+## G. Start the app
+
+1. `pnpm install`
+2. `pnpm dev`
+3. Open `http://localhost:3000/en` (Bahasa Indonesia: `/id`).
+4. Sign in with Salesforce on Salesforce's own page. The first sign-in asks the user to approve the app.
+
+## H. Troubleshooting
+
+| Message or code | Likely cause and fix |
+| --- | --- |
+| `NO_ACCESS` | The user cannot see the Report or its folder, the Report is not in `CHATBOT_FOLDERS`, or the user lacks API Enabled. Check folder sharing (part B) and the permission (part C). Names must match exactly, including the en dash. |
+| `SESSION_EXPIRED` | The session lasts 4 hours, or the refresh token was revoked or the app policy changed. Sign in again. If it repeats immediately, check the app's refresh token policy and that the scope `refresh_token` is selected. |
+| `SF_UNAVAILABLE` | Salesforce did not answer or returned an error: sandbox refresh or maintenance, API limits, a wrong `SF_LOGIN_URL`, or a failing Report. Open the Report in Salesforce to confirm, then retry. |
+| `sf` CLI not found | Install the Salesforce CLI, make sure `sf --version` works in the same shell that starts the app, or set `SF_BIN` to the full path. |
+| Login error `redirect_uri_mismatch` | `SF_CALLBACK_URL` differs from the callback URL in the app. They must be identical. |
+| Login error `invalid_client_id` or app not found | Wrong `SF_CLIENT_ID`, or the app is not active yet (wait a few minutes). |
+| `NO_MATCH` for a reasonable question | The Report descriptions do not mention the term. Improve the description (part B step 4). |
+| `LLM_ERROR` | Wrong `LLM_API_KEY` or `LLM_MODEL`, provider outage, or the model did not follow the tool protocol. Try another model. |
+
+## Eval: LLM test set
+
+`evals/leadership-questions.json` holds 15 questions (8 English, 7 Indonesian) with the expected Report and date literal. At least 2 expect "no matching Report". `pnpm eval` runs the real orchestrator, real LLM and real Salesforce tools, and scores the Report chosen and the date literal used. It exits non-zero below 80%.
+
+Setup: sign in once through the app as a pilot user (this stores that user's encrypted tokens in `DATA_DIR`), then find that user's Salesforce user id (18-character id starting `005`).
+
+```
+EVAL_USER_ID=<salesforce user id> pnpm eval
+EVAL_USER_ID=<salesforce user id> pnpm eval --provider openai
+EVAL_USER_ID=<salesforce user id> pnpm eval --provider anthropic
+EVAL_USER_ID=<salesforce user id> pnpm eval --provider deepseek
+```
+
+- `.env` is read automatically. `--provider` replaces `LLM_PROVIDER` only: `LLM_MODEL` and `LLM_API_KEY` still come from the environment, so set them for that provider when running the command, for example `LLM_MODEL=<model> LLM_API_KEY=<key> pnpm eval --provider anthropic`.
+- Exit code 2 means setup is missing (no `EVAL_USER_ID`, or no stored tokens). Exit code 1 means accuracy below 80%.
+- Output per question: the question, expected Report and literal, chosen Report and literal, PASS or FAIL, then total accuracy. It never prints report rows, figures, labels or answer text.
+- The scoring logic is unit tested without network access: `pnpm test src/eval`.
+
+## Eval results
+
+**Pending.** Not run yet: this needs the Connected App, a signed-in pilot user and an LLM API key. After running, record here, per provider:
+
+| Provider | Model | Date | Passed / 15 | Accuracy | Failed questions (text only) |
+| --- | --- | --- | --- | --- | --- |
+| openai | | | | | |
+| anthropic | | | | | |
+| deepseek (only after the part F sign-off) | | | | | |
+
+Target: at least 80% for the provider chosen for the pilot.
+
+## End-to-end check
+
+**Pending.** Needs the same prerequisites. Steps:
+
+1. `pnpm dev`, open `http://localhost:3000/en`, sign in as a pilot user.
+2. Ask the first 3 eval questions: "Revenue per service this quarter", "Jumlah order per status kuartal lalu", "Which product sold most YTD?".
+3. For each, open the footer link to the Report in Salesforce, set the same period, and compare. The headline figure and each bar must equal the Salesforce totals for that period.
+4. Record here: per question, the headline and bars versus the Salesforce totals, match yes or no, and the screenshots (store them outside git or with customer names hidden). Do not paste customer names.
+
+| Question | Report | Period | Headline matches | Bars match | Screenshot |
+| --- | --- | --- | --- | --- | --- |
+| Revenue per service this quarter | | | | | |
+| Jumlah order per status kuartal lalu | | | | | |
+| Which product sold most YTD? | | | | | |
 
 ## Per-user `sf` runner integration test
 
