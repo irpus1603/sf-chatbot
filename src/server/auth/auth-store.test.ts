@@ -1,0 +1,66 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { seal, open } from '@/server/crypto';
+import { saveTokens, getTokens, deleteTokens } from '@/server/auth/tokenStore';
+import { createSessionCookie, readSessionCookie } from '@/server/auth/session';
+import type { Config } from '@/server/config';
+
+const H4 = 4 * 60 * 60 * 1000;
+let dir: string;
+let cfg: Config;
+
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-auth-'));
+  cfg = {
+    dataDir: dir,
+    sessionSecret: 's'.repeat(40),
+    tokenKey: crypto.randomBytes(32),
+  } as Config;
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+describe('crypto', () => {
+  it('round-trips, rejects wrong key and tampering', () => {
+    const k = crypto.randomBytes(32);
+    const s = seal('hello', k);
+    expect(open(s, k)).toBe('hello');
+    expect(() => open(s, crypto.randomBytes(32))).toThrow();
+    const buf = Buffer.from(s, 'base64');
+    buf[buf.length - 1] ^= 1;
+    expect(() => open(buf.toString('base64'), k)).toThrow();
+  });
+});
+
+describe('tokenStore', () => {
+  const t = { userId: 'u@x.com', instanceUrl: 'https://i', accessToken: 'AT', refreshToken: 'RT-secret-123', displayName: 'U', issuedAt: 1 };
+  it('round-trips encrypted with mode 0600', async () => {
+    await saveTokens(cfg, t);
+    expect(await getTokens(cfg, t.userId)).toEqual(t);
+    const f = path.join(dir, 'tokens', crypto.createHash('sha256').update(t.userId).digest('hex') + '.json');
+    expect(fs.readFileSync(f, 'utf8')).not.toContain('RT-secret-123');
+    expect(fs.statSync(f).mode & 0o777).toBe(0o600);
+  });
+  it('returns null for unknown user and deletes', async () => {
+    expect(await getTokens(cfg, 'nobody')).toBeNull();
+    await saveTokens(cfg, t);
+    await deleteTokens(cfg, t.userId);
+    expect(await getTokens(cfg, t.userId)).toBeNull();
+  });
+});
+
+describe('session cookie', () => {
+  it('expires after 4h and rejects tampering', () => {
+    const now = 1_000_000;
+    const c = createSessionCookie(cfg, 'u1', now);
+    expect(readSessionCookie(cfg, c, now + H4 - 1)).toEqual({ userId: 'u1' });
+    expect(readSessionCookie(cfg, c, now + H4 + 1)).toBeNull();
+    const [p, sig] = c.split('.');
+    const bad = Buffer.from(JSON.stringify({ userId: 'u2', exp: now + H4 })).toString('base64url');
+    expect(readSessionCookie(cfg, `${bad}.${sig}`, now)).toBeNull();
+    expect(readSessionCookie(cfg, `${p}.x`, now)).toBeNull();
+    expect(readSessionCookie(cfg, undefined, now)).toBeNull();
+  });
+});
