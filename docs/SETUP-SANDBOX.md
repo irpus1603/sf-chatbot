@@ -4,7 +4,7 @@ For the Salesforce admin (parts A to D) and the developer (parts E to H). The pi
 
 ## A. Create the app in Salesforce (admin)
 
-> **Sandbox status (2026-12-19):** done. The External Client App "AI Chatbot Leadership" was deployed from `deploy/salesforce/` with all three callback URLs below, and the authorize endpoint accepts them. This org blocks new *Connected Apps*, so use an External Client App. To redeploy or change callbacks, edit `deploy/salesforce/` (set the contact email first) and run `sf project deploy start -d force-app -o <alias>` from that folder.
+> **Sandbox status (2026-12-19):** done. The External Client App "AI Chatbot Leadership" was deployed from `deploy/salesforce/` with all three callback URLs below, and the authorize endpoint accepts them. This org blocks new *Connected Apps*, so use an External Client App. The Reports folder "AI Chatbot – Leadership" (view access for all internal users) holds 8 copies of leadership Reports with chatbot Descriptions; its definition is in `deploy/salesforce/force-app/main/default/reports/`. To redeploy or change callbacks, edit `deploy/salesforce/` (set the contact email first) and run `sf project deploy start -d force-app -o <alias>` from that folder.
 
 Use an External Client App (preferred) or a Connected App. Setup, then App Manager (or External Client App Manager), then New.
 
