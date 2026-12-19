@@ -52,7 +52,7 @@ Send the developer: the Consumer Key, the sandbox login URL, the exact folder na
 | `SF_API_VERSION` | `v62.0` |
 | `SF_BIN` | Path or name of the Salesforce CLI, default `sf` |
 | `CHATBOT_FOLDERS` | `AI Chatbot – Leadership` (comma-separated for several folders) |
-| `DATA_DIR` | Where encrypted tokens are stored, default `./.data` |
+| `DATA_DIR` | Where encrypted tokens and each user's `sf` home are stored, default `./.data`. Must be readable only by the app's OS user (see "Token storage" below) |
 | `SESSION_SECRET` | Random string, at least 32 characters: `openssl rand -base64 48` |
 | `TOKEN_ENC_KEY` | Base64 of exactly 32 random bytes: `openssl rand -base64 32` |
 | `LLM_PROVIDER` | `openai`, `anthropic` or `deepseek` |
@@ -84,6 +84,14 @@ Without that sign-off use `openai` or `anthropic`.
 3. Open `http://localhost:3000/en` (Bahasa Indonesia: `/id`).
 4. Sign in with Salesforce on Salesforce's own page. The first sign-in asks the user to approve the app.
 
+### Token storage and remaining exposure
+
+- Refresh tokens are stored encrypted (AES-256-GCM, key `TOKEN_ENC_KEY`) in `DATA_DIR/tokens`.
+- To run Reports, each user gets an isolated `sf` home in `DATA_DIR/sfhome/<hash>`. The Salesforce CLI keeps the user's current **access token** there (the generic Unix keychain, `SF_USE_GENERIC_UNIX_KEYCHAIN`). The CLI encrypts it with a key file that sits in the same folder, so in effect anyone who can read that folder can read the token.
+- That access token is valid at most until the org's session timeout, and only while the user is signed in: sign-out deletes the user's token file and the whole `sf` home, and so does a revoked or expired refresh token.
+- Therefore `DATA_DIR` must be owned by, and readable only by, the OS user that runs the app (`chmod 700`), on a disk that is not shared or backed up to a less protected place. The app creates its own folders with mode 700 and its own files with mode 600.
+- Rotating `TOKEN_ENC_KEY` signs every user out (their stored tokens can no longer be read and are removed).
+
 ## H. Troubleshooting
 
 | Message or code | Likely cause and fix |
@@ -94,6 +102,7 @@ Without that sign-off use `openai` or `anthropic`.
 | `sf` CLI not found | Install the Salesforce CLI, make sure `sf --version` works in the same shell that starts the app, or set `SF_BIN` to the full path. |
 | Login error `redirect_uri_mismatch` | `SF_CALLBACK_URL` differs from the callback URL in the app. They must be identical. |
 | Login error `invalid_client_id` or app not found | Wrong `SF_CLIENT_ID`, or the app is not active yet (wait a few minutes). |
+| `AUTH_ERROR` (login page: "not set up correctly") | Salesforce's token endpoint refused the app itself, not the user: wrong `SF_CLIENT_ID` or `SF_CALLBACK_URL`, or a connected app policy. The server log has `auth_callback_failed` with the code only. Check part A and part E. |
 | `NO_MATCH` for a reasonable question | The Report descriptions do not mention the term. Improve the description (part B step 4). |
 | `LLM_ERROR` | Wrong `LLM_API_KEY` or `LLM_MODEL`, provider outage, or the model did not follow the tool protocol. Try another model. |
 
@@ -144,6 +153,8 @@ Target: at least 80% for the provider chosen for the pilot.
 | Which product sold most YTD? | | | | | |
 
 ## Per-user `sf` runner integration test
+
+**Unverified.** This procedure has not been run successfully. The access token that `sf org display` shows for a locally logged-in alias did not work here: `sf org login access-token` rejected it (401), so the test could not run with it. Prefer checking the per-user runner through the app instead: sign in two pilot users through the app (two browsers) and ask each the same question; each answer must match what that user sees in Salesforce. The steps below are kept for reference only.
 
 `src/server/sf/cli.integration.test.ts` runs two pilot users at the same time through the real `sf` CLI and checks that each sees its own username. It is skipped unless both tokens are set.
 
