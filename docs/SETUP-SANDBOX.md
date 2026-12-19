@@ -100,6 +100,19 @@ Without that sign-off use `openai` or `anthropic`.
 6. The certificate is self-signed, so each browser warns once. To remove the warning, install `.data/certs/lan.crt` as trusted on the colleague's device. Never share `lan.key`.
 7. Give this machine a fixed address (a DHCP reservation on the router), or the callback URL breaks when the IP changes.
 
+### Server deployment (https://salesforce.signalhub.id)
+
+The app runs as a systemd service on `127.0.0.1:3100`; the server's existing Caddy is the only public entry and handles HTTPS (Let's Encrypt, automatic renewal). Files: `deploy/sf-chatbot.service`, `deploy/Caddyfile.salesforce.signalhub.id`.
+
+1. DNS: `salesforce.signalhub.id` A record → the server (done: 103.67.43.61).
+2. Admin: add `https://salesforce.signalhub.id/api/auth/callback` to the app's callback URLs (part A, step 3).
+3. Server prerequisites: Node 22+, pnpm (corepack), Salesforce CLI (`npm i -g @salesforce/cli`; set `SF_BIN` to its path), a system user `sfchatbot`.
+4. Layout: code in `/opt/sf-chatbot/app` (`pnpm install --frozen-lockfile && pnpm build`), `.env` in `/opt/sf-chatbot/.env` (mode 600, owner `sfchatbot`), data in `/opt/sf-chatbot/data` (mode 700, `DATA_DIR=/opt/sf-chatbot/data`). Set `SF_CALLBACK_URL=https://salesforce.signalhub.id/api/auth/callback`.
+5. Service: copy the unit to `/etc/systemd/system/`, then `systemctl enable --now sf-chatbot`.
+6. Caddy: copy the site file next to the existing ones, `caddy validate`, then `systemctl reload caddy`. Existing sites are untouched.
+7. Check: `https://salesforce.signalhub.id/en/login` loads with a valid certificate; sign-in returns to the domain.
+8. Update: `git pull && pnpm install --frozen-lockfile && pnpm build && sudo systemctl restart sf-chatbot`.
+
 ### Token storage and remaining exposure
 
 - Refresh tokens are stored encrypted (AES-256-GCM, key `TOKEN_ENC_KEY`) in `DATA_DIR/tokens`.

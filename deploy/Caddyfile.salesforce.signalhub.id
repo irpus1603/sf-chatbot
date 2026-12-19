@@ -1,0 +1,17 @@
+# Caddy site for the chatbot. Add to the server's Caddy config with an import line,
+# e.g. in /etc/caddy/Caddyfile:  import /etc/caddy/sites/*.caddy
+# Caddy obtains and renews the Let's Encrypt certificate for this name by itself.
+salesforce.signalhub.id {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3100
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	log {
+		output file /var/log/caddy/salesforce.signalhub.id.log
+		format json
+	}
+}

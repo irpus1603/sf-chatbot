@@ -1,0 +1,26 @@
+# systemd unit: the chatbot listens only on 127.0.0.1:3100; Caddy is the public front.
+# Install: sudo cp deploy/sf-chatbot.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now sf-chatbot
+[Unit]
+Description=CPQ Insight Salesforce chatbot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sfchatbot
+Group=sfchatbot
+WorkingDirectory=/opt/sf-chatbot/app
+EnvironmentFile=/opt/sf-chatbot/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/env pnpm exec next start -H 127.0.0.1 -p 3100
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/sf-chatbot/data /opt/sf-chatbot/app/.next
+
+[Install]
+WantedBy=multi-user.target
