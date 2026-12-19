@@ -1,0 +1,39 @@
+export type UserCtx = { userId: string; instanceUrl: string; accessToken: string };
+
+export type DateLiteral =
+  | 'THIS_FISCAL_QUARTER' | 'LAST_FISCAL_QUARTER' | 'NEXT_FISCAL_QUARTER'
+  | 'THIS_FISCAL_YEAR' | 'LAST_FISCAL_YEAR'
+  | 'THIS_QUARTER' | 'LAST_QUARTER' | 'THIS_YEAR' | 'LAST_YEAR'
+  | 'THIS_MONTH' | 'LAST_MONTH';
+export type DateRange = { literal: DateLiteral } | { start: string; end: string }; // ISO yyyy-mm-dd
+
+export type FilterOp = 'equals' | 'notEqual' | 'contains' | 'greaterThan' | 'lessThan';
+export type ExtraFilter = { field: string; operator: FilterOp; value: string };
+
+export type ReportFormat = 'SUMMARY' | 'MATRIX' | 'TABULAR' | 'MULTI_BLOCK';
+export type ReportInfo = {
+  id: string; name: string; description: string; folder: string; format: ReportFormat;
+  supported: boolean;                       // SUMMARY or MATRIX
+  groupings: { field: string; label: string; level: number; axis: 'down' | 'across' }[];
+  aggregates: { key: string; label: string; dataType: string; uniqueCount: boolean }[];
+  dateFilter: { column: string; label: string; defaultLiteral: string } | null;
+  filterableFields: { field: string; label: string; dataType: string }[]; // detail + grouping columns
+  url: string;                              // `${instanceUrl}/lightning/r/Report/${id}/view`
+};
+
+export type GroupedRow = {
+  groups: { field: string; label: string; value: string }[];  // outer → inner
+  values: Record<string, number | null>;                      // aggregate key → value
+};
+export type GroupedResult = {
+  reportId: string; reportName: string; url: string; fetchedAt: string;
+  rows: GroupedRow[];                         // leaf groups only
+  subtotals: GroupedRow[];                    // one per non-leaf group, same shape
+  grandTotal: Record<string, number | null>;
+  effective: { dateRange: string; filters: string[] };  // human-readable
+};
+
+export type ErrorCode =
+  | 'NO_MATCH' | 'NO_DATA' | 'NO_ACCESS' | 'SESSION_EXPIRED' | 'SF_UNAVAILABLE'
+  | 'LLM_ERROR' | 'INVALID_TOOL_INPUT';
+export class AppError extends Error { constructor(public code: ErrorCode, message: string, public detail?: unknown) { super(message); } }
