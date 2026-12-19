@@ -106,6 +106,17 @@ describe('refreshTokens', () => {
     expect(err).toBeInstanceOf(AppError);
     expect(err.code).toBe('SESSION_EXPIRED');
   });
+  it.each([
+    [400, { error: 'invalid_client_id', error_description: 'client identifier invalid' }, 'AUTH_ERROR'],
+    [401, { error: 'invalid_client', error_description: 'invalid client credentials' }, 'AUTH_ERROR'],
+    [403, 'not json', 'AUTH_ERROR'],
+    [503, { error: 'unavailable' }, 'SF_UNAVAILABLE'],
+  ])('maps a %i token-endpoint error other than invalid_grant (%j) to %s', async (status, body, code) => {
+    const { fn } = fakeFetch([{ status, body }]);
+    await expect(refreshTokens(cfg, base, fn)).rejects.toMatchObject({ code });
+    const ex = fakeFetch([{ status, body }]);
+    await expect(exchangeCode(cfg, 'c', 'v', ex.fn)).rejects.toMatchObject({ code });
+  });
 });
 
 describe('getUserCtx', () => {
@@ -130,5 +141,14 @@ describe('getUserCtx', () => {
     expect(ctx.accessToken).toBe('new-at');
     expect(tokens.accessToken).toBe('new-at');
     expect((await getTokens(cfg, '005ABC'))?.accessToken).toBe('new-at');
+  });
+  it('a revoked refresh token deletes the stored tokens and the sf home', async () => {
+    await saveTokens(cfg, { ...base, issuedAt: Date.now() - 60 * 60 * 1000 });
+    const home = path.join(dir, 'sfhome', crypto.createHash('sha256').update('005ABC').digest('hex'));
+    fs.mkdirSync(home, { recursive: true });
+    const { fn } = fakeFetch([{ status: 400, body: { error: 'invalid_grant' } }]);
+    await expect(getUserCtx(cfg, createSessionCookie(cfg, '005ABC'), fn)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
+    expect(await getTokens(cfg, '005ABC')).toBeNull();
+    expect(fs.existsSync(home)).toBe(false);
   });
 });

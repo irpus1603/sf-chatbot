@@ -21,7 +21,7 @@ const ctxFor = (userId: string, accessToken = 'tok-1'): UserCtx => ({
   userId, instanceUrl: 'https://example.my.salesforce.com', accessToken,
 });
 
-type Call = { file: string; args: string[]; env: NodeJS.ProcessEnv };
+type Call = { file: string; args: string[]; env: NodeJS.ProcessEnv; cwd?: string };
 function fakeExec(handler?: (c: Call) => Promise<{ stdout: string; stderr: string }> | { stdout: string; stderr: string }) {
   const calls: Call[] = [];
   const exec: ExecFn = async (file, args, opts) => {
@@ -71,12 +71,74 @@ describe('runSf', () => {
     expect(calls.filter((c) => c.args[1] === 'login')).toHaveLength(2);
   });
 
-  it('raw mode skips --json and returns the parsed body', async () => {
-    const { exec, calls } = fakeExec((c) =>
-      c.args[1] === 'login' ? { stdout: '{"status":0,"result":{}}', stderr: '' } : { stdout: '{"reports":[1]}', stderr: '' });
+  const login = (c: Call) => c.args[1] === 'login';
+  const okLogin = { stdout: '{"status":0,"result":{}}', stderr: '' };
+  const rest = (statusCode: number, body: unknown) =>
+    JSON.stringify({ status: statusCode >= 400 ? 1 : 0, result: { statusCode, headers: {}, body }, warnings: [] });
+  const exitWith = (stdout: string, stderr = '') => Object.assign(new Error('exit 1'), { code: 1, stdout, stderr });
+
+  it('raw (REST) mode runs with --json and returns the response body', async () => {
+    const { exec, calls } = fakeExec((c) => (login(c) ? okLogin : { stdout: rest(200, { reports: [1] }), stderr: '' }));
     const r = await runSf(cfg, ctxFor(`user-${n}`), ['api', 'request', 'rest', '/x'], { exec, raw: true });
     expect(r).toEqual({ reports: [1] });
-    expect(calls[1].args).toEqual(['api', 'request', 'rest', '/x', '-o', 'cb']);
+    expect(calls[1].args).toEqual(['api', 'request', 'rest', '/x', '-o', 'cb', '--json']);
+  });
+
+  it('runs sf with cwd set to the user home', async () => {
+    const seen: (string | undefined)[] = [];
+    const exec: ExecFn = async (_f, args, opts) => {
+      seen.push(opts.cwd);
+      return args[1] === 'login' ? okLogin : { stdout: '{"status":0,"result":{}}', stderr: '' };
+    };
+    const ctx = ctxFor(`user-${n}`);
+    await runSf(cfg, ctx, ['org', 'display'], { exec });
+    expect(seen).toHaveLength(2);
+    for (const cwd of seen) expect(cwd).toBe(path.join(cfg.dataDir, 'sfhome', sha(ctx.userId)));
+  });
+
+  it.each([
+    ['HTTP 401 envelope', () => { throw exitWith(rest(401, [{ errorCode: 'INVALID_SESSION_ID', message: 'Session expired or invalid' }])); }],
+    ['refreshAuth error envelope', () => { throw exitWith(JSON.stringify({ status: 1, name: 'INVALID_SESSION_ID', message: 'Session expired or invalid', exitCode: 1 })); }],
+    ['stderr only', () => { throw exitWith('', 'Error (INVALID_SESSION_ID): Session expired or invalid'); }],
+    ['stderr only, expired wording', () => { throw exitWith('', 'Error: Your access token has expired.'); }],
+  ])('an expired token on a REST call (%s) gives SESSION_EXPIRED', async (_name, fail) => {
+    const { exec } = fakeExec((c) => (login(c) ? okLogin : fail()));
+    await expect(runSf(cfg, ctxFor(`user-${n}`), ['api', 'request', 'rest', '/x'], { exec, raw: true }))
+      .rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
+  });
+
+  it.each([
+    [403, [{ errorCode: 'FORBIDDEN', message: 'You don\'t have sufficient privileges' }]],
+    [404, [{ errorCode: 'NOT_FOUND', message: 'm' }]],
+    [403, 'not json'],
+  ])('a REST %i response gives NO_ACCESS', async (status, body) => {
+    const { exec } = fakeExec((c) => (login(c) ? okLogin : (() => { throw exitWith(rest(status, body)); })()));
+    await expect(runSf(cfg, ctxFor(`user-${n}`), ['api', 'request', 'rest', '/x'], { exec, raw: true }))
+      .rejects.toMatchObject({ code: 'NO_ACCESS' });
+  });
+
+  it('a REST 500 gives SF_UNAVAILABLE', async () => {
+    const { exec } = fakeExec((c) => (login(c) ? okLogin : (() => { throw exitWith(rest(500, [{ errorCode: 'UNKNOWN_EXCEPTION', message: 'm' }])); })()));
+    await expect(runSf(cfg, ctxFor(`user-${n}`), ['api', 'request', 'rest', '/x'], { exec, raw: true }))
+      .rejects.toMatchObject({ code: 'SF_UNAVAILABLE' });
+  });
+
+  it('expired-token stderr on a REST call triggers withRefresh and the retry succeeds', async () => {
+    const tokens: StoredTokens = {
+      userId: `user-${n}`, instanceUrl: 'https://example.my.salesforce.com', accessToken: 'old',
+      refreshToken: 'r', displayName: 'U', issuedAt: 1,
+    };
+    vi.mocked(refreshTokens).mockResolvedValue({ ...tokens, accessToken: 'new' });
+    const calls_: number[] = [];
+    const { exec } = fakeExec((c) => {
+      if (login(c)) return okLogin;
+      // The first REST call fails the way sf really reports an expired access token.
+      if (calls_.length === 0) { calls_.push(1); throw exitWith('', 'Error (INVALID_SESSION_ID): Session expired or invalid'); }
+      return { stdout: rest(200, { ok: 1 }), stderr: '' };
+    });
+    const r = await withRefresh(cfg, tokens, (ctx) => runSf(cfg, ctx, ['api', 'request', 'rest', '/x'], { exec, raw: true }));
+    expect(r).toEqual({ ok: 1 });
+    expect(refreshTokens).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -100,9 +162,10 @@ describe('runSf', () => {
     ['INVALID_SESSION_ID', 'SESSION_EXPIRED'],
     ['INSUFFICIENT_ACCESS', 'NO_ACCESS'],
     ['NOT_FOUND', 'NO_ACCESS'],
-  ])('maps raw body errorCode %s to %s', async (errorCode, code) => {
+    ['FORBIDDEN', 'NO_ACCESS'],
+  ])('maps a REST error body errorCode %s to %s', async (errorCode, code) => {
     const { exec } = fakeExec((c) =>
-      c.args[1] === 'login' ? { stdout: '{"status":0,"result":{}}', stderr: '' } : { stdout: JSON.stringify([{ errorCode, message: 'm' }]), stderr: '' });
+      c.args[1] === 'login' ? { stdout: '{"status":0,"result":{}}', stderr: '' } : { stdout: rest(400, [{ errorCode, message: 'm' }]), stderr: '' });
     await expect(runSf(cfg, ctxFor(`user-${n}`), ['api', 'request', 'rest', '/x'], { exec, raw: true }))
       .rejects.toMatchObject({ code });
   });

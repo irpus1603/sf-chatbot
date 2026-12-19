@@ -57,6 +57,29 @@ describe('tokenStore', () => {
     await deleteTokens(cfg, t.userId);
     expect(await getTokens(cfg, t.userId)).toBeNull();
   });
+  it('deleteTokens also removes the user\'s sf home (the CLI\'s copy of the access token)', async () => {
+    const home = path.join(dir, 'sfhome', crypto.createHash('sha256').update(t.userId).digest('hex'));
+    const other = path.join(dir, 'sfhome', 'other-user');
+    fs.mkdirSync(path.join(home, '.sfdx'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.sfdx', 'key.json'), '{}');
+    fs.mkdirSync(other, { recursive: true });
+    await saveTokens(cfg, t);
+    await deleteTokens(cfg, t.userId);
+    expect(fs.existsSync(home)).toBe(false);
+    expect(fs.existsSync(other)).toBe(true);
+    await expect(deleteTokens(cfg, 'never-signed-in')).resolves.toBeUndefined();
+  });
+  it('a corrupt token file or a rotated key reads as signed out and the file is removed', async () => {
+    const f = path.join(dir, 'tokens', crypto.createHash('sha256').update(t.userId).digest('hex') + '.json');
+    await saveTokens(cfg, t);
+    const rotated = { ...cfg, tokenKey: crypto.randomBytes(32) } as Config;
+    expect(await getTokens(rotated, t.userId)).toBeNull();
+    expect(fs.existsSync(f)).toBe(false);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, 'not json');
+    expect(await getTokens(cfg, t.userId)).toBeNull();
+    expect(fs.existsSync(f)).toBe(false);
+  });
 });
 
 describe('session cookie', () => {

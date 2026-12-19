@@ -7,11 +7,12 @@ import type { Config } from '@/server/config';
 import { refreshTokens } from '@/server/auth/oauth';
 import { saveTokens, type StoredTokens } from '@/server/auth/tokenStore';
 import { AppError, type UserCtx } from '@/server/types';
+import { sfHomeDir } from './home';
 
 export type ExecFn = (
   file: string,
   args: string[],
-  opts: { env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number },
+  opts: { env: NodeJS.ProcessEnv; timeout: number; maxBuffer: number; cwd: string },
 ) => Promise<{ stdout: string; stderr: string }>;
 
 const execFileP = promisify(execFile);
@@ -36,7 +37,7 @@ function enqueue<T>(userId: string, job: () => Promise<T>): Promise<T> {
 }
 
 export async function userHome(cfg: Config, userId: string): Promise<string> {
-  const home = path.join(cfg.dataDir, 'sfhome', sha256(userId));
+  const home = sfHomeDir(cfg, userId);
   await fs.mkdir(home, { recursive: true, mode: 0o700 });
   await fs.chmod(home, 0o700);
   return home;
@@ -55,29 +56,37 @@ function buildEnv(home: string, extra: Record<string, string> = {}): NodeJS.Proc
   return env as NodeJS.ProcessEnv;
 }
 
+const EXPIRED = /INVALID_SESSION_ID|expired/i;
+const NO_ACCESS_CODES = new Set(['INSUFFICIENT_ACCESS', 'INSUFFICIENT_ACCESS_OR_READONLY', 'NOT_FOUND', 'FORBIDDEN']);
+
 function fromErrorCode(code: string | undefined, message: string): AppError {
-  if (code === 'INVALID_SESSION_ID') return new AppError('SESSION_EXPIRED', 'Salesforce session expired');
-  if (code === 'INSUFFICIENT_ACCESS' || code === 'INSUFFICIENT_ACCESS_OR_READONLY' || code === 'NOT_FOUND') {
-    return new AppError('NO_ACCESS', 'No access to this Salesforce resource', { code, message });
-  }
-  return new AppError('SF_UNAVAILABLE', 'Salesforce CLI call failed', { code, message });
+  if (code === 'INVALID_SESSION_ID' || EXPIRED.test(message)) return new AppError('SESSION_EXPIRED', 'Salesforce session expired');
+  if (code && NO_ACCESS_CODES.has(code)) return new AppError('NO_ACCESS', 'No access to this Salesforce resource', { code });
+  return new AppError('SF_UNAVAILABLE', 'Salesforce CLI call failed', { code });
 }
 
-// Throws an AppError when the parsed sf output is an error envelope / Salesforce error body.
-function throwIfError(parsed: unknown, raw: boolean): void {
-  if (raw) {
-    if (Array.isArray(parsed) && parsed.length > 0 && parsed[0] && typeof parsed[0] === 'object' && 'errorCode' in parsed[0]) {
-      const e = parsed[0] as { errorCode?: string; message?: string };
-      throw fromErrorCode(e.errorCode, String(e.message ?? ''));
-    }
-    return;
-  }
-  if (parsed && typeof parsed === 'object' && 'status' in parsed) {
-    const p = parsed as { status?: number; name?: string; message?: string };
-    if (p.status === 0) return;
-    if (p.status === 401) throw new AppError('SESSION_EXPIRED', 'Salesforce session expired');
-    throw fromErrorCode(p.name, String(p.message ?? ''));
-  }
+type RestResult = { statusCode: number; body: unknown };
+const isRestResult = (v: unknown): v is RestResult =>
+  !!v && typeof v === 'object' && typeof (v as { statusCode?: unknown }).statusCode === 'number';
+
+// `sf api request rest --json` prints { status, result: { statusCode, headers, body } } for any HTTP
+// response (status 1 and exit 1 when statusCode >= 400); body is the parsed JSON response.
+function restBody(r: RestResult): unknown {
+  const { statusCode, body } = r;
+  if (statusCode < 400) return body;
+  if (statusCode === 401) throw new AppError('SESSION_EXPIRED', 'Salesforce session expired');
+  if (statusCode === 403 || statusCode === 404) throw new AppError('NO_ACCESS', 'No access to this Salesforce resource', { statusCode });
+  const first = Array.isArray(body) && body[0] && typeof body[0] === 'object' ? (body[0] as { errorCode?: string; message?: string }) : {};
+  throw fromErrorCode(first.errorCode, String(first.message ?? ''));
+}
+
+// Returns the command result, or throws an AppError for an sf error envelope / HTTP error.
+function unwrap(parsed: unknown, rest: boolean): unknown {
+  const p = (parsed && typeof parsed === 'object' ? parsed : {}) as { status?: number; name?: string; message?: string; result?: unknown };
+  if (rest && isRestResult(p.result)) return restBody(p.result);
+  if (p.status === 0) return p.result;
+  if (p.status === 401) throw new AppError('SESSION_EXPIRED', 'Salesforce session expired');
+  throw fromErrorCode(p.name, String(p.message ?? ''));
 }
 
 function tryParse(s: unknown): unknown | undefined {
@@ -86,25 +95,25 @@ function tryParse(s: unknown): unknown | undefined {
 }
 
 async function execSf(
-  cfg: Config, exec: ExecFn, args: string[], env: NodeJS.ProcessEnv, timeout: number, raw: boolean,
+  cfg: Config, exec: ExecFn, args: string[], env: NodeJS.ProcessEnv, cwd: string, timeout: number, rest: boolean,
 ): Promise<unknown> {
   let stdout: string;
   try {
-    ({ stdout } = await exec(cfg.sfBin, args, { env, timeout, maxBuffer: MAX_BUFFER }));
+    ({ stdout } = await exec(cfg.sfBin, args, { env, cwd, timeout, maxBuffer: MAX_BUFFER }));
   } catch (e) {
-    // sf --json prints its JSON error on stdout even on a non-zero exit.
-    const err = e as { stdout?: string; code?: unknown; killed?: boolean; signal?: string | null };
+    // sf --json prints its JSON (error envelope or HTTP result) on stdout even on a non-zero exit.
+    const err = e as { stdout?: string; stderr?: string; code?: unknown; killed?: boolean; signal?: string | null };
     const parsed = tryParse(err.stdout);
-    if (parsed !== undefined) {
-      throwIfError(parsed, raw);
-    }
+    if (parsed !== undefined) return unwrap(parsed, rest);
+    // Some failures (e.g. an expired access token during sf's own auth check) only reach stderr.
+    // stderr is matched, never logged or kept.
+    if (typeof err.stderr === 'string' && EXPIRED.test(err.stderr)) throw new AppError('SESSION_EXPIRED', 'Salesforce session expired');
     const timedOut = err.killed === true || !!err.signal;
     throw new AppError('SF_UNAVAILABLE', timedOut ? 'Salesforce CLI timed out' : 'Salesforce CLI unavailable', { code: err.code });
   }
   const parsed = tryParse(stdout);
   if (parsed === undefined) throw new AppError('SF_UNAVAILABLE', 'Salesforce CLI returned unreadable output');
-  throwIfError(parsed, raw);
-  return parsed;
+  return unwrap(parsed, rest);
 }
 
 async function ensureLogin(
@@ -115,7 +124,7 @@ async function ensureLogin(
   const have = await fs.readFile(hashFile, 'utf8').catch(() => '');
   if (have === want) return;
   const args = ['org', 'login', 'access-token', '-r', ctx.instanceUrl, '-a', ALIAS, '-p', '--json'];
-  await execSf(cfg, exec, args, buildEnv(home, { SF_ACCESS_TOKEN: ctx.accessToken }), timeout, false);
+  await execSf(cfg, exec, args, buildEnv(home, { SF_ACCESS_TOKEN: ctx.accessToken }), home, timeout, false);
   await fs.writeFile(hashFile, want, { mode: 0o600 });
 }
 
@@ -127,13 +136,12 @@ export async function runSf(
 ): Promise<unknown> {
   const exec = opts.exec ?? defaultExec;
   const timeout = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const raw = opts.raw === true;
+  // raw: an `api request rest` call; the result is the HTTP response body.
+  const rest = opts.raw === true;
   return enqueue(ctx.userId, async () => {
     const home = await userHome(cfg, ctx.userId);
     await ensureLogin(cfg, ctx, home, exec, timeout);
-    const full = [...args, '-o', ALIAS, ...(raw ? [] : ['--json'])];
-    const parsed = await execSf(cfg, exec, full, buildEnv(home), timeout, raw);
-    return raw ? parsed : (parsed as { result?: unknown }).result;
+    return execSf(cfg, exec, [...args, '-o', ALIAS, '--json'], buildEnv(home), home, timeout, rest);
   });
 }
 

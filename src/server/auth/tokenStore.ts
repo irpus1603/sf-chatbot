@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Config } from '@/server/config';
 import { seal, open } from '@/server/crypto';
+import { sfHomeDir } from '@/server/sf/home';
 
 export type StoredTokens = {
   userId: string;
@@ -40,9 +41,19 @@ export async function getTokens(cfg: Config, userId: string): Promise<StoredToke
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw e;
   }
-  return JSON.parse(open(JSON.parse(raw).data, cfg.tokenKey)) as StoredTokens;
+  try {
+    return JSON.parse(open(JSON.parse(raw).data, cfg.tokenKey)) as StoredTokens;
+  } catch {
+    // Corrupt file or a rotated TOKEN_ENC_KEY: the tokens are unusable, so treat the user as
+    // signed out (they are sent to sign in) and drop the bad file.
+    await fs.rm(fileFor(cfg, userId), { force: true });
+    return null;
+  }
 }
 
+/** Removes every credential kept for the user: the encrypted token file and the sf CLI home,
+ *  which holds the CLI's copy of the current access token. Used on logout and revocation. */
 export async function deleteTokens(cfg: Config, userId: string): Promise<void> {
   await fs.rm(fileFor(cfg, userId), { force: true });
+  await fs.rm(sfHomeDir(cfg, userId), { recursive: true, force: true });
 }

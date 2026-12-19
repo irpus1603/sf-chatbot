@@ -32,10 +32,14 @@ async function postToken(cfg: Config, form: Record<string, string>, fetchFn: Fet
   } catch {
     throw new AppError('SF_UNAVAILABLE', 'Salesforce token endpoint unreachable');
   }
-  if (res.status === 400 || res.status === 401 || res.status === 403) {
-    throw new AppError('SESSION_EXPIRED', 'Salesforce rejected the grant');
+  if (!res.ok) {
+    if (res.status >= 500) throw new AppError('SF_UNAVAILABLE', `Salesforce token endpoint returned ${res.status}`);
+    const err = await res.json().then((b: { error?: unknown }) => b?.error, () => undefined);
+    // Only an invalid/expired/revoked grant means "sign in again"; anything else (bad client id,
+    // callback URL, app policy) is a configuration problem the user cannot fix by retrying.
+    if (err === 'invalid_grant') throw new AppError('SESSION_EXPIRED', 'Salesforce rejected the grant');
+    throw new AppError('AUTH_ERROR', `Salesforce token endpoint returned ${res.status}`, { error: typeof err === 'string' ? err : undefined });
   }
-  if (!res.ok) throw new AppError('SF_UNAVAILABLE', `Salesforce token endpoint returned ${res.status}`);
   return (await res.json()) as Record<string, string>;
 }
 

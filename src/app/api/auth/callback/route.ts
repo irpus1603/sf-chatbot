@@ -5,6 +5,7 @@ import { saveTokens } from '@/server/auth/tokenStore';
 import { SESSION_COOKIE, SESSION_TTL_MS, createSessionCookie } from '@/server/auth/session';
 import { PKCE_COOKIE, STATE_COOKIE, baseCookie, localeOf } from '@/server/auth/cookies';
 import { AppError } from '@/server/types';
+import { log } from '@/server/log';
 
 export async function GET(req: NextRequest) {
   const cfg = loadConfig();
@@ -37,6 +38,7 @@ export async function GET(req: NextRequest) {
     return finish(res);
   } catch (e) {
     const reason = e instanceof AppError ? e.code : 'ERROR';
+    log.info({ event: 'auth_callback_failed', code: reason }); // code only: no token, code or user data
     return finish(NextResponse.redirect(new URL(`/${locale}/login?error=${reason}`, req.url)));
   }
 }
