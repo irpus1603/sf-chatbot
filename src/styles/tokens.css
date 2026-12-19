@@ -1,0 +1,420 @@
+/* Copied from /Users/mac-mini-home/Supriyadi/Projects/jasmin/cpass-portal/frontend/src/styles/tokens.css
+   on 2026-12-19. Changes from the source: the back-office tile and button tokens (--bo-*, --on-bo-btn)
+   are removed. Everything else is unchanged: this file is a copy, not a fork. */
+
+/* =============================================================================
+   SOCA design tokens — the single source of truth for colour, shape and type.
+   =============================================================================
+
+   Palette copied from soca-security-dashboard-v4.0/soca-control, which in
+   turn extracted it from soca-template/dashboard/dashboard-css.css. Keep the
+   two in step: this file is a copy, not a fork.
+
+   Nothing else in the codebase may declare a colour. Templates use var(--x);
+   if a value is missing here, add it here rather than hardcoding it in a
+   page, which is how ~190 loose hex values accumulated across 18 templates.
+
+   The short legacy names (--p, --bg, --tx, --tl, --bd, --ok, --da …) are kept
+   deliberately: every existing page already references them, so re-valuing
+   them repaints the whole app without touching a single call site. The longer
+   --soca-* names below are the palette as the template defines it; the short
+   names are aliases onto it.
+
+   Three deviations from the template, all for contrast. Its status pairings
+   are #60B477 on #EAF7EE (2.2:1) and #DD4E72 on #F9E6EE (3.0:1), which fail
+   WCAG AA for 13px text. The fills are unchanged; only the text is darkened.
+
+   Third, soca-edge only: --soca-text-muted is #6E7073, not the template's
+   #747577. soca-edge leans on muted text for table headers and secondary
+   labels at 12px, and #747577 measures 4.61:1 on white but only 4.30:1 on
+   --soca-bg-app, which is what those labels actually sit on. #6E7073 is
+   4.97:1 and 4.63:1 — the smallest shift that clears AA on both grounds.
+   ============================================================================= */
+
+:root {
+  /* ---------- Brand ramp ---------- */
+  --soca-primary-600: #2b2b2c; /* active menu, primary button, icons */
+  --soca-primary-500: #4d4d4f; /* chart line */
+  --soca-primary-400: #8e8e91; /* bar gradient bottom */
+  --soca-primary-100: #fff1b8; /* active menu background */
+  --soca-primary-50: #fff6d1; /* chart area fill */
+  --soca-primary-700: #000000; /* hover / pressed */
+
+  /* ---------- Surfaces ---------- */
+  --soca-bg-outer: #f2f1ec;
+  --soca-bg-app: #fbfaf7;
+  --soca-surface: #ffffff;
+  --soca-border: #e4e4e6;
+  --soca-border-soft: #efeff0;
+
+  /* ---------- Text ---------- */
+  --soca-text: #2b2b2c;
+  --soca-text-2: #4d4d4f;
+  --soca-text-muted: #5e5e61; /* see deviation 3 in the header */
+
+  /* ---------- Status (text darkened, fills as given) ---------- */
+  --soca-success: #17633f;
+  --soca-success-bg: #e6f4ee;
+  --soca-danger: #a3211a;
+  --soca-danger-bg: #fdecea;
+  --soca-warning: #7a5200;
+  --soca-warning-bg: #fff4d1;
+  --soca-info: #0b6a61;
+  --soca-info-bg: #e3f5f3;
+
+  /* ---------- IOH brand (2026-11 redesign) ----------
+     Indosat yellow is a FILL only: primary buttons and the brand mark. It never
+     carries text on white (1.5:1); text on it is charcoal (11:1). The ink colours
+     above (--soca-primary-*) stay dark so links, borders and selections keep 4.5:1. */
+  --brand: #ffcb05;
+  --brand-hover: #f2b800;
+  --brand-pressed: #e0aa00;
+  --on-brand: #2b2b2c;
+  --danger-fill: #c4141b;
+  --on-danger: #ffffff;
+
+  /* Text that sits on a filled brand/status surface. */
+  --soca-on-primary: #ffffff;
+  /* Letterbox behind snapshots and video — stays black in both themes. */
+  --soca-media-bg: #000000;
+
+  /* ---------- soca-edge addition, not in the source palette ----------
+     Panels that are deliberately dark in BOTH themes: the destructive-action
+     modal, the video player shell, log and JSON blocks. Letting these follow
+     --soca-surface would flip them to light in the light theme, which is the
+     one place the design leans on darkness to say "this is different". Kept
+     here rather than as loose hex so a future sync can see what is local. */
+  --soca-console: #12151c;
+  --soca-console-2: #191d26;
+  --soca-console-text: #e8eaee;
+  --soca-console-mute: #9ba1ac;
+
+  /* ---------- Severity ramp ----------
+     Each step drops in lightness as well as hue, so the four stay separable
+     in greyscale and for red-green colour blindness. */
+  --soca-sev-critical: #9e1f46;
+  --soca-sev-high: #dd4e72;
+  --soca-sev-medium: #ec9c59;
+  --soca-sev-low: #7dc292;
+
+  /* ---------- Chart palette ---------- */
+  --soca-chart-blue: #3364f6;
+  --soca-chart-green: #7dc292;
+  --soca-chart-orange: #ec9c59;
+  --soca-chart-purple: #8b7bd8;
+  --soca-chart-teal: #4fb3a5;
+  --soca-chart-gauge: #6bce87;
+  --soca-chart-inactive: #eeeff3;
+  --soca-chart-gridline: #e5e7eb;
+  --soca-chart-compare: #c9ccd3;
+  /* Categorical series for multi-series charts, in this fixed order. Checked with the
+     dataviz validator: lightness band, chroma floor and colour-blind separation pass on
+     the light surface; s2 and s5 are under 3:1 there, so every chart keeps a legend,
+     tooltips and a table view. */
+  --soca-chart-s1: #3364f6;
+  --soca-chart-s2: #e8833a;
+  --soca-chart-s3: #16a394;
+  --soca-chart-s4: #8b6cdc;
+  --soca-chart-s5: #4cae5c;
+
+  /* ---------- Shape ---------- */
+  --soca-radius-shell: 12px;
+  --soca-radius-card: 8px;
+  --soca-radius-inner: 8px;
+  --soca-radius-pill: 999px;
+  --soca-radius-badge: 6px;
+  --soca-shadow-card: 0 1px 2px rgba(43, 43, 44, 0.05);
+  --soca-shadow-btn: 0 1px 2px rgba(43, 43, 44, 0.12);
+  --soca-shadow-pop: 0 8px 24px rgba(43, 43, 44, 0.12);
+
+  /* ---------- Type scale ---------- */
+  --soca-font:
+    "Inter", "DM Sans", "SF Pro Display", -apple-system, "Segoe UI", sans-serif;
+  --soca-fs-page-title: 24px;
+  --soca-fs-hero: 36px;
+  --soca-fs-kpi: 28px;
+  --soca-fs-card-title: 16px;
+  --soca-fs-menu: 14px;
+  --soca-fs-body: 14px;
+  --soca-fs-small: 13px;
+  --soca-fs-axis: 12px;
+
+  /* Report accent: overridden per page by the .rpt-* classes below. */
+  --ac2: var(--soca-primary-600);
+  --ac2-on: var(--soca-on-primary);
+  --ac2-dim: rgba(43, 43, 44, 0.1);
+  --ac2-soft: rgba(43, 43, 44, 0.04);
+
+  /* ---------- Spatial scale ----------
+     4px base. Every gap, pad and inset comes from here, so a screen has one
+     rhythm instead of the 0.65 / 0.7 / 0.875rem drift that accumulates when
+     each template picks its own numbers. */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s7: 32px;
+  --s8: 40px;
+  --s9: 56px;
+
+  /* ---------- Radius aliases ---------- */
+  --radius: var(--soca-radius-card);
+  --radius-inner: var(--soca-radius-inner);
+  --radius-pill: var(--soca-radius-pill);
+  --radius-badge: var(--soca-radius-badge);
+
+  /* ---------- Motion ----------
+     An operations console should feel instant, not animated. Durations stay
+     short and easing stays out of the way; the one expressive moment is the
+     page-load stagger. */
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-1: 110ms;
+  --dur-2: 190ms;
+  --dur-3: 320ms;
+
+  /* ---------- Focus ----------
+     One ring for the whole app, so keyboard users never have to hunt. */
+  --focus-ring: 0 0 0 3px rgba(236, 0, 140, 0.35);
+  --scrim: rgb(0 0 0 / 0.35); /* behind dialogs and the mobile menu drawer */
+
+  /* Shell geometry */
+  --sw: 248px;
+  --sc: 60px;
+
+  /* ---------- soca-edge aliases ----------
+     soca-edge's own components (soca.css, .ui-*) were written against these
+     names. Pointing them at the palette above repaints every one of them
+     without editing a single call site — the same trick soca-control uses
+     for its legacy short names. */
+  --accent: var(--soca-primary-600);
+  --accent-lt: var(--soca-primary-100);
+  --bg: var(--soca-bg-app);
+  --surface: var(--soca-surface);
+  --border: var(--soca-border);
+  --text: var(--soca-text);
+  --text-body: var(--soca-text-2);
+  --text-mute: var(--soca-text-muted);
+
+  --ok-text: var(--soca-success);
+  --ok-soft: var(--soca-success-bg);
+  --warn-text: var(--soca-warning);
+  --warn-soft: var(--soca-warning-bg);
+  --fail-text: var(--soca-danger);
+  --fail-soft: var(--soca-danger-bg);
+  --unk-text: var(--soca-text-2);
+  --unk-soft: var(--soca-border-soft);
+
+  /* Meter and pill dots need a solid fill, not the soft background. */
+  --ok-fill: var(--soca-success);
+  --warn-fill: var(--soca-warning);
+  --fail-fill: var(--soca-danger);
+  --unk-fill: var(--soca-text-muted);
+
+  /* Message channels (inbox badges). Each holds 4.5:1 under white glyphs and text. */
+  --ch-whatsapp: #17703f;
+  --ch-rcs: #0b6a61;
+  --ch-email: #8e1065;
+  --ch-telegram: #1f5f8b;
+  --ch-sms: #2f5c9a;
+  --ch-voice: #7a5200;
+  --ch-other: #475467;
+  --ch-on: #ffffff;
+  /* WhatsApp Flow sketches: the CTA button and chat wallpaper Meta draws. White on
+     #008069 is 5.1:1. */
+  --wa-cta: #008069;
+  --wa-on-cta: #ffffff;
+  --wa-wallpaper: #efeae2;
+  --envelope: #ffffff;
+  --envelope-line: #5e5e61;
+  --mailbag: #d9c6a3;
+  --mail-paper: #ffffff; /* email previews: mail apps show HTML email on white */
+  --mailbag-line: #8a6d3b;
+  /* Back-office door: charcoal with a muted gold, the evening pair to the yellow door. */
+  --door-check: #7a5200;
+  --postman-shirt: #ffcb05;
+  --postman-pants: #2b2b2c;
+  --postman-pants-back: #5e5e61;
+  --postman-strap: #8a6d3b;
+  --postman-cap: #2b2b2c;
+  --postman-skin: #d9a77c;
+  --road: #ebe7dc;
+  --road-line: #ffffff;
+  /* Call / answer button fill; white on it is 5.0:1. */
+  --call-go: #15803d;
+  --on-call-go: #ffffff;
+
+  /* Supervisor whispers: a violet tint apart from notes (amber) and messages. Text
+     holds 4.5:1 on the soft fill. */
+  --whisper-soft: #f3effd;
+  --whisper-border: #7c5cd6;
+  --whisper-text: #4c2fa8;
+
+  /* Bot builder step groups: an ink for the icon and a tint behind it. */
+  --grp-messaging: #2f5c9a;
+  --grp-question: #0b6a61;
+  --grp-logic: #4d4d4f;
+  --grp-ai: #8e1065;
+  --grp-integration: #1f5f8b;
+  --grp-ticketing: #17633f;
+
+  /* ---------- IOH brand colours (back-office Services card) ----------
+     Decorative only: gradient stripes and tints. State is always carried by words. */
+  --ioh-yellow: #ffcb05;
+  --ioh-red: #ed1c24;
+  --ioh-magenta: #c6168d;
+  --ioh-turquoise: #32bcad;
+  --ioh-gradient: linear-gradient(
+    90deg,
+    var(--ioh-yellow),
+    var(--ioh-red),
+    var(--ioh-magenta),
+    var(--ioh-turquoise)
+  );
+  --ioh-gradient-soft: linear-gradient(
+    90deg,
+    rgb(255 203 5 / 0.14),
+    rgb(237 28 36 / 0.1),
+    rgb(198 22 141 / 0.1),
+    rgb(50 188 173 / 0.14)
+  );
+}
+
+/* =============================================================================
+   Dark theme.
+
+   The source template is light-only — it ships no dark values at all. These
+   are derived: the brand blue lifted until it holds 4.5:1 on the dark ground,
+   and the surfaces rebuilt as a neutral ramp rather than inverted warm greys.
+   ============================================================================= */
+[data-theme="dark"] {
+  --soca-primary-600: #ffd84d;
+  --soca-primary-500: #ffd84d;
+  --soca-primary-400: #b4b4b7;
+  --soca-primary-100: #3a3210;
+  --soca-primary-50: #2a250e;
+  --soca-primary-700: #ffe380;
+
+  --soca-bg-outer: #0f0f10;
+  --soca-bg-app: #161617;
+  --soca-surface: #1f1f20;
+  --soca-border: #2e2e30;
+  --soca-border-soft: #262628;
+
+  --soca-text: #ededed;
+  --soca-text-2: #b4b4b7;
+  --soca-text-muted: #9a9a9e;
+
+  /* The dark palette lightens the primary so it can be READ on a dark ground.
+     soca-edge also uses it as a button FILL, and white on #7E9EFB is 2.57:1 —
+     the one place this palette breaks when carried across. Text on a filled
+     primary therefore flips dark here: #0B0D12 on #7E9EFB is 7.56:1. */
+  --soca-on-primary: #1a1a1b;
+
+  --brand: #ffcb05;
+  --brand-hover: #ffd84d;
+  --brand-pressed: #f2b800;
+  --on-brand: #1a1a1b;
+  --danger-fill: #e0443c;
+  --on-danger: #1a1a1b;
+
+  --soca-success: #5fc57f;
+  --soca-success-bg: #16301f;
+  --soca-danger: #f5809f;
+  --soca-danger-bg: #37131f;
+  --soca-warning: #f0a868;
+  --soca-warning-bg: #33280a;
+  --soca-info: #5fc9ba;
+  --soca-info-bg: #12302c;
+
+  --soca-sev-critical: #e0567c;
+  --soca-sev-high: #f5809f;
+  --soca-sev-medium: #f0a868;
+  --soca-sev-low: #7fc896;
+
+  --soca-chart-blue: #7e9efb;
+  --soca-chart-green: #7fc896;
+  --soca-chart-orange: #f0a868;
+  --soca-chart-purple: #a594e8;
+  --soca-chart-teal: #5fc9ba;
+  --soca-chart-gauge: #7fc896;
+  --soca-chart-inactive: #262b36;
+  --soca-chart-gridline: #262b36;
+  --soca-chart-compare: #4a515f;
+  /* Own dark steps (not a flip), validated against --soca-surface: all checks pass. */
+  --soca-chart-s1: #5f86f7;
+  --soca-chart-s2: #d47a38;
+  --soca-chart-s3: #1aa392;
+  --soca-chart-s4: #9374e6;
+  --soca-chart-s5: #4fa64a;
+
+  --soca-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --soca-shadow-btn: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --soca-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.45);
+
+  --surface-hover: #29292b;
+  --surface-active: var(--soca-primary-100);
+
+  --ac2-dim: rgba(255, 216, 77, 0.14);
+  --ac2-soft: rgba(255, 216, 77, 0.07);
+  --focus-ring: 0 0 0 3px rgba(255, 92, 186, 0.5);
+
+  /* Channels: same hues, a step lighter so badges read on the dark ground while
+     keeping 4.5:1 under white. */
+  --ch-whatsapp: #15803d;
+  --ch-rcs: #2563eb;
+  --ch-email: #c2410c;
+  --ch-telegram: #0e7490;
+  --ch-sms: #7c3aed;
+  --ch-voice: #db2777;
+  --ch-other: #5b6472;
+
+  --wa-cta: #21c063;
+  --wa-on-cta: #0b141a;
+  --wa-wallpaper: #0b141a;
+  --envelope: #ededed;
+  --envelope-line: #5e5e61;
+  --mailbag: #a68b5b;
+  --mail-paper: #ffffff;
+  --mailbag-line: #e0c895;
+  --door-check: #ffd84d;
+  --postman-shirt: #ffcb05;
+  --postman-pants: #b4b4b7;
+  --postman-pants-back: #8e8e91;
+  --postman-strap: #e0c895;
+  --postman-cap: #ededed;
+  --postman-skin: #d9a77c;
+  --road: #232325;
+  --road-line: #3a3a3c;
+  --call-go: #22c55e;
+  --on-call-go: #0b141a;
+  --whisper-soft: #241d3b;
+  --whisper-border: #a594e8;
+  --whisper-text: #cdc3f5;
+
+  --grp-messaging: #8fb1e6;
+  --grp-question: #5fc9ba;
+  --grp-logic: #b4b4b7;
+  --grp-ai: #f08cc8;
+  --grp-integration: #7fb8e0;
+  --grp-ticketing: #5fc57f;
+
+  /* IOH brand colours: a step lighter on the dark ground, tints a little stronger. */
+  --ioh-yellow: #ffd84d;
+  --ioh-red: #f0555b;
+  --ioh-magenta: #e04bb0;
+  --ioh-turquoise: #4fd1c2;
+  --ioh-gradient-soft: linear-gradient(
+    90deg,
+    rgb(255 216 77 / 0.2),
+    rgb(240 85 91 / 0.16),
+    rgb(224 75 176 / 0.16),
+    rgb(79 209 194 / 0.2)
+  );
+
+  /* The soca-edge aliases above are declared with var(), so they follow these
+     dark values automatically. Nothing to repeat here — re-declaring one would
+     silently freeze it at its light value. */
+}

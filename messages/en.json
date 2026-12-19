@@ -1,0 +1,30 @@
+{
+  "app": { "name": "CPQ Insight", "tag": "Leadership", "title": "Ask" },
+  "login": {
+    "title": "Sign in",
+    "lead": "Ask your Salesforce reports questions in plain language.",
+    "button": "Sign in with Salesforce",
+    "note": "You sign in on Salesforce's own page. This app never sees your password."
+  },
+  "sidebar": {
+    "newQuestion": "New question",
+    "recent": "Recent",
+    "noRecent": "Your questions will appear here.",
+    "reports": "Reports I can answer from",
+    "loadingReports": "Loading reports…",
+    "noReports": "No reports are available to you yet.",
+    "reportsError": "Reports could not be loaded.",
+    "starter": "Show me {name}",
+    "about": "About {name}",
+    "signedIn": "Signed in with Salesforce",
+    "signOut": "Sign out",
+    "close": "Close menu"
+  },
+  "topbar": {
+    "menu": "Open menu",
+    "language": "Language",
+    "theme": "Theme",
+    "themeToDark": "Switch to dark theme",
+    "themeToLight": "Switch to light theme"
+  }
+}

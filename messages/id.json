@@ -1,0 +1,30 @@
+{
+  "app": { "name": "CPQ Insight", "tag": "Pimpinan", "title": "Tanya" },
+  "login": {
+    "title": "Masuk",
+    "lead": "Ajukan pertanyaan ke laporan Salesforce Anda dengan bahasa sehari-hari.",
+    "button": "Masuk dengan Salesforce",
+    "note": "Anda masuk melalui halaman resmi Salesforce. Aplikasi ini tidak pernah melihat kata sandi Anda."
+  },
+  "sidebar": {
+    "newQuestion": "Pertanyaan baru",
+    "recent": "Terbaru",
+    "noRecent": "Pertanyaan Anda akan tampil di sini.",
+    "reports": "Laporan yang bisa saya gunakan",
+    "loadingReports": "Memuat laporan…",
+    "noReports": "Belum ada laporan yang tersedia untuk Anda.",
+    "reportsError": "Laporan tidak dapat dimuat.",
+    "starter": "Tampilkan {name}",
+    "about": "Tentang {name}",
+    "signedIn": "Masuk dengan Salesforce",
+    "signOut": "Keluar",
+    "close": "Tutup menu"
+  },
+  "topbar": {
+    "menu": "Buka menu",
+    "language": "Bahasa",
+    "theme": "Tema",
+    "themeToDark": "Beralih ke tema gelap",
+    "themeToLight": "Beralih ke tema terang"
+  }
+}
