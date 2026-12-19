@@ -43,6 +43,14 @@ describe('tokenStore', () => {
     expect(fs.readFileSync(f, 'utf8')).not.toContain('RT-secret-123');
     expect(fs.statSync(f).mode & 0o777).toBe(0o600);
   });
+  it('handles concurrent saves for the same user', async () => {
+    const a = { ...t, accessToken: 'A' };
+    const b = { ...t, accessToken: 'B' };
+    await Promise.all([saveTokens(cfg, a), saveTokens(cfg, b)]);
+    const got = await getTokens(cfg, t.userId);
+    expect([a, b]).toContainEqual(got);
+    expect(fs.readdirSync(path.join(dir, 'tokens')).filter((f) => f.endsWith('.tmp'))).toEqual([]);
+  });
   it('returns null for unknown user and deletes', async () => {
     expect(await getTokens(cfg, 'nobody')).toBeNull();
     await saveTokens(cfg, t);

@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Config } from '@/server/config';
@@ -21,10 +21,15 @@ function fileFor(cfg: Config, userId: string): string {
 export async function saveTokens(cfg: Config, t: StoredTokens): Promise<void> {
   const file = fileFor(cfg, t.userId);
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify({ v: 1, data: seal(JSON.stringify(t), cfg.tokenKey) }), { mode: 0o600 });
-  await fs.chmod(tmp, 0o600);
-  await fs.rename(tmp, file);
+  const tmp = `${file}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    await fs.writeFile(tmp, JSON.stringify({ v: 1, data: seal(JSON.stringify(t), cfg.tokenKey) }), { mode: 0o600 });
+    await fs.chmod(tmp, 0o600);
+    await fs.rename(tmp, file);
+  } catch (e) {
+    await fs.rm(tmp, { force: true });
+    throw e;
+  }
 }
 
 export async function getTokens(cfg: Config, userId: string): Promise<StoredTokens | null> {
