@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { formatValue, periodLabel } from '@/lib/format';
 import type { GroupedResult, GroupedRow, ReportInfo } from '@/server/types';
 
 // What the LLM submits via the final_answer tool.
@@ -8,6 +9,8 @@ export type FinalAnswerInput = {
   headline_aggregate: string;
   chart: { type: 'bar' | 'line' | 'pie' | 'table'; group_level: number; aggregates: string[]; sort: 'desc' | 'asc' | 'report'; top_n?: number } | null;
 };
+
+export { formatValue, periodLabel };
 
 type Locale = 'en' | 'id';
 type Note = 'chart_fallback' | 'text_fallback';
@@ -40,26 +43,14 @@ export function parseFinalAnswer(input: unknown): FinalAnswerInput | null {
   return r.success ? (r.data as FinalAnswerInput) : null;
 }
 
-const numberFormat = (locale: Locale) => new Intl.NumberFormat(locale === 'id' ? 'id-ID' : 'en-US', { notation: 'compact', maximumFractionDigits: 1 });
-
-export function formatValue(v: number | null, dataType: string, locale: Locale, currency: string): string {
-  if (v === null || !Number.isFinite(v)) return '—';
-  const n = numberFormat(locale).format(v).replace(/\u00a0/g, ' ');
-  if (dataType === 'currency') return `${currency === 'IDR' ? 'Rp' : currency} ${n}`;
-  if (dataType === 'percent') return `${n}%`;
-  return n;
-}
-
 const STRINGS = {
   en: {
-    defaultPeriod: "the report's default period",
     fallback: (report: string, period: string) => `Here are the results from ${report} for ${period}.`,
     previous: { label: 'Same, previous period', question: 'Show the same results for the previous period.' },
     drill: (g: string) => ({ label: `Drill into ${g}`, question: `Break these results down by ${g}.` }),
     table: { label: 'Show as table', question: 'Show these results as a table.' },
   },
   id: {
-    defaultPeriod: 'periode bawaan laporan',
     fallback: (report: string, period: string) => `Berikut hasil dari ${report} untuk ${period}.`,
     previous: { label: 'Periode sebelumnya, sama', question: 'Tampilkan hasil yang sama untuk periode sebelumnya.' },
     drill: (g: string) => ({ label: `Rinci menurut ${g}`, question: `Rinci hasil ini menurut ${g}.` }),
@@ -70,35 +61,6 @@ const STRINGS = {
 const norm = (s: string) => s.trim().toLowerCase();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SENTINEL = '\u0001';
-const LITERALS = {
-  en: {
-    THIS_FISCAL_QUARTER: 'this fiscal quarter', LAST_FISCAL_QUARTER: 'last fiscal quarter', NEXT_FISCAL_QUARTER: 'next fiscal quarter',
-    THIS_FISCAL_YEAR: 'this fiscal year', LAST_FISCAL_YEAR: 'last fiscal year',
-    THIS_QUARTER: 'this quarter', LAST_QUARTER: 'last quarter', THIS_YEAR: 'this year', LAST_YEAR: 'last year',
-    THIS_MONTH: 'this month', LAST_MONTH: 'last month',
-  },
-  id: {
-    THIS_FISCAL_QUARTER: 'kuartal fiskal ini', LAST_FISCAL_QUARTER: 'kuartal fiskal lalu', NEXT_FISCAL_QUARTER: 'kuartal fiskal depan',
-    THIS_FISCAL_YEAR: 'tahun fiskal ini', LAST_FISCAL_YEAR: 'tahun fiskal lalu',
-    THIS_QUARTER: 'kuartal ini', LAST_QUARTER: 'kuartal lalu', THIS_YEAR: 'tahun ini', LAST_YEAR: 'tahun lalu',
-    THIS_MONTH: 'bulan ini', LAST_MONTH: 'bulan lalu',
-  },
-} as const;
-
-// Readable period label made by code from the effective date range (the LLM never writes it).
-function periodLabel(dateRange: string, locale: Locale): string {
-  const range = dateRange.trim();
-  if (!range) return STRINGS[locale].defaultPeriod;
-  const lit = (LITERALS[locale] as Record<string, string>)[range];
-  if (lit) return lit;
-  const m = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(range);
-  if (m) {
-    const f = new Intl.DateTimeFormat(locale === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-    return `${f.format(new Date(`${m[1]}T00:00:00Z`))} – ${f.format(new Date(`${m[2]}T00:00:00Z`))}`;
-  }
-  return range;
-}
-
 function sortRows(rows: GroupedRow[], aggKey: string, sort: 'desc' | 'asc' | 'report'): GroupedRow[] {
   if (sort === 'report') return rows;
   const dir = sort === 'desc' ? -1 : 1;

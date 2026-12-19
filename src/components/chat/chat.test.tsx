@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { NextIntlClientProvider } from 'next-intl';
+import en from '../../../messages/en.json';
+import id from '../../../messages/id.json';
+import type { Answer } from '@/server/answer/compose';
+import type { ErrorCode } from '@/server/types';
+import { AnswerCard } from './AnswerCard';
+import { AskBox } from './AskBox';
+import { ErrorNotice } from './ErrorNotice';
+import { ProgressSteps } from './ProgressSteps';
+import { buildCsv } from './csv';
+
+vi.mock('./ChartView', () => ({ ChartView: () => <div data-testid="chart" /> }));
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const wrap = (ui: React.ReactNode, locale: 'en' | 'id' = 'en') => (
+  <NextIntlClientProvider locale={locale} messages={locale === 'en' ? en : id}>{ui}</NextIntlClientProvider>
+);
+
+const answer = (over: Partial<Answer> = {}): Answer => ({
+  text: 'Revenue is led by Cloud.',
+  headline: { label: 'Total revenue', value: 1500000000, formatted: 'Rp 1.5B' },
+  chart: { type: 'bar', categories: ['Cloud', 'Voice'], series: [{ key: 's', name: 'Revenue', data: [900, 600] }], unit: 'currency' },
+  table: { columns: ['Service', 'Revenue'], rows: [['Cloud', 900], ['=Voice', 600]] },
+  source: { reportId: '00O000000000001AAA', reportName: 'Revenue per Service', url: 'https://example.my.salesforce.com/lightning/r/Report/00O000000000001AAA/view', period: 'THIS_YEAR', filters: [], fetchedAt: '2026-12-19T10:00:00Z' },
+  followUps: [{ label: 'Same, previous period', question: 'Show the same results for the previous period.' }, { label: 'Show as table', question: 'Show these results as a table.' }],
+  notes: [],
+  ...over,
+});
+
+describe('AnswerCard', () => {
+  it('shows the headline, a report link that opens in a new tab, and every follow-up', async () => {
+    const a = answer();
+    const onAsk = vi.fn();
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={onAsk} />));
+    expect(screen.getByText('Rp 1.5B')).toBeTruthy();
+    const link = screen.getByRole('link', { name: /Open report in Salesforce/ });
+    expect(link.getAttribute('href')).toBe(a.source.url);
+    expect(link.getAttribute('target')).toBe('_blank');
+    for (const f of a.followUps) expect(screen.getByRole('button', { name: f.label })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Show as table' }));
+    expect(onAsk).toHaveBeenCalledWith('Show these results as a table.');
+  });
+
+  it('toggles between chart and table', async () => {
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.getByTestId('chart')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(screen.queryByTestId('chart')).toBeNull();
+    expect(screen.getByRole('columnheader', { name: 'Service' })).toBeTruthy();
+  });
+
+  it('with no chart and a chart_fallback note shows the table and the fallback line', () => {
+    render(wrap(<AnswerCard answer={answer({ chart: null, notes: ['chart_fallback'] })} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.getByText('Chart unavailable — showing table')).toBeTruthy();
+    expect(screen.getByRole('table')).toBeTruthy();
+    expect(screen.queryByTestId('chart')).toBeNull();
+  });
+
+  it('CSV download has the table columns as its header', async () => {
+    let blob: Blob | undefined;
+    URL.createObjectURL = vi.fn((b: Blob) => { blob = b; return 'blob:x'; });
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
+    await userEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+    const text = (await blob!.text()).replace(/^\uFEFF/, '');
+    expect(text.split('\r\n')[0].split(',')).toEqual(answer().table.columns);
+  });
+});
+
+describe('buildCsv', () => {
+  it('quotes commas and neutralises formulas', () => {
+    const csv = buildCsv({ columns: ['A', 'B'], rows: [['x, y', 1], ['=1+1', null]] });
+    expect(csv).toBe('A,B\r\n"x, y",1\r\n\'=1+1,\r\n');
+  });
+});
+
+describe('ErrorNotice', () => {
+  const codes: ErrorCode[] = ['NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'INVALID_TOOL_INPUT'];
+  for (const locale of ['en', 'id'] as const) {
+    it.each(codes)(`renders a localized message for %s (${locale})`, (code) => {
+      render(wrap(<ErrorNotice code={code} folder="Leadership" onAsk={vi.fn()} />, locale));
+      expect((screen.getByRole('alert').textContent ?? '').trim().length).toBeGreaterThan(10);
+    });
+  }
+  it('NO_ACCESS names the folder', () => {
+    render(wrap(<ErrorNotice code="NO_ACCESS" folder="AI Chatbot – Leadership" onAsk={vi.fn()} />));
+    expect(screen.getByRole('alert').textContent).toContain('AI Chatbot – Leadership');
+  });
+  it('SESSION_EXPIRED links to the sign-in route', () => {
+    render(wrap(<ErrorNotice code="SESSION_EXPIRED" folder="f" onAsk={vi.fn()} />));
+    expect(screen.getByRole('link', { name: /Sign in/ }).getAttribute('href')).toBe('/api/auth/login');
+  });
+  it('NO_MATCH lists closest reports that ask a new question, and links to Reports', async () => {
+    const onAsk = vi.fn();
+    render(wrap(<ErrorNotice code="NO_MATCH" closest={['Revenue per Service']} folder="f" onAsk={onAsk} />));
+    await userEvent.click(screen.getByRole('button', { name: 'Revenue per Service' }));
+    expect(onAsk).toHaveBeenCalledWith('Show me Revenue per Service');
+    expect(screen.getByRole('link', { name: /reports/i }).getAttribute('href')).toBe('#sidebar-reports');
+  });
+});
+
+describe('ProgressSteps', () => {
+  it('shows Found report and Ran {report} · {period} when done', () => {
+    render(wrap(<ProgressSteps state="done" locale="en" steps={[{ type: 'step', step: 'finding' }, { type: 'step', step: 'running', reportName: 'Revenue per Service', period: 'THIS_YEAR' }]} />));
+    expect(screen.getByText(/Found report/)).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toContain('Ran Revenue per Service · this year');
+  });
+});
+
+describe('AskBox', () => {
+  it('sends on Enter, trims, and clears', async () => {
+    const onAsk = vi.fn();
+    render(wrap(<AskBox busy={false} onAsk={onAsk} />));
+    await userEvent.type(screen.getByRole('textbox'), '  top deals {Enter}');
+    expect(onAsk).toHaveBeenCalledWith('top deals');
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('');
+  });
+  it('is disabled while busy', () => {
+    render(wrap(<AskBox initial="x" busy onAsk={vi.fn()} />));
+    expect((screen.getByRole('button', { name: 'Ask' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});

@@ -1,7 +1,7 @@
 import { readStored, writeStored } from './storage';
 
-export const RECENT_KEY = 'cb.recent';
-export const RECENT_MAX = 5;
+export const RECENT_KEY = 'cb_recent';
+export const RECENT_MAX = 10;
 
 export function parseRecent(raw: string | null): string[] {
   if (!raw) return [];
@@ -11,10 +11,14 @@ export function parseRecent(raw: string | null): string[] {
   } catch { return []; }
 }
 
-/* Newest first, no duplicates, at most five. */
+export function getRecent(): string[] {
+  return parseRecent(readStored(RECENT_KEY));
+}
+
+/* Newest first, no duplicates, at most ten. writeStored notifies the sidebar's subscribers. */
 export function pushRecent(question: string): void {
   const q = question.trim();
   if (!q) return;
-  const next = [q, ...parseRecent(readStored(RECENT_KEY)).filter((x) => x !== q)].slice(0, RECENT_MAX);
+  const next = [q, ...getRecent().filter((x) => x !== q)].slice(0, RECENT_MAX);
   writeStored(RECENT_KEY, JSON.stringify(next));
 }

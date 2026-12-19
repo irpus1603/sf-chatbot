@@ -1,5 +1,9 @@
 {
-  "app": { "name": "CPQ Insight", "tag": "Leadership", "title": "Ask" },
+  "app": {
+    "name": "CPQ Insight",
+    "tag": "Leadership",
+    "title": "Ask"
+  },
   "login": {
     "title": "Sign in",
     "lead": "Ask your Salesforce reports questions in plain language.",
@@ -26,5 +30,54 @@
     "theme": "Theme",
     "themeToDark": "Switch to dark theme",
     "themeToLight": "Switch to light theme"
+  },
+  "chat": {
+    "ask": {
+      "label": "Your question",
+      "placeholder": "Ask about your Salesforce reports, for example: revenue by service this quarter",
+      "send": "Ask",
+      "hint": "Press Enter to send, Shift+Enter for a new line."
+    },
+    "empty": {
+      "title": "What would you like to know?",
+      "lead": "Ask in plain language. Answers come only from the Salesforce reports you can open, and every figure links back to its report."
+    },
+    "steps": {
+      "finding": "Finding the right report…",
+      "found": "Found report",
+      "running": "Running {report}…",
+      "ran": "Ran <b>{report}</b> · {period}"
+    },
+    "answer": {
+      "viewChart": "Chart",
+      "viewTable": "Table",
+      "view": "View",
+      "downloadPng": "Download PNG",
+      "downloadCsv": "Download CSV",
+      "chartUnavailable": "Chart unavailable — showing table",
+      "chartLoading": "Loading chart…",
+      "followUps": "You could also ask",
+      "chartLabel": "Chart of the results",
+      "tableLabel": "Results table"
+    },
+    "source": {
+      "report": "Open report in Salesforce",
+      "period": "Period",
+      "filters": "Filters",
+      "none": "None",
+      "fetched": "Fetched {time}"
+    },
+    "errors": {
+      "NO_MATCH": "I could not find a report that answers this question. Try rephrasing it, or pick one of the reports below.",
+      "NO_MATCH_closest": "Closest reports",
+      "NO_MATCH_reports": "See all reports I can answer from",
+      "NO_ACCESS": "You do not have access to the reports for this chatbot. Ask your Salesforce admin for access to the folder \"{folder}\".",
+      "SESSION_EXPIRED": "Your session has ended. Sign in again to continue.",
+      "SESSION_EXPIRED_button": "Sign in with Salesforce",
+      "NO_DATA": "The report returned no data for this period. Try a wider period, for example this year instead of this month.",
+      "SF_UNAVAILABLE": "Salesforce could not be reached. Please try again in a moment.",
+      "LLM_ERROR": "I could not prepare an answer just now. Please try again.",
+      "INVALID_TOOL_INPUT": "I could not understand that request well enough to run a report. Try rephrasing it."
+    }
   }
 }

@@ -1,0 +1,65 @@
+'use client';
+
+import { useCallback, useRef, useState } from 'react';
+import { useTranslations } from 'next-intl';
+import type { Answer } from '@/server/answer/compose';
+import { ChartView, type ChartHandle } from './ChartView';
+import { ResultTable } from './ResultTable';
+import { SourceFooter } from './SourceFooter';
+import { FollowUpChips } from './FollowUpChips';
+import { buildCsv } from './csv';
+
+function download(href: string, name: string) {
+  const a = document.createElement('a');
+  a.href = href; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+const fileName = (answer: Answer, ext: string) =>
+  `${answer.source.reportName.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'report'}.${ext}`;
+
+export function AnswerCard({ answer, currency, onAsk }: { answer: Answer; currency: string; onAsk: (q: string) => void }) {
+  const t = useTranslations('chat.answer');
+  const [view, setView] = useState<'chart' | 'table'>(answer.chart ? 'chart' : 'table');
+  const chartRef = useRef<ChartHandle | null>(null);
+  const onReady = useCallback((c: ChartHandle) => { chartRef.current = c; }, []);
+  const showChart = view === 'chart' && answer.chart !== null;
+
+  const downloadPng = async () => {
+    const res = await chartRef.current?.dataURI();
+    if (res && 'imgURI' in res && res.imgURI) download(res.imgURI, fileName(answer, 'png'));
+  };
+  const downloadCsv = () => {
+    const url = URL.createObjectURL(new Blob(['\uFEFF', buildCsv(answer.table)], { type: 'text/csv;charset=utf-8' }));
+    download(url, fileName(answer, 'csv'));
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <article className="c-card g-glass">
+      <p className="c-card__caption">{answer.headline.label}</p>
+      <h2 className="c-card__headline">{answer.headline.formatted}</h2>
+      <p className="c-card__text">{answer.text}</p>
+
+      <div className="c-card__bar">
+        {answer.chart && (
+          <div className="g-pill" role="group" aria-label={t('view')}>
+            <button type="button" aria-pressed={view === 'chart'} onClick={() => setView('chart')}>{t('viewChart')}</button>
+            <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>{t('viewTable')}</button>
+          </div>
+        )}
+        <span className="g-spacer" />
+        {showChart && <button type="button" className="g-btn" onClick={downloadPng}>{t('downloadPng')}</button>}
+        <button type="button" className="g-btn" onClick={downloadCsv}>{t('downloadCsv')}</button>
+      </div>
+
+      {answer.notes.includes('chart_fallback') && !answer.chart && <p className="c-card__note">{t('chartUnavailable')}</p>}
+      {showChart && answer.chart
+        ? <ChartView chart={answer.chart} currency={currency} onReady={onReady} />
+        : <ResultTable table={answer.table} label={t('tableLabel')} />}
+
+      <SourceFooter source={answer.source} />
+      <FollowUpChips items={answer.followUps} onAsk={onAsk} />
+    </article>
+  );
+}

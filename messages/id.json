@@ -1,5 +1,9 @@
 {
-  "app": { "name": "CPQ Insight", "tag": "Pimpinan", "title": "Tanya" },
+  "app": {
+    "name": "CPQ Insight",
+    "tag": "Pimpinan",
+    "title": "Tanya"
+  },
   "login": {
     "title": "Masuk",
     "lead": "Ajukan pertanyaan ke laporan Salesforce Anda dengan bahasa sehari-hari.",
@@ -26,5 +30,54 @@
     "theme": "Tema",
     "themeToDark": "Beralih ke tema gelap",
     "themeToLight": "Beralih ke tema terang"
+  },
+  "chat": {
+    "ask": {
+      "label": "Pertanyaan Anda",
+      "placeholder": "Tanyakan laporan Salesforce Anda, misalnya: pendapatan per layanan kuartal ini",
+      "send": "Tanya",
+      "hint": "Tekan Enter untuk mengirim, Shift+Enter untuk baris baru."
+    },
+    "empty": {
+      "title": "Apa yang ingin Anda ketahui?",
+      "lead": "Bertanyalah dengan bahasa sehari-hari. Jawaban hanya berasal dari laporan Salesforce yang dapat Anda akses, dan setiap angka tertaut ke laporannya."
+    },
+    "steps": {
+      "finding": "Mencari laporan yang tepat…",
+      "found": "Laporan ditemukan",
+      "running": "Menjalankan {report}…",
+      "ran": "Menjalankan <b>{report}</b> · {period}"
+    },
+    "answer": {
+      "viewChart": "Grafik",
+      "viewTable": "Tabel",
+      "view": "Tampilan",
+      "downloadPng": "Unduh PNG",
+      "downloadCsv": "Unduh CSV",
+      "chartUnavailable": "Grafik tidak tersedia — menampilkan tabel",
+      "chartLoading": "Memuat grafik…",
+      "followUps": "Anda juga dapat bertanya",
+      "chartLabel": "Grafik hasil",
+      "tableLabel": "Tabel hasil"
+    },
+    "source": {
+      "report": "Buka laporan di Salesforce",
+      "period": "Periode",
+      "filters": "Filter",
+      "none": "Tidak ada",
+      "fetched": "Diambil {time}"
+    },
+    "errors": {
+      "NO_MATCH": "Saya tidak menemukan laporan yang menjawab pertanyaan ini. Coba susun ulang pertanyaannya, atau pilih salah satu laporan di bawah.",
+      "NO_MATCH_closest": "Laporan terdekat",
+      "NO_MATCH_reports": "Lihat semua laporan yang bisa saya gunakan",
+      "NO_ACCESS": "Anda belum memiliki akses ke laporan untuk chatbot ini. Mintalah admin Salesforce Anda memberi akses ke folder \"{folder}\".",
+      "SESSION_EXPIRED": "Sesi Anda telah berakhir. Masuk kembali untuk melanjutkan.",
+      "SESSION_EXPIRED_button": "Masuk dengan Salesforce",
+      "NO_DATA": "Laporan tidak mengembalikan data untuk periode ini. Coba periode yang lebih luas, misalnya tahun ini, bukan bulan ini.",
+      "SF_UNAVAILABLE": "Salesforce tidak dapat dihubungi. Silakan coba lagi sebentar lagi.",
+      "LLM_ERROR": "Saya belum dapat menyiapkan jawaban saat ini. Silakan coba lagi.",
+      "INVALID_TOOL_INPUT": "Saya belum cukup memahami permintaan ini untuk menjalankan laporan. Coba susun ulang pertanyaannya."
+    }
   }
 }
