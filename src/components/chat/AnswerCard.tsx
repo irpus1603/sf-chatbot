@@ -18,7 +18,7 @@ function download(href: string, name: string) {
 const fileName = (answer: Answer, ext: string) =>
   `${answer.source.reportName.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'report'}.${ext}`;
 
-export function AnswerCard({ answer, currency, onAsk }: { answer: Answer; currency: string; onAsk: (q: string) => void }) {
+export function AnswerCard({ answer, currency, onAsk, busy = false }: { answer: Answer; currency: string; onAsk: (q: string) => void; busy?: boolean }) {
   const t = useTranslations('chat.answer');
   const [view, setView] = useState<'chart' | 'table'>(answer.chart ? 'chart' : 'table');
   const chartRef = useRef<ChartHandle | null>(null);
@@ -59,7 +59,7 @@ export function AnswerCard({ answer, currency, onAsk }: { answer: Answer; curren
         : <ResultTable table={answer.table} label={t('tableLabel')} />}
 
       <SourceFooter source={answer.source} />
-      <FollowUpChips items={answer.followUps} onAsk={onAsk} />
+      <FollowUpChips items={answer.followUps} onAsk={onAsk} disabled={busy} />
     </article>
   );
 }

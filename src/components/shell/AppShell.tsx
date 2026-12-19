@@ -12,7 +12,8 @@ import { TopBar } from './TopBar';
 /* What the chat screen (Task 12) reads from the shell: the text the sidebar put in the
    box, and a counter that changes on "New question" so the screen can clear itself. */
 type ShellState = { draft: string; draftId: number; newId: number };
-const ShellContext = createContext<ShellState>({ draft: '', draftId: 0, newId: 0 });
+type ShellValue = ShellState & { openReports: () => void };
+export const ShellContext = createContext<ShellValue>({ draft: '', draftId: 0, newId: 0, openReports: () => {} });
 export const useShell = () => useContext(ShellContext);
 
 function useReports() {
@@ -44,6 +45,17 @@ export function AppShell({ displayName, children }: { displayName: string; child
   const onAsk = useCallback((q: string) => setState((s) => ({ ...s, draft: q, draftId: s.draftId + 1 })), []);
   const onNew = useCallback(() => setState((s) => ({ draft: '', draftId: s.draftId + 1, newId: s.newId + 1 })), []);
 
+  /* Opens the drawer (mobile) and moves focus to the Reports heading in the sidebar. */
+  const openReports = useCallback(() => {
+    setOpen(true);
+    requestAnimationFrame(() => {
+      const el = document.getElementById('sidebar-reports');
+      el?.scrollIntoView?.({ block: 'start' });
+      el?.focus();
+    });
+  }, []);
+  const value = useMemo(() => ({ ...state, openReports }), [state, openReports]);
+
   return (
     <div className="app-glass shell">
       <Ambient />
@@ -53,7 +65,7 @@ export function AppShell({ displayName, children }: { displayName: string; child
         <section className="g-main">
           <TopBar title={t('title')} menuOpen={open} onMenu={() => setOpen((o) => !o)} />
           <div className="g-content">
-            <ShellContext.Provider value={state}>{children}</ShellContext.Provider>
+            <ShellContext.Provider value={value}>{children}</ShellContext.Provider>
           </div>
         </section>
       </div>

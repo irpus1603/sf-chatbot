@@ -9,10 +9,15 @@ import type { Answer } from '@/server/answer/compose';
 import type { ErrorCode } from '@/server/types';
 import { AnswerCard } from './AnswerCard';
 import { AskBox } from './AskBox';
+import { ChatScreen } from './ChatScreen';
+import { ShellContext } from '@/components/shell/AppShell';
+import { askQuestion } from '@/lib/chatClient';
 import { ErrorNotice } from './ErrorNotice';
 import { ProgressSteps } from './ProgressSteps';
 import { buildCsv } from './csv';
 
+vi.mock('@/lib/chatClient', () => ({ askQuestion: vi.fn(), pushRecent: vi.fn(), getRecent: vi.fn(() => []) }));
+vi.mock('@/i18n/navigation', () => ({ Link: () => null, usePathname: () => '/', useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock('./ChartView', () => ({ ChartView: () => <div data-testid="chart" /> }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -124,5 +129,44 @@ describe('AskBox', () => {
   it('is disabled while busy', () => {
     render(wrap(<AskBox initial="x" busy onAsk={vi.fn()} />));
     expect((screen.getByRole('button', { name: 'Ask' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('busy state', () => {
+  it('disables follow-up chips and NO_MATCH closest chips while a reply streams', () => {
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" busy onAsk={vi.fn()} />));
+    expect((screen.getByRole('button', { name: 'Same, previous period' }) as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    render(wrap(<ErrorNotice code="NO_MATCH" closest={['Revenue per Service']} folder="f" busy onAsk={vi.fn()} />));
+    expect((screen.getByRole('button', { name: 'Revenue per Service' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('Reports link', () => {
+  it('asks the shell to open the sidebar Reports section', async () => {
+    const openReports = vi.fn();
+    render(wrap(
+      <ShellContext.Provider value={{ draft: '', draftId: 0, newId: 0, openReports }}>
+        <ErrorNotice code="NO_MATCH" folder="f" onAsk={vi.fn()} />
+      </ShellContext.Provider>,
+    ));
+    await userEvent.click(screen.getByRole('link', { name: /reports/i }));
+    expect(openReports).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ChatScreen scrolling', () => {
+  it('scrolls the newest item into view after each update', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    vi.mocked(askQuestion).mockImplementation(async (_q, _l, onEvent) => {
+      onEvent({ type: 'error', code: 'NO_DATA' });
+    });
+    render(wrap(<ChatScreen folder="f" currency="IDR" />));
+    scroll.mockClear();
+    await userEvent.type(screen.getByRole('textbox'), 'hello{Enter}');
+    await screen.findByRole('alert');
+    expect(scroll).toHaveBeenCalled();
+    expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ block: 'end' }));
   });
 });

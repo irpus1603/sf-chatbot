@@ -2,10 +2,12 @@
 
 import { useTranslations } from 'next-intl';
 import type { ErrorCode } from '@/server/types';
+import { useShell } from '@/components/shell/AppShell';
 
-export function ErrorNotice({ code, closest, folder, onAsk }: { code: ErrorCode; closest?: string[]; folder: string; onAsk: (q: string) => void }) {
+export function ErrorNotice({ code, closest, folder, onAsk, busy = false }: { code: ErrorCode; closest?: string[]; folder: string; onAsk: (q: string) => void; busy?: boolean }) {
   const t = useTranslations('chat.errors');
   const side = useTranslations('sidebar');
+  const { openReports } = useShell();
   return (
     <div className="c-error" role="alert">
       <p>{code === 'NO_ACCESS' ? t('NO_ACCESS', { folder }) : t(code)}</p>
@@ -16,12 +18,12 @@ export function ErrorNotice({ code, closest, folder, onAsk }: { code: ErrorCode;
               <p className="c-error__label">{t('NO_MATCH_closest')}</p>
               <div className="c-chips">
                 {closest.map((name) => (
-                  <button key={name} type="button" className="c-chip" onClick={() => onAsk(side('starter', { name }))}>{name}</button>
+                  <button key={name} type="button" className="c-chip" disabled={busy} onClick={() => onAsk(side('starter', { name }))}>{name}</button>
                 ))}
               </div>
             </>
           )}
-          <a className="c-error__link" href="#sidebar-reports">{t('NO_MATCH_reports')}</a>
+          <a className="c-error__link" href="#sidebar-reports" onClick={(e) => { e.preventDefault(); openReports(); }}>{t('NO_MATCH_reports')}</a>
         </>
       )}
       {code === 'SESSION_EXPIRED' && (

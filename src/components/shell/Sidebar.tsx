@@ -49,7 +49,7 @@ export function Sidebar({ recent, reports, onAsk, onNew, user, status = 'ready',
               <span className="g-nav-text">{q}</span>
             </button>
           ))}
-          <span className="g-nav-label" id="sidebar-reports">{t('reports')}</span>
+          <span className="g-nav-label" id="sidebar-reports" tabIndex={-1}>{t('reports')}</span>
           {status === 'loading' && <p className="g-empty">{t('loadingReports')}</p>}
           {status === 'error' && <p className="g-empty" role="alert">{t('reportsError')}</p>}
           {status === 'ready' && reports.length === 0 && <p className="g-empty">{t('noReports')}</p>}

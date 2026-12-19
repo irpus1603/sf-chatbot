@@ -32,7 +32,7 @@ function Conversation({ folder, currency }: { folder: string; currency: string }
   const nextId = useRef(1);
   const endRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); }, [turns]);
+  useEffect(() => { endRef.current?.scrollIntoView?.({ block: 'end', behavior: 'smooth' }); }, [turns]);
 
   const ask = useCallback(async (question: string) => {
     if (busy) return;
@@ -53,6 +53,7 @@ function Conversation({ folder, currency }: { folder: string; currency: string }
 
   return (
     <div className="c-screen">
+      <div className="c-scroll">
       <div className="c-thread">
         {turns.length === 0 && (
           <div className="c-empty">
@@ -64,11 +65,12 @@ function Conversation({ folder, currency }: { folder: string; currency: string }
           <section key={turn.id} className="c-turn">
             <p className="c-turn__q">{turn.question}</p>
             <ProgressSteps steps={turn.steps} locale={locale} state={turn.answer ? 'done' : turn.error ? 'failed' : 'busy'} />
-            {turn.answer && <AnswerCard answer={turn.answer} currency={currency} onAsk={ask} />}
-            {turn.error && <ErrorNotice code={turn.error.code} closest={turn.error.closest} folder={folder} onAsk={ask} />}
+            {turn.answer && <AnswerCard answer={turn.answer} currency={currency} onAsk={ask} busy={busy} />}
+            {turn.error && <ErrorNotice code={turn.error.code} closest={turn.error.closest} folder={folder} onAsk={ask} busy={busy} />}
           </section>
         ))}
         <div ref={endRef} />
+      </div>
       </div>
       <AskBox key={draftId} initial={draft} busy={busy} onAsk={ask} />
     </div>

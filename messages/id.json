@@ -46,7 +46,7 @@
       "finding": "Mencari laporan yang tepat…",
       "found": "Laporan ditemukan",
       "running": "Menjalankan {report}…",
-      "ran": "Menjalankan <b>{report}</b> · {period}"
+      "ran": "Dijalankan: <b>{report}</b> · {period}"
     },
     "answer": {
       "viewChart": "Grafik",
