@@ -35,8 +35,10 @@ const schema = z.object({
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const e = schema.parse(env);
+  const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== ''));
+  const e = schema.parse(cleaned);
   const folders = e.CHATBOT_FOLDERS.split(',').map((s) => s.trim()).filter(Boolean);
+  if (folders.length === 0) throw new Error('CHATBOT_FOLDERS must contain at least one folder name');
   return {
     sfLoginUrl: e.SF_LOGIN_URL,
     sfClientId: e.SF_CLIENT_ID,

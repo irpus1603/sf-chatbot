@@ -47,4 +47,19 @@ describe('loadConfig', () => {
     delete env.SF_CLIENT_ID;
     expect(() => load(env)).toThrow();
   });
+
+  it('treats empty-string values as unset', () => {
+    const c = load({ ...base(), SF_API_VERSION: '', CHATBOT_FOLDERS: '', CURRENCY: '' });
+    expect(c.sfApiVersion).toBe('v62.0');
+    expect(c.chatbotFolders).toEqual(['AI Chatbot – Leadership']);
+    expect(c.currency).toBe('IDR');
+  });
+
+  it('rejects CHATBOT_FOLDERS with no non-empty folder', () => {
+    expect(() => load({ ...base(), CHATBOT_FOLDERS: ',' })).toThrow();
+  });
+
+  it('drops empty folder items', () => {
+    expect(load({ ...base(), CHATBOT_FOLDERS: 'A,, B,' }).chatbotFolders).toEqual(['A', 'B']);
+  });
 });
