@@ -100,6 +100,8 @@ export function shapeFactMap(run: any, info: ReportInfo, fetchedAt: string): Gro
         rows.push({ groups: [...d.path, ...a.path], values: read(`${d.key}!${a.key}`) });
       }
     }
+    // Down-leaf totals (across summed) are subtotals too, so consumers never need to sum cells.
+    downInner.push(...downLeaves);
   } else {
     for (const d of downLeaves) rows.push({ groups: d.path, values: read(`${d.key}!T`) });
   }

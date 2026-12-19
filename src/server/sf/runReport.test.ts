@@ -132,6 +132,20 @@ describe('shapeFactMap', () => {
     expect(r.rows[1].values['s!CDF1']).toBe(2);
   });
 
+  it('matrix emits each down-leaf total as a subtotal with the full down path', () => {
+    const run = {
+      groupingsDown: { groupings: [{ key: '0', label: 'Service A' }, { key: '1', label: 'Service B' }] },
+      groupingsAcross: { groupings: [{ key: '0', label: 'Q1' }, { key: '1', label: 'Q2' }] },
+      factMap: { '0!0': fm(1), '0!1': fm(2), '1!0': fm(3), '1!1': fm(4), '0!T': fm(3), '1!T': fm(7), 'T!T': fm(10) },
+    };
+    const m = info({ format: 'MATRIX', groupings: [
+      { field: 'G1', label: 'Service', level: 0, axis: 'down' },
+      { field: 'A1', label: 'Quarter', level: 0, axis: 'across' },
+    ] });
+    const r = shapeFactMap(run, m, 'x');
+    expect(r.subtotals.map((x) => [x.groups.map((g) => g.value), x.values['s!CDF1']])).toEqual([[['Service A'], 3], [['Service B'], 7]]);
+  });
+
   it('throws NO_DATA when there are no groupings', () => {
     expect(() => shapeFactMap({ groupingsDown: { groupings: [] }, factMap: { 'T!T': fm(0) } }, info(), 'x'))
       .toThrow(expect.objectContaining({ code: 'NO_DATA' }));

@@ -52,12 +52,14 @@ export function formatValue(v: number | null, dataType: string, locale: Locale, 
 
 const STRINGS = {
   en: {
+    defaultPeriod: "the report's default period",
     fallback: (report: string, period: string) => `Here are the results from ${report} for ${period}.`,
     previous: { label: 'Same, previous period', question: 'Show the same results for the previous period.' },
     drill: (g: string) => ({ label: `Drill into ${g}`, question: `Break these results down by ${g}.` }),
     table: { label: 'Show as table', question: 'Show these results as a table.' },
   },
   id: {
+    defaultPeriod: 'periode bawaan laporan',
     fallback: (report: string, period: string) => `Berikut hasil dari ${report} untuk ${period}.`,
     previous: { label: 'Periode sebelumnya, sama', question: 'Tampilkan hasil yang sama untuk periode sebelumnya.' },
     drill: (g: string) => ({ label: `Rinci menurut ${g}`, question: `Rinci hasil ini menurut ${g}.` }),
@@ -68,6 +70,11 @@ const STRINGS = {
 const norm = (s: string) => s.trim().toLowerCase();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SENTINEL = '\u0001';
+const MONTHS = 'january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|januari|februari|maret|mei|juni|juli|agustus|oktober|desember|agu|okt|des';
+const YEAR = '(?:19|20)\\d{2}';
+// A 4-digit year is only treated as a period word when it sits next to a period cue.
+const YEAR_BEFORE = new RegExp(`\\b(?:Q[1-4]|FY|H[12]|in|since|during|of|tahun|sejak|pada|kuartal|${MONTHS})\\s+${YEAR}\\b`, 'gi');
+const YEAR_AFTER = new RegExp(`\\b${YEAR}\\s+(?:Q[1-4]|H[12])\\b`, 'gi');
 
 function sortRows(rows: GroupedRow[], aggKey: string, sort: 'desc' | 'asc' | 'report'): GroupedRow[] {
   if (sort === 'report') return rows;
@@ -100,9 +107,12 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   const level = req && levelOk ? req.group_level : deepest;
   const aggKeys = validKeys.length > 0 ? validKeys : info.aggregates.map((a) => a.key);
 
-  const pool = level === deepest ? result.rows : result.subtotals.filter((r) => r.groups.length === level + 1);
+  // Matrix rows are down x across cells, so a matrix always reads the down totals in `subtotals`.
+  // Across values are not charted in v1.
+  const pool = level === deepest && info.format !== 'MATRIX' ? result.rows : result.subtotals.filter((r) => r.groups.length === level + 1);
   const sortKey = aggKeys[0];
-  let rows = sortKey ? sortRows(pool, sortKey, req ? req.sort : 'report') : pool;
+  const sortMode = req && req.type !== 'line' ? req.sort : 'report';
+  let rows = sortKey ? sortRows(pool, sortKey, sortMode) : pool;
   if (req?.top_n) rows = rows.slice(0, req.top_n);
 
   const categoryOf = (r: GroupedRow) => r.groups.slice(0, level + 1).map((g) => g.value).join(' / ');
@@ -143,7 +153,8 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   // ---- text: fill placeholders, then number-leak check ----
   const fmtAgg = (key: string, v: number | null) => formatValue(v, aggByKey.get(key)?.dataType ?? 'number', locale, currency);
   let unknown = false;
-  const filled = input.text.replace(/\{\{\s*(total|value|share)\s*:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, key: string, group?: string) => {
+  const rawText = input.text.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '');
+  const filled = rawText.replace(/\{\{\s*(total|value|share)\s*:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, key: string, group?: string) => {
     const agg = aggByKey.get(key);
     if (!agg) { unknown = true; return ''; }
     if (kind === 'total') return SENTINEL + fmtAgg(key, result.grandTotal[key] ?? null) + SENTINEL;
@@ -158,17 +169,25 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
     return SENTINEL + new Intl.NumberFormat(locale === 'id' ? 'id-ID' : 'en-US', { maximumFractionDigits: 1 }).format(pct) + '%' + SENTINEL;
   });
 
+  if (/\{\{|\}\}/.test(filled)) unknown = true;
+  const groupValues = new Set<string>();
+  for (const r of [...result.rows, ...result.subtotals]) for (const gr of r.groups) if (gr.value.trim()) groupValues.add(gr.value);
   const names = [info.name, result.reportName, result.effective.dateRange].filter((s) => s.trim() !== '').map(escapeRe);
+  // Group values are Salesforce labels ("5G", "Tier 1"); only ones with a letter, whole-token, so a label "9" cannot excuse a stray 9.
+  const labels = [...groupValues].filter((v) => /\p{L}/u.test(v)).sort((x, y) => y.length - x.length)
+    .map((v) => `(?<![\\p{L}\\p{Nd}])${escapeRe(v)}(?![\\p{L}\\p{Nd}])`);
   let stripped = filled.replace(new RegExp(`${SENTINEL}[^${SENTINEL}]*${SENTINEL}`, 'g'), ' ');
-  if (names.length) stripped = stripped.replace(new RegExp(names.join('|'), 'gi'), ' ');
+  const stripWith = [...names, ...labels];
+  if (stripWith.length) stripped = stripped.replace(new RegExp(stripWith.join('|'), 'giu'), ' ');
   stripped = stripped
     .replace(/\b\d{4}-\d{2}-\d{2}\b/g, ' ')
+    .replace(YEAR_BEFORE, ' ')
+    .replace(YEAR_AFTER, ' ')
     .replace(/\bFY\s?\d{2,4}\b/gi, ' ')
-    .replace(/\bQ[1-4]\b/g, ' ')
-    .replace(/\b(?:19|20)\d{2}\b/g, ' ');
+    .replace(/\bQ[1-4]\b/gi, ' ');
   let text = filled.split(SENTINEL).join('');
-  if (unknown || /\d/.test(stripped)) {
-    text = STRINGS[locale].fallback(result.reportName, result.effective.dateRange);
+  if (unknown || /\p{Nd}/u.test(stripped)) {
+    text = STRINGS[locale].fallback(result.reportName, result.effective.dateRange || STRINGS[locale].defaultPeriod);
     notes.push('text_fallback');
   }
 

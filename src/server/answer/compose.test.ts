@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GroupedResult, ReportInfo } from '@/server/types';
+import { shapeFactMap } from '@/server/sf/runReport';
 import { composeAnswer, formatValue, parseFinalAnswer, type FinalAnswerInput } from './compose';
 
 const AMT = 's!CDF1';
@@ -91,6 +92,34 @@ describe('text validation', () => {
   });
 });
 
+describe('text hardening', () => {
+  it('control characters cannot hide digits', () => {
+    expect(compose(base({ text: 'Revenue is \u00019 billion\u0001.' })).notes).toContain('text_fallback');
+  });
+  it('malformed or unknown placeholders fall back', () => {
+    for (const text of ['See {{revenue}} now', 'Is {{avg:s!CDF1}}', 'Total {{total:s!CDF1']) {
+      expect(compose(base({ text })).notes).toContain('text_fallback');
+    }
+  });
+  it('years only count as period words next to a period cue', () => {
+    expect(compose(base({ text: 'Revenue rose in Q4 FY26' })).notes).toEqual([]);
+    expect(compose(base({ text: 'Revenue rose in 2026' })).notes).toEqual([]);
+    expect(compose(base({ text: 'Revenue rose since March 2026' })).notes).toEqual([]);
+    expect(compose(base({ text: 'We closed 2010 deals.' })).notes).toContain('text_fallback');
+  });
+  it('strips known group labels that contain digits', () => {
+    const r: GroupedResult = { ...result, rows: [{ groups: g('5G'), values: { [AMT]: 1, [UNQ]: 1 } }], subtotals: [] };
+    const one: ReportInfo = { ...info, groupings: [info.groupings[0]] };
+    expect(compose(base({ text: '5G leads.' }), 'en', r, one).notes).toEqual([]);
+    expect(compose(base({ text: '6G leads.' }), 'en', r, one).notes).toContain('text_fallback');
+  });
+  it('empty date range uses the default-period wording', () => {
+    const r: GroupedResult = { ...result, effective: { dateRange: '', filters: [] } };
+    expect(compose(base({ text: 'is 9' }), 'en', r).text).toBe("Here are the results from Revenue by Segment for the report's default period.");
+    expect(compose(base({ text: 'is 9' }), 'id', r).text).toContain('periode bawaan laporan');
+  });
+});
+
 describe('chart and table', () => {
   it('top_n 1 desc keeps the top category', () => {
     const a = compose(base({ chart: { type: 'bar', group_level: 0, aggregates: [AMT], sort: 'desc', top_n: 1 } }));
@@ -151,12 +180,27 @@ describe('chart and table', () => {
     expect(n.notes).toEqual([]);
     expect(n.table.columns).toEqual(['Segment', 'Product', 'Amount', 'Accounts']);
   });
-  it('matrix: one series per aggregate over down groupings', () => {
-    const m: ReportInfo = { ...info, format: 'MATRIX', groupings: [...info.groupings.slice(0, 1), { field: 'PRODUCT', label: 'Product', level: 0, axis: 'across' }] };
-    const r: GroupedResult = { ...result, rows: result.subtotals, subtotals: [] };
-    const a = compose(base(), 'en', r, m);
+  it('matrix reads down totals from shapeFactMap, never cells', () => {
+    const cell = (v: number) => ({ aggregates: [{ value: v }, { value: 1 }] });
+    const run = {
+      groupingsDown: { groupings: [{ key: '0', label: 'Connectivity' }, { key: '1', label: 'Cloud' }] },
+      groupingsAcross: { groupings: [{ key: '0', label: 'West' }, { key: '1', label: 'East' }] },
+      factMap: { '0!0': cell(1), '0!1': cell(2), '1!0': cell(3), '1!1': cell(4), '0!T': cell(3), '1!T': cell(7), 'T!T': cell(10) },
+    };
+    const m: ReportInfo = { ...info, format: 'MATRIX', groupings: [
+      { field: 'SEGMENT', label: 'Segment', level: 0, axis: 'down' },
+      { field: 'REGION', label: 'Region', level: 0, axis: 'across' },
+    ] };
+    const r = shapeFactMap(run, m, 'x');
+    const a = compose(base({ text: 'Connectivity: {{value:s!CDF1:Connectivity}}, {{share:s!CDF1:Cloud}}' }), 'en', r, m);
+    expect(a.text).toBe('Connectivity: Rp 3, 70%');
+    expect(a.chart?.categories).toEqual(['Cloud', 'Connectivity']);
+    expect(a.chart?.series[0].data).toEqual([7, 3]);
+  });
+  it('line charts ignore sort and keep report order', () => {
+    const dated: ReportInfo = { ...info, filterableFields: [{ field: 'SEGMENT', label: 'Segment', dataType: 'date' }] };
+    const a = compose(base({ chart: { type: 'line', group_level: 0, aggregates: [AMT], sort: 'asc' } }), 'en', result, dated);
     expect(a.chart?.categories).toEqual(['Connectivity', 'Cloud']);
-    expect(a.chart?.series.length).toBe(1);
   });
 });
 
