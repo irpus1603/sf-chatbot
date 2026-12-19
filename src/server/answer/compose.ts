@@ -43,20 +43,34 @@ export function parseFinalAnswer(input: unknown): FinalAnswerInput | null {
   return r.success ? (r.data as FinalAnswerInput) : null;
 }
 
+// Follow-up questions are self-contained (Report name + explicit period): the orchestrator is
+// stateless and the client sends only the question.
 const STRINGS = {
   en: {
     fallback: (report: string, period: string) => `Here are the results from ${report} for ${period}.`,
-    previous: { label: 'Same, previous period', question: 'Show the same results for the previous period.' },
-    drill: (g: string) => ({ label: `Drill into ${g}`, question: `Break these results down by ${g}.` }),
-    table: { label: 'Show as table', question: 'Show these results as a table.' },
+    previous: (report: string, prev: string) => ({ label: `Same for ${prev}`, question: `Show ${report} for ${prev}.` }),
+    drill: (report: string, period: string | null, g: string) =>
+      ({ label: `Drill into ${g}`, question: `Break down ${report}${period ? ` for ${period}` : ''} by ${g}.` }),
   },
   id: {
     fallback: (report: string, period: string) => `Berikut hasil dari ${report} untuk ${period}.`,
-    previous: { label: 'Periode sebelumnya, sama', question: 'Tampilkan hasil yang sama untuk periode sebelumnya.' },
-    drill: (g: string) => ({ label: `Rinci menurut ${g}`, question: `Rinci hasil ini menurut ${g}.` }),
-    table: { label: 'Tampilkan sebagai tabel', question: 'Tampilkan hasil ini sebagai tabel.' },
+    previous: (report: string, prev: string) => ({ label: `Sama untuk ${prev}`, question: `Tampilkan ${report} untuk ${prev}.` }),
+    drill: (report: string, period: string | null, g: string) =>
+      ({ label: `Rinci menurut ${g}`, question: `Rinci ${report}${period ? ` untuk ${period}` : ''} menurut ${g}.` }),
   },
 } as const;
+
+// The period before an effective date literal; only literals with a literal predecessor.
+const PREVIOUS: Record<string, string> = {
+  THIS_FISCAL_QUARTER: 'LAST_FISCAL_QUARTER', NEXT_FISCAL_QUARTER: 'THIS_FISCAL_QUARTER', THIS_FISCAL_YEAR: 'LAST_FISCAL_YEAR',
+  THIS_QUARTER: 'LAST_QUARTER', THIS_YEAR: 'LAST_YEAR', THIS_MONTH: 'LAST_MONTH',
+};
+
+// Shares are only meaningful for additive aggregates: sums and the record count.
+const shareable = (key: string) => key === 'RowCount' || key.startsWith('s!');
+const unitOf = (dataType: string | undefined) => (dataType === 'currency' ? 'currency' : dataType === 'percent' ? 'percent' : 'number');
+// Spelled-out magnitudes / percent words (EN and ID) would let the LLM state a figure in words.
+const NUMBER_WORDS = /(?<!\p{L})(?:millions?|billions?|trillions?|thousands?|percent|juta|miliar|triliun|ribu|persen)(?!\p{L})/iu;
 
 const norm = (s: string) => s.trim().toLowerCase();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -104,11 +118,17 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   const categories = rows.map(categoryOf);
 
   const series = aggKeys.map((key) => ({ key, name: aggByKey.get(key)?.label ?? key, data: rows.map((r) => r.values[key] ?? null) }));
-  const allCurrency = aggKeys.length > 0 && aggKeys.every((k) => aggByKey.get(k)?.dataType === 'currency');
+  const units = new Set(aggKeys.map((k) => unitOf(aggByKey.get(k)?.dataType)));
+  const allCurrency = units.size === 1 && units.has('currency');
 
   if (chartOk && req) {
+    // One axis cannot carry money and counts together.
+    if (units.size > 1) chartOk = false;
     if (req.type === 'pie') {
-      if (aggKeys.length !== 1 || rows.length > 8 || series[0].data.some((v) => v !== null && v < 0)) chartOk = false;
+      // A pie claims each slice is a share of the whole: only for one additive aggregate over all groups.
+      const agg = aggByKey.get(aggKeys[0]);
+      if (aggKeys.length !== 1 || !agg || agg.uniqueCount || rows.length > 8 || rows.length < pool.length
+        || series[0].data.some((v) => v === null || v < 0)) chartOk = false;
     } else if (req.type === 'line') {
       const field = down[level]?.field;
       const dt = info.filterableFields.find((f) => f.field === field)?.dataType;
@@ -150,7 +170,7 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
     const v = row.values[key] ?? null;
     if (kind === 'value') return SENTINEL + fmtAgg(key, v) + SENTINEL;
     const grand = result.grandTotal[key] ?? null;
-    if (agg.uniqueCount || v === null || grand === null || grand === 0) { unknown = true; return ''; }
+    if (agg.uniqueCount || !shareable(key) || v === null || grand === null || grand === 0) { unknown = true; return ''; }
     const pct = Math.round((v / grand) * 1000) / 10;
     return SENTINEL + new Intl.NumberFormat(locale === 'id' ? 'id-ID' : 'en-US', { maximumFractionDigits: 1 }).format(pct) + '%' + SENTINEL;
   });
@@ -166,21 +186,24 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   const stripWith = [...names, ...labels];
   if (stripWith.length) stripped = stripped.replace(new RegExp(stripWith.join('|'), 'giu'), ' ');
   stripped = stripped
-    .replace(/\bFY\s?\d{2,4}\b/gi, ' ')
+    .replace(/\bFY(?:\d{2}|20\d{2})\b/gi, ' ')
     .replace(/\b(?:Q[1-4]|H[12])\b/gi, ' ');
   let text = filled.split(SENTINEL).join('');
-  if (unknown || /\p{N}/u.test(stripped)) {
+  if (unknown || /\p{N}/u.test(stripped) || NUMBER_WORDS.test(stripped)) {
     text = STRINGS[locale].fallback(result.reportName, periodLabel(result.effective.dateRange, locale));
     notes.push('text_fallback');
   }
 
   // ---- follow-ups (code-made, max 3) ----
+  // "Show as table" is a client-side view toggle, not a question.
   const t = STRINGS[locale];
   const followUps: Answer['followUps'] = [];
-  if (info.dateFilter) followUps.push({ ...t.previous });
+  const reportName = result.reportName || info.name;
+  const range = result.effective.dateRange.trim();
+  const prev = PREVIOUS[range];
+  if (info.dateFilter && prev) followUps.push(t.previous(reportName, periodLabel(prev, locale)));
   const next = down[level + 1];
-  if (level < deepest && next) followUps.push(t.drill(next.label));
-  if (chart) followUps.push({ ...t.table });
+  if (level < deepest && next) followUps.push(t.drill(reportName, range ? periodLabel(range, locale) : null, next.label));
 
   return {
     text,

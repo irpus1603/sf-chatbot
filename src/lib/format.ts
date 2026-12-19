@@ -36,8 +36,12 @@ export function periodLabel(dateRange: string, locale: Locale): string {
   if (lit) return lit;
   const m = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(range);
   if (m) {
+    const [start, end] = [m[1], m[2]].map((s) => new Date(`${s}T00:00:00Z`));
+    // An impossible date (2025-13-01) would make Intl throw during render: fall back instead.
+    const real = (d: Date, s: string) => !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+    if (!real(start, m[1]) || !real(end, m[2])) return DEFAULT_PERIOD[locale];
     const f = new Intl.DateTimeFormat(locale === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-    return `${f.format(new Date(`${m[1]}T00:00:00Z`))} – ${f.format(new Date(`${m[2]}T00:00:00Z`))}`;
+    return `${f.format(start)} – ${f.format(end)}`;
   }
   return range;
 }

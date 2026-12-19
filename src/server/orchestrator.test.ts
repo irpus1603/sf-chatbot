@@ -3,7 +3,7 @@ import type { Config } from '@/server/config';
 import type { LlmProvider, LlmTurn } from '@/server/llm';
 import type { ToolOutput } from '@/server/tools/tools';
 import type { GroupedResult, ReportInfo, UserCtx } from '@/server/types';
-import { answerQuestion, type ChatEvent } from './orchestrator';
+import { answerQuestion, buildSystemPrompt, type ChatEvent } from './orchestrator';
 
 const AMT = 's!CDF1';
 const RID = '00OAAAAAAAAAAAA'; // 15-char id
@@ -58,7 +58,7 @@ describe('answerQuestion', () => {
     ]);
     const ev = await h.run();
     expect(ev.map((e) => e.type)).toEqual(['step', 'step', 'answer']);
-    expect(ev[1]).toEqual({ type: 'step', step: 'running', reportName: info.name, period: 'THIS_YEAR' });
+    expect(ev[1]).toEqual({ type: 'step', step: 'running', reportName: info.name });
     expect(ev[2].type === 'answer' && ev[2].answer.text).toBe('Total is Rp 2B.');
   });
 
@@ -182,5 +182,80 @@ describe('answerQuestion', () => {
     await gen.next();
     await gen.return(undefined);
     expect(h2.lines[0]).toContain('"code":"ABORTED"');
+  });
+
+  it('NO_DATA from run_report reaches the user, after a final answer or at the turn cap', async () => {
+    const noData: ToolOutput = { ok: false, code: 'NO_DATA', message: 'The report returned no groups' };
+    const ev = await harness(
+      [turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final()))],
+      { run_report: noData },
+    ).run();
+    expect(ev.at(-1)).toEqual({ type: 'error', code: 'NO_DATA' });
+    const none = await harness(
+      [turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_id: 'NONE' })))],
+      { run_report: noData },
+    ).run();
+    expect(none.at(-1)).toEqual({ type: 'error', code: 'NO_DATA' });
+    const capped = await harness(
+      [turn(tc('list_reports')), ...Array.from({ length: 5 }, () => turn(tc('run_report', { report_id: RID })))],
+      { run_report: noData },
+    ).run();
+    expect(capped.at(-1)).toEqual({ type: 'error', code: 'NO_DATA' });
+  });
+
+  it('AUTH_ERROR from a tool passes through', async () => {
+    const ev = await harness([turn(tc('list_reports')), turn(tc('final_answer', final({ report_id: 'NONE' })))],
+      { list_reports: { ok: false, code: 'AUTH_ERROR', message: 'x' } }).run();
+    expect(ev.at(-1)).toEqual({ type: 'error', code: 'AUTH_ERROR' });
+  });
+
+  it('the running step never carries the model\'s unvalidated date range', async () => {
+    const ev = await harness([
+      turn(tc('list_reports')),
+      turn(tc('run_report', { report_id: RID, date_range: { start: '2025-13-01', end: '2025-13-31' } })),
+      turn(tc('final_answer', final())),
+    ]).run();
+    const steps = ev.filter((e) => e.type === 'step');
+    expect(steps[1]).toEqual({ type: 'step', step: 'running', reportName: info.name });
+    expect(JSON.stringify(steps)).not.toContain('2025-13');
+  });
+
+  it('logs the report id only when it is a valid Salesforce id', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: 'PT Customer Name Tbk' })), turn(tc('final_answer', final({ report_id: 'NONE' })))],
+      { run_report: { ok: false, code: 'INVALID_TOOL_INPUT', message: 'x' } });
+    await h.run();
+    expect(h.lines[0]).not.toContain('Customer');
+    expect(h.lines[0]).not.toContain('reportId');
+    const ok = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final()))]);
+    await ok.run();
+    expect(ok.lines[0]).toContain(`"reportId":"${RID}"`);
+  });
+
+  it('logs only known filter operators', async () => {
+    const h = harness([turn(tc('list_reports')),
+      turn(tc('run_report', { report_id: RID, filters: [{ field: 'SEGMENT', operator: 'equals PT Private', value: 'v' }] })),
+      turn(tc('final_answer', final()))]);
+    await h.run();
+    expect(h.lines[0]).toContain('"filters":[{"field":"SEGMENT"}]');
+    expect(h.lines[0]).not.toContain('Private');
+  });
+
+  it('a turn with neither text nor tool calls is nudged without an empty assistant message', async () => {
+    const h = harness([{ text: null, toolCalls: [] }, turn(tc('final_answer', final({ report_id: 'NONE' })))]);
+    await h.run();
+    const msgs = (h.llm.complete as any).mock.calls[1][0] as { role: string; content?: string }[];
+    expect(msgs.some((m) => m.role === 'assistant' && !('toolCalls' in m) && !m.content)).toBe(false);
+    // The array is shared with later turns: [system, question, nudge, ...].
+    expect(msgs[2]).toEqual({ role: 'user', content: 'Use the tools and finish with final_answer.' });
+  });
+});
+
+describe('buildSystemPrompt', () => {
+  it('limits the digit rule to text outside placeholders', () => {
+    for (const locale of ['en', 'id'] as const) {
+      const p = buildSystemPrompt(locale);
+      expect(p).toContain('Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx.');
+      expect(p).not.toMatch(/(^|\. )Never write digits except/);
+    }
   });
 });

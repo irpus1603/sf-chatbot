@@ -63,6 +63,19 @@ describe('placeholders', () => {
       expect(a.notes).toContain('text_fallback');
     }
   });
+  it('shares only for sum and record-count aggregates', () => {
+    const agg = (key: string, dataType = 'currency') => ({ key, label: key, dataType, uniqueCount: false });
+    const keys = ['a!CDF1', 'm!CDF1', 'mx!CDF1', 'RowCount', 's!CDF1'];
+    const inf: ReportInfo = { ...info, aggregates: keys.map((k) => agg(k, k === 'RowCount' ? 'int' : 'currency')) };
+    const vals = Object.fromEntries(keys.map((k) => [k, 1]));
+    const tot = Object.fromEntries(keys.map((k) => [k, 4]));
+    const r: GroupedResult = { ...result, subtotals: [{ groups: g('Cloud'), values: vals }, { groups: g('Connectivity'), values: vals }], grandTotal: tot };
+    for (const k of ['a!CDF1', 'm!CDF1', 'mx!CDF1']) {
+      expect(compose(base({ text: `{{share:${k}:Cloud}}` }), 'en', r, inf).notes, k).toContain('text_fallback');
+    }
+    expect(compose(base({ text: '{{share:RowCount:Cloud}}' }), 'en', r, inf).text).toBe('25%');
+    expect(compose(base({ text: '{{share:s!CDF1:Cloud}}' }), 'en', r, inf).text).toBe('25%');
+  });
   it('group lookup uses the selected level', () => {
     const a = compose(base({ text: '{{value:s!CDF1:Data}}', chart: { type: 'bar', group_level: 1, aggregates: [AMT], sort: 'desc' } }));
     expect(a.text).toBe('Rp 4B');
@@ -112,6 +125,21 @@ describe('text hardening', () => {
       expect(compose(base({ text })).notes, text).toContain('text_fallback');
     }
     expect(compose(base({ text: 'Revenue rose in Q4 FY26' })).notes).toEqual([]);
+    expect(compose(base({ text: 'Revenue rose in FY2026' })).notes).toEqual([]);
+    for (const text of ['Revenue rose in FY 9000', 'Revenue rose in FY9000', 'Revenue rose in FY 26', 'Revenue rose in FY202']) {
+      expect(compose(base({ text })).notes, text).toContain('text_fallback');
+    }
+  });
+  it('spelled-out magnitudes and percent words outside placeholders are leaks, en and id', () => {
+    for (const text of [
+      'Revenue is {{total:s!CDF1}}, about four million more.', 'Cloud grew by ten percent.', 'Two billion in Cloud.',
+      'A trillion in pipeline.', 'Several thousand deals.', 'Thousands of deals closed.',
+      'Pendapatan naik lima juta.', 'Cloud tumbuh sepuluh persen.', 'Dua miliar dari Cloud.', 'Satu triliun.', 'Tiga ribu transaksi.',
+    ]) {
+      expect(compose(base({ text })).notes, text).toContain('text_fallback');
+    }
+    expect(compose(base({ text: 'Cloud holds {{share:s!CDF1:Cloud}} of {{total:s!CDF1}}.' })).notes).toEqual([]);
+    expect(compose(base({ text: 'Connectivity leads, ahead of Cloud.' }), 'id').notes).toEqual([]);
   });
   it('{{period}} is filled by code, localized, and not subject to the digit check', () => {
     const t = 'Revenue for {{period}} was {{total:s!CDF1}}.';
@@ -184,7 +212,33 @@ describe('chart and table', () => {
     expect(compose(base({ chart: { type: 'pie', group_level: 0, aggregates: [AMT], sort: 'desc' } }), 'en', neg).notes).toContain('chart_fallback');
     const many: GroupedResult = { ...result, subtotals: Array.from({ length: 9 }, (_, i) => ({ groups: g(`S${i}`), values: { [AMT]: i + 1 } })) };
     expect(compose(base({ chart: { type: 'pie', group_level: 0, aggregates: [AMT], sort: 'desc' } }), 'en', many).chart).toBeNull();
-    expect(compose(base({ chart: { type: 'pie', group_level: 0, aggregates: [AMT], sort: 'desc', top_n: 8 } }), 'en', many).chart?.categories.length).toBe(8);
+  });
+  it('pie never misstates shares: falls back on top_n truncation, nulls and unique counts', () => {
+    const pie = (over: Partial<NonNullable<FinalAnswerInput['chart']>> = {}) =>
+      base({ chart: { type: 'pie', group_level: 0, aggregates: [AMT], sort: 'desc', ...over } });
+    expect(compose(pie()).chart?.type).toBe('pie');
+    const cut = compose(pie({ top_n: 1 }));
+    expect(cut.chart).toBeNull();
+    expect(cut.notes).toContain('chart_fallback');
+    expect(cut.table.rows.length).toBe(1);
+    const withNull: GroupedResult = { ...result, subtotals: [
+      { groups: g('A'), values: { [AMT]: null } }, { groups: g('B'), values: { [AMT]: 2 } }] };
+    expect(compose(pie(), 'en', withNull).chart).toBeNull();
+    const u = compose(pie({ aggregates: [UNQ] }));
+    expect(u.chart).toBeNull();
+    expect(u.notes).toContain('chart_fallback');
+    expect(compose(base({ chart: { type: 'bar', group_level: 0, aggregates: [UNQ], sort: 'desc' } })).chart?.type).toBe('bar');
+  });
+  it('a chart mixing currency with counts falls back to the table', () => {
+    const mixed = compose(base({ chart: { type: 'bar', group_level: 0, aggregates: [AMT, UNQ], sort: 'desc' } }));
+    expect(mixed.chart).toBeNull();
+    expect(mixed.notes).toContain('chart_fallback');
+    expect(mixed.table.columns).toEqual(['Segment', 'Amount', 'Accounts']);
+    const CNT = 'RowCount';
+    const counts: ReportInfo = { ...info, aggregates: [...info.aggregates, { key: CNT, label: 'Record Count', dataType: 'int', uniqueCount: false }] };
+    const r: GroupedResult = { ...result, subtotals: result.subtotals.map((x) => ({ ...x, values: { ...x.values, [CNT]: 3 } })) };
+    const same = compose(base({ chart: { type: 'bar', group_level: 0, aggregates: [UNQ, CNT], sort: 'desc' } }), 'en', r, counts);
+    expect(same.chart?.unit).toBe('number');
   });
   it('falls back on unknown aggregate and out-of-range level', () => {
     expect(compose(base({ chart: { type: 'bar', group_level: 0, aggregates: ['s!NOPE'], sort: 'desc' } })).notes).toContain('chart_fallback');
@@ -245,14 +299,34 @@ describe('headline, source, follow-ups', () => {
       filters: ['Region equals West'], fetchedAt: '2026-12-19T01:00:00Z',
     });
   });
-  it('follow-ups: previous period, drill, table; no drill at deepest level', () => {
-    const f = compose(base()).followUps;
-    expect(f.map((x) => x.label)).toEqual(['Same, previous period', 'Drill into Product', 'Show as table']);
-    const deep = compose(base({ chart: { type: 'bar', group_level: 1, aggregates: [AMT], sort: 'desc' } })).followUps;
-    expect(deep.map((x) => x.label)).toEqual(['Same, previous period', 'Show as table']);
-    expect(compose(base(), 'id').followUps[0].label).toBe('Periode sebelumnya, sama');
-    const noDate = compose(base(), 'en', result, { ...info, dateFilter: null }).followUps;
-    expect(noDate.map((x) => x.label)).not.toContain('Same, previous period');
+  it('follow-ups are self-contained questions naming the Report and an explicit period', () => {
+    const at = (dateRange: string): GroupedResult => ({ ...result, effective: { dateRange, filters: [] } });
+    const f = compose(base(), 'en', at('THIS_FISCAL_QUARTER')).followUps;
+    expect(f).toEqual([
+      { label: 'Same for last fiscal quarter', question: 'Show Revenue by Segment for last fiscal quarter.' },
+      { label: 'Drill into Product', question: 'Break down Revenue by Segment for this fiscal quarter by Product.' },
+    ]);
+    const id = compose(base(), 'id', at('THIS_YEAR')).followUps;
+    expect(id).toEqual([
+      { label: 'Sama untuk tahun lalu', question: 'Tampilkan Revenue by Segment untuk tahun lalu.' },
+      { label: 'Rinci menurut Product', question: 'Rinci Revenue by Segment untuk tahun ini menurut Product.' },
+    ]);
+    const prev = (dr: string) => compose(base(), 'en', at(dr)).followUps[0]?.question;
+    expect(prev('THIS_MONTH')).toBe('Show Revenue by Segment for last month.');
+    expect(prev('THIS_QUARTER')).toBe('Show Revenue by Segment for last quarter.');
+    expect(prev('THIS_FISCAL_YEAR')).toBe('Show Revenue by Segment for last fiscal year.');
+    expect(prev('NEXT_FISCAL_QUARTER')).toBe('Show Revenue by Segment for this fiscal quarter.');
+  });
+  it('no previous-period chip without a sensible previous literal; no drill at the deepest level; no table chip', () => {
+    const at = (dateRange: string): GroupedResult => ({ ...result, effective: { dateRange, filters: [] } });
+    for (const dr of ['LAST_FISCAL_QUARTER', 'LAST_YEAR', '2026-10-01..2026-12-31', '']) {
+      expect(compose(base(), 'en', at(dr)).followUps.map((x) => x.label), dr).toEqual(['Drill into Product']);
+    }
+    expect(compose(base(), 'en', at('')).followUps[0].question).toBe('Break down Revenue by Segment by Product.');
+    const deep = compose(base({ chart: { type: 'bar', group_level: 1, aggregates: [AMT], sort: 'desc' } }), 'en', at('THIS_YEAR')).followUps;
+    expect(deep.map((x) => x.label)).toEqual(['Same for last year']);
+    const noDate = compose(base(), 'en', at('THIS_YEAR'), { ...info, dateFilter: null }).followUps;
+    expect(noDate.map((x) => x.label)).toEqual(['Drill into Product']);
   });
 });
 

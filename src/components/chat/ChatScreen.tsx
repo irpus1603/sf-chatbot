@@ -64,7 +64,7 @@ function Conversation({ folder, currency }: { folder: string; currency: string }
         {turns.map((turn) => (
           <section key={turn.id} className="c-turn">
             <p className="c-turn__q">{turn.question}</p>
-            <ProgressSteps steps={turn.steps} locale={locale} state={turn.answer ? 'done' : turn.error ? 'failed' : 'busy'} />
+            <ProgressSteps steps={turn.steps} locale={locale} source={turn.answer?.source} state={turn.answer ? 'done' : turn.error ? 'failed' : 'busy'} />
             {turn.answer && <AnswerCard answer={turn.answer} currency={currency} onAsk={ask} busy={busy} />}
             {turn.error && <ErrorNotice code={turn.error.code} closest={turn.error.closest} folder={folder} onAsk={ask} busy={busy} />}
           </section>

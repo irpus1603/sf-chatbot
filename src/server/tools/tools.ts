@@ -104,7 +104,7 @@ export const TOOL_DEFS: ToolDef[] = [
     description:
       'Give the final answer once you have the data (or know none fits). Never write numbers in text: use only placeholders ' +
       '{{total:<aggKey>}}, {{value:<aggKey>:<groupValue>}} and {{share:<aggKey>:<groupValue>}}; the system fills in the figures. ' +
-      'Write the period as {{period}}, never as a date or year. The text must contain no digits except Q1-Q4, H1/H2 and FYxx. ' +
+      'Write the period as {{period}}, never as a date or year. Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx. ' +
       'Set report_id to "NONE" when no Report fits the question.',
     inputSchema: {
       type: 'object',
@@ -178,6 +178,9 @@ export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, inpu
         const data = await authed(cfg, ctx, async (c) => {
           const info = await resolveAllowedReport(cfg, c, report_id);
           if (!info) throw new AppError('NO_ACCESS', 'Report not available');
+          if (!info.supported) {
+            throw new AppError('NO_MATCH', `This ${info.format} Report is not supported yet (only SUMMARY and MATRIX Reports can be run); tell the user it cannot be answered from this Report`);
+          }
           const allowed = new Set(info.filterableFields.map((f) => f.field));
           const bad = filters?.find((f) => !allowed.has(f.field));
           if (bad) throw new AppError('INVALID_TOOL_INPUT', `Field "${bad.field}" cannot be used as a filter on this Report`);

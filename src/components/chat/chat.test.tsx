@@ -111,10 +111,17 @@ describe('ErrorNotice', () => {
 });
 
 describe('ProgressSteps', () => {
-  it('shows Found report and Ran {report} · {period} when done', () => {
-    render(wrap(<ProgressSteps state="done" locale="en" steps={[{ type: 'step', step: 'finding' }, { type: 'step', step: 'running', reportName: 'Revenue per Service', period: 'THIS_YEAR' }]} />));
+  it('shows Found report and, when done, the report and period of the answer', () => {
+    render(wrap(<ProgressSteps state="done" locale="en" source={{ reportName: 'Revenue per Service', period: 'THIS_YEAR' }}
+      steps={[{ type: 'step', step: 'finding' }, { type: 'step', step: 'running', reportName: 'Earlier Report' }]} />));
     expect(screen.getByText(/Found report/)).toBeTruthy();
     expect(screen.getByRole('status').textContent).toContain('Ran Revenue per Service · this year');
+    expect(screen.getByRole('status').textContent).not.toContain('Earlier Report');
+  });
+  it('an invalid custom period does not crash the render', () => {
+    render(wrap(<ProgressSteps state="done" locale="en" source={{ reportName: 'R', period: '2025-13-01..2025-13-31' }}
+      steps={[{ type: 'step', step: 'running', reportName: 'R' }]} />));
+    expect(screen.getByRole('status').textContent).toContain('Ran R ·');
   });
 });
 

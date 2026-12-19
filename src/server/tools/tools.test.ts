@@ -33,6 +33,13 @@ beforeEach(() => {
 const run = (input: unknown) => dispatchTool(cfg, ctx, 'run_report', input);
 
 describe('dispatchTool run_report', () => {
+  it('rejects an unsupported (tabular) report with a clear NO_MATCH error, without running', async () => {
+    vi.mocked(resolveAllowedReport).mockResolvedValue({ ...report, format: 'TABULAR', supported: false });
+    const out = await run({ report_id: ID });
+    expect(out).toMatchObject({ ok: false, code: 'NO_MATCH' });
+    expect(out.ok === false && out.message).toMatch(/not supported/i);
+    expect(runReport).not.toHaveBeenCalled();
+  });
   it('rejects an unknown report id without running', async () => {
     expect(await run({ report_id: '00OMS000000Zzzz2AS' })).toMatchObject({ ok: false, code: 'NO_ACCESS' });
     expect(runReport).not.toHaveBeenCalled();
@@ -114,6 +121,11 @@ describe('TOOL_DEFS', () => {
       const r = await dispatchTool(cfg, ctx, t.name, { __bad: 1 });
       expect(r).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
     }
+  });
+  it('final_answer description limits the digit rule to text outside placeholders', () => {
+    const d = TOOL_DEFS.find((t) => t.name === 'final_answer')!.description;
+    expect(d).toContain('Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx.');
+    expect(d).not.toContain('The text must contain no digits');
   });
   it('final_answer description forbids numbers and explains NONE', () => {
     const d = TOOL_DEFS.find((t) => t.name === 'final_answer')!.description;

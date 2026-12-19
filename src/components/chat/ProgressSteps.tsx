@@ -6,13 +6,17 @@ import { periodLabel } from '@/lib/format';
 
 export type StepEvent = Extract<ChatEvent, { type: 'step' }>;
 
-/* state: busy while the stream is open, done after an answer, failed after an error. */
-export function ProgressSteps({ steps, state, locale }: { steps: StepEvent[]; state: 'busy' | 'done' | 'failed'; locale: 'en' | 'id' }) {
+/* state: busy while the stream is open, done after an answer, failed after an error.
+   source: the answer's report and effective period (the last run), shown once done. */
+export function ProgressSteps({ steps, state, locale, source }: {
+  steps: StepEvent[]; state: 'busy' | 'done' | 'failed'; locale: 'en' | 'id';
+  source?: { reportName: string; period: string };
+}) {
   const t = useTranslations('chat.steps');
-  const running = steps.find((s) => s.step === 'running');
+  const running = steps.findLast((s) => s.step === 'running');
   if (steps.length === 0) return null;
-  const report = running?.reportName ?? '';
-  const period = periodLabel(running?.period ?? '', locale);
+  const report = (state === 'done' ? source?.reportName : undefined) ?? running?.reportName ?? '';
+  const period = periodLabel(source?.period ?? '', locale);
   const done = (text: React.ReactNode) => <li className="c-step is-done"><span aria-hidden="true">✓</span> {text}</li>;
   const busy = (text: React.ReactNode) => <li className="c-step"><span className="c-spin" aria-hidden="true" /> {text}</li>;
   return (
