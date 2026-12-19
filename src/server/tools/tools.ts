@@ -109,7 +109,7 @@ export const TOOL_DEFS: ToolDef[] = [
       type: 'object',
       properties: {
         report_id: { type: 'string', description: 'The Report used, or "NONE" when no Report fits' },
-        text: { type: 'string', description: 'Answer text with placeholders instead of numbers' },
+        text: { type: 'string', maxLength: 2000, description: 'Answer text with placeholders instead of numbers' },
         headline_aggregate: { type: 'string', description: 'Aggregate key for the headline figure' },
         chart: {
           oneOf: [
@@ -118,10 +118,10 @@ export const TOOL_DEFS: ToolDef[] = [
               type: 'object',
               properties: {
                 type: { type: 'string', enum: ['bar', 'line', 'pie', 'table'] },
-                group_level: { type: 'integer', minimum: 1 },
-                aggregates: { type: 'array', items: { type: 'string' } },
+                group_level: { type: 'integer', minimum: 0 },
+                aggregates: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 5 },
                 sort: { type: 'string', enum: ['desc', 'asc', 'report'] },
-                top_n: { type: 'integer', minimum: 1 },
+                top_n: { type: 'integer', minimum: 1, maximum: 50 },
               },
               required: ['type', 'group_level', 'aggregates', 'sort'], additionalProperties: false,
             },
