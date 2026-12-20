@@ -1,0 +1,46 @@
+import type { NextRequest } from 'next/server';
+import { z } from 'zod';
+import { loadConfig } from '@/server/config';
+import { PROVIDER_IDS } from '@/lib/providers';
+import { log } from '@/server/log';
+import { readSettingsView, updateProvider } from '@/server/llm/settings';
+import { guard, json, readJson } from './guard';
+
+export const dynamic = 'force-dynamic';
+
+const httpUrl = z.string().max(500).refine((v) => {
+  try { const p = new URL(v).protocol; return p === 'http:' || p === 'https:'; } catch { return false; }
+});
+const Body = z.object({
+  provider: z.enum(PROVIDER_IDS),
+  model: z.string().regex(/^[^\u0000-\u001f]{1,200}$/).optional(),
+  baseUrl: httpUrl.nullable().optional(),
+  apiKey: z.string().min(8).max(500).optional(),
+  clearKey: z.boolean().optional(),
+  makeActive: z.boolean().optional(),
+}).strict().refine((b) => b.baseUrl === undefined || b.provider === 'custom');
+
+export async function GET(req: NextRequest) {
+  const cfg = loadConfig();
+  const g = await guard(cfg, req, false);
+  if ('res' in g) return g.res;
+  return json(await readSettingsView(cfg));
+}
+
+export async function PUT(req: NextRequest) {
+  const cfg = loadConfig();
+  const g = await guard(cfg, req, true);
+  if ('res' in g) return g.res;
+  const parsed = Body.safeParse(await readJson(req));
+  if (!parsed.success) return json({ code: 'BAD_REQUEST' }, 400);
+  const input = parsed.data;
+  try {
+    const { changed } = await updateProvider(cfg, g.tokens.userId, input);
+    const view = await readSettingsView(cfg);
+    log.info({ event: 'llm_settings', userId: g.tokens.userId, provider: input.provider, model: view.providers[input.provider].model, changed });
+    return json(view);
+  } catch (e) {
+    if (e instanceof Error && e.message === 'INCOMPLETE') return json({ code: 'INCOMPLETE' }, 400);
+    return json({ code: 'INTERNAL' }, 500);
+  }
+}
