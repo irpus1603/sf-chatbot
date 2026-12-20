@@ -1,0 +1,111 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { Config } from '@/server/config';
+import type { Answer } from '@/server/answer/compose';
+import { appendTurn, createChat, deleteChat, getChat, listChats, renameChat, toContext, type StoredTurn } from './store';
+
+let dir: string;
+let cfg: Config;
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), 'hist-'));
+  cfg = { dataDir: dir, tokenKey: randomBytes(32) } as Config;
+});
+afterEach(async () => { await fs.rm(dir, { recursive: true, force: true }); });
+
+const turn = (q: string, at = 1, answer?: Answer): StoredTurn => ({ question: q, at, ...(answer ? { answer } : {}) });
+const answer = {
+  text: 'ANSWERTEXT', headline: { label: 'h', value: 1, formatted: '1' }, chart: null, table: { columns: [], rows: [] },
+  sources: [{ reportId: 'r', reportName: 'Pipeline', url: 'u', period: 'Q1', filters: ['Stage = Won'], fetchedAt: 'x' }],
+  records: [{ ref: 'q1', title: 'Acme deal', columns: [], rows: [] }], followUps: [], notes: [],
+} as Answer;
+
+async function allFiles(): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (d: string) => {
+    for (const e of await fs.readdir(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) await walk(p); else out.push(p);
+    }
+  };
+  await walk(path.join(dir, 'history'));
+  return out;
+}
+
+describe('history store', () => {
+  it('create then list; get returns turns', async () => {
+    const c = await createChat(cfg, 'u1', '  What is pipeline?  ', 1000);
+    expect(c.title).toBe('What is pipeline?');
+    expect(await listChats(cfg, 'u1', 1000)).toEqual([c]);
+    await appendTurn(cfg, 'u1', c.id, turn('q1', 2000, answer));
+    const g = await getChat(cfg, 'u1', c.id);
+    expect(g?.turns).toHaveLength(1);
+    expect(g?.summary.updatedAt).toBe(2000);
+    await deleteChat(cfg, 'u1', c.id);
+    expect(await listChats(cfg, 'u1')).toEqual([]);
+    expect(await getChat(cfg, 'u1', c.id)).toBeNull();
+  });
+
+  it('files are sealed', async () => {
+    const c = await createChat(cfg, 'u1', 'SECRETQUESTION');
+    await appendTurn(cfg, 'u1', c.id, turn('SECRETQUESTION', 5, answer));
+    const files = await allFiles();
+    expect(files).toHaveLength(2);
+    for (const f of files) {
+      const raw = await fs.readFile(f, 'utf8');
+      expect(raw).not.toContain('SECRETQUESTION');
+      expect(raw).not.toContain('ANSWERTEXT');
+    }
+  });
+
+  it('51st chat drops the oldest', async () => {
+    const first = await createChat(cfg, 'u1', 'c0', 1);
+    for (let i = 1; i <= 50; i++) await createChat(cfg, 'u1', `c${i}`, 1 + i);
+    const list = await listChats(cfg, 'u1', 100);
+    expect(list).toHaveLength(50);
+    expect(list.some((c) => c.id === first.id)).toBe(false);
+    expect(await getChat(cfg, 'u1', first.id)).toBeNull();
+    expect(await allFiles()).toHaveLength(51);
+  });
+
+  it('31st turn is FULL; unknown id is NOT_FOUND', async () => {
+    const c = await createChat(cfg, 'u1', 'q');
+    for (let i = 0; i < 30; i++) await appendTurn(cfg, 'u1', c.id, turn(`q${i}`, i));
+    await expect(appendTurn(cfg, 'u1', c.id, turn('x'))).rejects.toThrow('FULL');
+    await expect(appendTurn(cfg, 'u1', randomBytes(16).toString('base64url'), turn('x'))).rejects.toThrow('NOT_FOUND');
+    await expect(appendTurn(cfg, 'u1', '../x', turn('x'))).rejects.toThrow('NOT_FOUND');
+  });
+
+  it('chats older than 90 days disappear from listChats', async () => {
+    const day = 24 * 3600 * 1000;
+    const old = await createChat(cfg, 'u1', 'old', 0);
+    const fresh = await createChat(cfg, 'u1', 'fresh', 50 * day);
+    expect((await listChats(cfg, 'u1', 91 * day)).map((c) => c.id)).toEqual([fresh.id]);
+    expect(await getChat(cfg, 'u1', old.id)).toBeNull();
+  });
+
+  it('isolates users and rejects malformed ids', async () => {
+    const c = await createChat(cfg, 'userA', 'q');
+    expect(await getChat(cfg, 'userB', c.id)).toBeNull();
+    expect(await getChat(cfg, 'userA', '../x')).toBeNull();
+    await expect(renameChat(cfg, 'userB', c.id, 'z')).rejects.toThrow('NOT_FOUND');
+  });
+
+  it('rename trims to 80', async () => {
+    const c = await createChat(cfg, 'u1', 'q');
+    await renameChat(cfg, 'u1', c.id, `  ${'a'.repeat(120)}  `);
+    const t = (await listChats(cfg, 'u1'))[0].title;
+    expect(t).toHaveLength(80);
+    expect(t.endsWith('…')).toBe(true);
+  });
+
+  it('toContext keeps the last 5 and maps answers', async () => {
+    const turns = Array.from({ length: 7 }, (_, i) => turn(`q${i}`, i, i === 6 ? answer : undefined));
+    const ctx = toContext(turns);
+    expect(ctx.map((t) => t.question)).toEqual(['q2', 'q3', 'q4', 'q5', 'q6']);
+    expect(ctx[4]).toEqual({ question: 'q6', answerText: 'ANSWERTEXT', reports: ['Pipeline'], periods: ['Q1'], filters: ['Stage = Won'], lookups: ['Acme deal'] });
+    expect(toContext([{ question: 'e', at: 1, error: { code: 'NO_DATA' } }])[0].failed).toBe(true);
+  });
+});
