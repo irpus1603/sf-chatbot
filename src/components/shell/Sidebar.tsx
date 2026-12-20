@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { Link } from '@/i18n/navigation';
 
 export type SidebarReport = { id: string; name: string; description: string };
 export type SidebarProps = {
@@ -10,6 +11,8 @@ export type SidebarProps = {
   onAsk(q: string): void;
   onNew(): void;
   user: { displayName: string };
+  /** Shows the Settings link (admins only). */
+  isAdmin?: boolean;
   /** Reports state from the wrapper; omitted in tests. */
   status?: 'loading' | 'ready' | 'error';
   /** Drawer state under 900px. */
@@ -20,7 +23,7 @@ export type SidebarProps = {
 const initials = (name: string) =>
   name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join('') || '?';
 
-export function Sidebar({ recent, reports, onAsk, onNew, user, status = 'ready', open = false, onClose }: SidebarProps) {
+export function Sidebar({ recent, reports, onAsk, onNew, user, isAdmin = false, status = 'ready', open = false, onClose }: SidebarProps) {
   const t = useTranslations('sidebar');
   const app = useTranslations('app');
   const [shown, setShown] = useState<string | null>(null);
@@ -71,6 +74,9 @@ export function Sidebar({ recent, reports, onAsk, onNew, user, status = 'ready',
             );
           })}
         </nav>
+        {isAdmin && (
+          <Link className="g-btn g-settings-link" href="/settings" onClick={() => onClose?.()}>{t('settings')}</Link>
+        )}
         <div className="g-side-foot">
           <div className="g-avatar" aria-hidden="true">{initials(user.displayName)}</div>
           <div className="g-who"><b>{user.displayName}</b><span>{t('signedIn')}</span></div>

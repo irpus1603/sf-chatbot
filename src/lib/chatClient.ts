@@ -1,10 +1,15 @@
 import type { ChatEvent } from '@/server/orchestrator';
 import type { ErrorCode } from '@/server/types';
 
+import type { ProviderId } from '@/lib/providers';
+
+/* What /api/chat streams: the orchestrator's events, with the model added to the answer. */
+export type ClientEvent = Exclude<ChatEvent, { type: 'answer' }> | (Extract<ChatEvent, { type: 'answer' }> & { model?: { provider: ProviderId; model: string } });
+
 export { getRecent, pushRecent } from './recent';
 
 const CODES: ReadonlySet<string> = new Set<ErrorCode>([
-  'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'INVALID_TOOL_INPUT', 'AUTH_ERROR',
+  'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'LLM_NOT_CONFIGURED', 'INVALID_TOOL_INPUT', 'AUTH_ERROR',
 ]);
 
 // A known error code from a JSON error body ({ code }), else LLM_ERROR. Only codes are read, never text.
@@ -19,7 +24,7 @@ async function codeOf(res: Response): Promise<ErrorCode> {
 export async function askQuestion(
   question: string,
   locale: 'en' | 'id',
-  onEvent: (e: ChatEvent) => void,
+  onEvent: (e: ClientEvent) => void,
   fetchFn: typeof fetch = fetch,
 ): Promise<void> {
   let res: Response;

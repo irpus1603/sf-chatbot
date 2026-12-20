@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Config } from '../config';
 import { AppError } from '../types';
-import { getProvider, type LlmMessage } from './index';
+import { getProvider, isCompleteSelection, type LlmMessage, type LlmSelection, type ProviderId } from './index';
 
 const tools = [{ name: 'get_report', description: 'd', inputSchema: { type: 'object', properties: { report_id: { type: 'string' } } } }];
-const cfg = (p: Config['llmProvider']) => ({ llmProvider: p, llmModel: 'm-1', llmApiKey: 'SECRET-KEY' }) as Config;
+const cfg = (p: ProviderId, extra: Partial<LlmSelection> = {}): LlmSelection => ({ provider: p, model: 'm-1', apiKey: 'SECRET-KEY', ...extra });
 
 function fakeOpenAi(response: unknown, record: { args?: unknown[]; reqs: any[] }) {
   return class {
@@ -60,10 +59,34 @@ describe('OpenAI adapter', () => {
     expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 2 }]);
   });
 
+  it('F9: maxRetries can be overridden (used by the Test call only)', () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    getProvider(cfg('openai'), { openai: fakeOpenAi({}, rec), maxRetries: 0 });
+    expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 0 }]);
+  });
+
   it('deepseek uses the DeepSeek baseURL', () => {
     const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
     getProvider(cfg('deepseek'), { openai: fakeOpenAi({}, rec) });
     expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 2, baseURL: 'https://api.deepseek.com' }]);
+  });
+
+  it('gemini uses the Gemini OpenAI-compatible baseURL', () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    getProvider(cfg('gemini'), { openai: fakeOpenAi({}, rec) });
+    expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 2, baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai/' }]);
+  });
+
+  it('custom uses the given baseURL and sends "none" for an empty key', () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    getProvider(cfg('custom', { apiKey: '', baseUrl: 'http://10.0.0.5:8000/v1' }), { openai: fakeOpenAi({}, rec) });
+    expect(rec.args).toEqual([{ apiKey: 'none', timeout: 60_000, maxRetries: 2, baseURL: 'http://10.0.0.5:8000/v1' }]);
+  });
+
+  it('anthropic client gets the apiKey', () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    getProvider(cfg('anthropic'), { anthropic: fakeAnthropic({}, rec) });
+    expect((rec.args![0] as { apiKey: string }).apiKey).toBe('SECRET-KEY');
   });
 
   it('maps SDK errors to a safe LLM_ERROR', async () => {
@@ -110,5 +133,23 @@ describe('Anthropic adapter', () => {
     expect(rec.reqs[0].system).toBeUndefined();
     const p = getProvider(cfg('anthropic'), { anthropic: fakeAnthropic(new Error('boom'), rec) });
     await expect(p.complete([{ role: 'user', content: 'q' }], tools)).rejects.toMatchObject({ code: 'LLM_ERROR', message: 'The AI service is unavailable' });
+  });
+});
+
+describe('isCompleteSelection', () => {
+  it('custom needs a base URL and model, not a key', () => {
+    expect(isCompleteSelection({ provider: 'custom', model: 'm', baseUrl: 'http://h/v1', apiKey: '' })).toBe(true);
+    expect(isCompleteSelection({ provider: 'custom', model: 'm', apiKey: '' })).toBe(false);
+  });
+
+  it('custom base URL must be a valid http(s) URL', () => {
+    for (const baseUrl of ['not a url', 'ftp://h/v1', 'h/v1']) {
+      expect(isCompleteSelection({ provider: 'custom', model: 'm', apiKey: '', baseUrl })).toBe(false);
+    }
+    expect(isCompleteSelection({ provider: 'custom', model: 'm', apiKey: '', baseUrl: 'https://h/v1' })).toBe(true);
+  });
+  it('other providers need a key', () => {
+    expect(isCompleteSelection({ provider: 'openai', model: 'm', apiKey: '' })).toBe(false);
+    expect(isCompleteSelection({ provider: 'openai', model: 'm', apiKey: 'k' })).toBe(true);
   });
 });

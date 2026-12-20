@@ -35,7 +35,7 @@ function useReports() {
   return { reports, status };
 }
 
-export function AppShell({ displayName, children }: { displayName: string; children: React.ReactNode }) {
+export function AppShell({ displayName, isAdmin = false, children }: { displayName: string; isAdmin?: boolean; children: React.ReactNode }) {
   const t = useTranslations('app');
   const { reports, status } = useReports();
   const rawRecent = useSyncExternalStore(subscribeStored, () => readStored(RECENT_KEY), () => null);
@@ -61,7 +61,7 @@ export function AppShell({ displayName, children }: { displayName: string; child
       <Ambient />
       <div className="g-app">
         <Sidebar recent={recent} reports={reports} status={status} onAsk={onAsk} onNew={onNew}
-          user={{ displayName }} open={open} onClose={() => setOpen(false)} />
+          user={{ displayName }} isAdmin={isAdmin} open={open} onClose={() => setOpen(false)} />
         <section className="g-main">
           <TopBar title={t('title')} menuOpen={open} onMenu={() => setOpen((o) => !o)} />
           <div className="g-content">

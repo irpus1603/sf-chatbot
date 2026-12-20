@@ -35,6 +35,6 @@ export type GroupedResult = {
 
 export type ErrorCode =
   | 'NO_MATCH' | 'NO_DATA' | 'NO_ACCESS' | 'SESSION_EXPIRED' | 'SF_UNAVAILABLE'
-  | 'LLM_ERROR' | 'INVALID_TOOL_INPUT'
+  | 'LLM_ERROR' | 'LLM_NOT_CONFIGURED' | 'INVALID_TOOL_INPUT'
   | 'AUTH_ERROR'; // Salesforce sign-in misconfigured (token endpoint error other than invalid_grant)
 export class AppError extends Error { constructor(public code: ErrorCode, message: string, public detail?: unknown) { super(message); } }

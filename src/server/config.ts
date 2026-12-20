@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { log } from '@/server/log';
+import { PROVIDER_IDS, isCompleteSelection, type LlmSelection } from '@/lib/providers';
 
 export type Config = {
   sfLoginUrl: string;
@@ -10,9 +12,8 @@ export type Config = {
   dataDir: string;
   sessionSecret: string;
   tokenKey: Buffer;
-  llmProvider: 'openai' | 'anthropic' | 'deepseek';
-  llmModel: string;
-  llmApiKey: string;
+  envLlm: LlmSelection | null;
+  adminUsers: string[];
   currency: string;
 };
 
@@ -28,17 +29,37 @@ const schema = z.object({
   TOKEN_ENC_KEY: z.string().refine((v) => Buffer.from(v, 'base64').length === 32, {
     message: 'TOKEN_ENC_KEY must be base64 of exactly 32 bytes',
   }),
-  LLM_PROVIDER: z.enum(['openai', 'anthropic', 'deepseek']),
-  LLM_MODEL: z.string().min(1),
-  LLM_API_KEY: z.string().min(1),
+  LLM_PROVIDER: z.enum(PROVIDER_IDS).optional(),
+  LLM_MODEL: z.string().min(1).optional(),
+  LLM_API_KEY: z.string().min(1).optional(),
+  LLM_BASE_URL: z.string().min(1).optional(),
+  ADMIN_USERS: z.string().default(''),
   CURRENCY: z.string().min(1).default('IDR'),
 });
+
+const warnedIncomplete = new Set<string>();
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== ''));
   const e = schema.parse(cleaned);
   const folders = e.CHATBOT_FOLDERS.split(',').map((s) => s.trim()).filter(Boolean);
   if (folders.length === 0) throw new Error('CHATBOT_FOLDERS must contain at least one folder name');
+  let envLlm: LlmSelection | null = null;
+  if (e.LLM_PROVIDER && e.LLM_MODEL) {
+    const sel: LlmSelection = { provider: e.LLM_PROVIDER, model: e.LLM_MODEL, apiKey: e.LLM_API_KEY ?? '' };
+    if (e.LLM_PROVIDER === 'custom' && e.LLM_BASE_URL) sel.baseUrl = e.LLM_BASE_URL;
+    if (isCompleteSelection(sel)) envLlm = sel;
+  }
+  if (!envLlm && (e.LLM_PROVIDER || e.LLM_MODEL || e.LLM_API_KEY || e.LLM_BASE_URL)) {
+    const k = e.LLM_PROVIDER ?? 'none';
+    if (!warnedIncomplete.has(k)) {
+      warnedIncomplete.add(k);
+      log.info({ event: 'env_llm_incomplete', provider: e.LLM_PROVIDER ?? null });
+    }
+  }
+  // Salesforce user ids (15 or 18 alphanumeric) are case-sensitive; usernames are not.
+  const adminUsers = e.ADMIN_USERS.split(',').map((s) => s.trim()).filter(Boolean)
+    .map((s) => (/^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/.test(s) ? s : s.toLowerCase()));
   return {
     sfLoginUrl: e.SF_LOGIN_URL,
     sfClientId: e.SF_CLIENT_ID,
@@ -49,9 +70,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir: e.DATA_DIR,
     sessionSecret: e.SESSION_SECRET,
     tokenKey: Buffer.from(e.TOKEN_ENC_KEY, 'base64'),
-    llmProvider: e.LLM_PROVIDER,
-    llmModel: e.LLM_MODEL,
-    llmApiKey: e.LLM_API_KEY,
+    envLlm,
+    adminUsers,
     currency: e.CURRENCY,
   };
 }

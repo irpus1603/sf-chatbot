@@ -128,8 +128,40 @@ describe('buildCsv', () => {
   });
 });
 
+describe('model label and LLM_NOT_CONFIGURED', () => {
+  it('shows who answered, in both locales, and the display names', () => {
+    render(wrap(<AnswerCard answer={answer()} model={{ provider: 'gemini', model: 'm1' }} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.getByText('Answered by Gemini · m1')).toBeTruthy();
+    cleanup();
+    render(wrap(<AnswerCard answer={answer()} model={{ provider: 'gemini', model: 'm1' }} currency="IDR" onAsk={vi.fn()} />, 'id'));
+    expect(screen.getByText('Dijawab oleh Gemini · m1')).toBeTruthy();
+    cleanup();
+    const names = { openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek', custom: 'Custom' } as const;
+    for (const [provider, label] of Object.entries(names) as [keyof typeof names, string][]) {
+      render(wrap(<AnswerCard answer={answer()} model={{ provider, model: 'x' }} currency="IDR" onAsk={vi.fn()} />));
+      expect(screen.getByText(`Answered by ${label} · x`)).toBeTruthy();
+      cleanup();
+    }
+  });
+  it('renders the model as text, never as HTML, and shows no label without a model', () => {
+    const { container } = render(wrap(<AnswerCard answer={answer()} model={{ provider: 'custom', model: '<b>x</b>' }} currency="IDR" onAsk={vi.fn()} />));
+    expect(container.querySelector('.c-card__model b')).toBeNull();
+    expect(screen.getByText('Answered by Custom · <b>x</b>')).toBeTruthy();
+    cleanup();
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.queryByText(/Answered by/)).toBeNull();
+  });
+  it('ErrorNotice gives the exact copy for LLM_NOT_CONFIGURED', () => {
+    render(wrap(<ErrorNotice code="LLM_NOT_CONFIGURED" folder="f" onAsk={vi.fn()} />));
+    expect(screen.getByRole('alert').textContent).toBe('No AI model is set up yet. Ask an administrator.');
+    cleanup();
+    render(wrap(<ErrorNotice code="LLM_NOT_CONFIGURED" folder="f" onAsk={vi.fn()} />, 'id'));
+    expect(screen.getByRole('alert').textContent).toBe('Model AI belum diatur. Hubungi administrator.');
+  });
+});
+
 describe('ErrorNotice', () => {
-  const codes: ErrorCode[] = ['NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'INVALID_TOOL_INPUT'];
+  const codes: ErrorCode[] = ['LLM_NOT_CONFIGURED', 'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'INVALID_TOOL_INPUT'];
   for (const locale of ['en', 'id'] as const) {
     it.each(codes)(`renders a localized message for %s (${locale})`, (code) => {
       render(wrap(<ErrorNotice code={code} folder="Leadership" onAsk={vi.fn()} />, locale));

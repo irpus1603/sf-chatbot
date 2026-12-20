@@ -4,6 +4,9 @@ import { loadConfig } from '@/server/config';
 import { getUserCtx } from '@/server/auth/userContext';
 import { SESSION_COOKIE } from '@/server/auth/session';
 import { getProvider } from '@/server/llm';
+import { resolveEffectiveSelection } from '@/server/llm/settings';
+import { log } from '@/server/log';
+import type { LlmSelection } from '@/lib/providers';
 import { dispatchTool } from '@/server/tools/tools';
 import { answerQuestion, type ChatEvent } from '@/server/orchestrator';
 import { AppError } from '@/server/types';
@@ -11,6 +14,9 @@ import { AppError } from '@/server/types';
 export const dynamic = 'force-dynamic';
 
 const body = z.strictObject({ question: z.string().min(1).max(500), locale: z.enum(['en', 'id']) });
+
+const HEADERS = { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' };
+const ndjson = (events: ChatEvent[]) => new Response(events.map((e) => `${JSON.stringify(e)}\n`).join(''), { headers: HEADERS });
 
 export async function POST(req: NextRequest) {
   const parsed = body.safeParse(await req.json().catch(() => null));
@@ -27,14 +33,26 @@ export async function POST(req: NextRequest) {
   }
 
   const { question, locale } = parsed.data;
+  let sel: LlmSelection | null;
+  try {
+    sel = await resolveEffectiveSelection(cfg);
+  } catch {
+    log.info({ event: 'llm_settings_read_failed' }); // no contents
+    return ndjson([{ type: 'error', code: 'LLM_ERROR' }]);
+  }
+  if (!sel) return ndjson([{ type: 'error', code: 'LLM_NOT_CONFIGURED' }]);
+  const model = { provider: sel.provider, model: sel.model };
   let events: AsyncGenerator<ChatEvent>;
   try {
-    events = answerQuestion({ cfg, ctx, llm: getProvider(cfg), dispatch: dispatchTool, locale }, question);
+    events = answerQuestion({
+      cfg, ctx, llm: getProvider(sel), dispatch: dispatchTool, locale,
+      logger: { info: (fields) => log.info({ ...fields, ...model }) },
+    }, question);
   } catch {
     return NextResponse.json({ code: 'LLM_ERROR' }, { status: 500 });
   }
   const enc = new TextEncoder();
-  const line = (e: ChatEvent) => enc.encode(`${JSON.stringify(e)}\n`);
+  const line = (e: ChatEvent) => enc.encode(`${JSON.stringify(e.type === 'answer' ? { ...e, model } : e)}\n`);
   let closed = false;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
@@ -53,5 +71,5 @@ export async function POST(req: NextRequest) {
       await events.return(undefined);
     },
   });
-  return new Response(stream, { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } });
+  return new Response(stream, { headers: HEADERS });
 }

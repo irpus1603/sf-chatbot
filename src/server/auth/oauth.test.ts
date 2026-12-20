@@ -23,6 +23,7 @@ beforeEach(() => {
     dataDir: dir,
     sessionSecret: 's'.repeat(40),
     tokenKey: crypto.randomBytes(32),
+    sfApiVersion: 'v62.0',
   } as Config;
 });
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -81,6 +82,47 @@ describe('exchangeCode', () => {
     expect(new Headers(calls[1].init?.headers).get('authorization')).toBe('Bearer at');
     expect(t).toMatchObject({ userId: '005ABC', instanceUrl: 'https://inst.example', accessToken: 'at', refreshToken: 'rt', displayName: 'Test User' });
   });
+  describe('username lookup', () => {
+    const UID = '005000000000001AAA';
+    const tokenBody = { access_token: 'at', refresh_token: 'rt', instance_url: 'https://inst.example', id: `https://x/id/00D123/${UID}` };
+    it('queries the username with the bearer token and stores it', async () => {
+      const { fn, calls } = fakeFetch([
+        { body: tokenBody }, { body: { name: 'Test User' } },
+        { body: { records: [{ Username: 'Admin@Example.com' }] } },
+      ]);
+      const t = await exchangeCode(cfg, 'c', 'v', fn);
+      const q = encodeURIComponent(`SELECT Username FROM User WHERE Id = '${UID}'`);
+      expect(calls).toHaveLength(3);
+      expect(calls[2].url).toBe(`https://inst.example/services/data/v62.0/query?q=${q}`);
+      expect(new Headers(calls[2].init?.headers).get('authorization')).toBe('Bearer at');
+      expect(t.username).toBe('Admin@Example.com');
+    });
+    it('still succeeds with no username when the query returns non-200', async () => {
+      const { fn } = fakeFetch([{ body: tokenBody }, { body: {} }, { status: 403, body: {} }]);
+      const t = await exchangeCode(cfg, 'c', 'v', fn);
+      expect(t.username).toBeUndefined();
+      expect(t.accessToken).toBe('at');
+    });
+    it('still succeeds when the query fetch throws', async () => {
+      let n = 0;
+      const fn = (async () => {
+        n++;
+        if (n === 1) return new Response(JSON.stringify(tokenBody));
+        if (n === 2) return new Response(JSON.stringify({}));
+        throw new Error('network');
+      }) as typeof fetch;
+      const t = await exchangeCode(cfg, 'c', 'v', fn);
+      expect(t.username).toBeUndefined();
+    });
+    it('skips the query when the user id is not 15-18 alphanumerics', async () => {
+      const { fn, calls } = fakeFetch([
+        { body: { ...tokenBody, id: "https://x/id/00D123/005'; DROP" } }, { body: {} },
+      ]);
+      const t = await exchangeCode(cfg, 'c', 'v', fn);
+      expect(calls).toHaveLength(2);
+      expect(t.username).toBeUndefined();
+    });
+  });
   it('throws SESSION_EXPIRED when the exchange is rejected', async () => {
     const { fn } = fakeFetch([{ status: 400, body: { error: 'invalid_grant' } }]);
     await expect(exchangeCode(cfg, 'c', 'v', fn)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
@@ -88,6 +130,11 @@ describe('exchangeCode', () => {
 });
 
 describe('refreshTokens', () => {
+  it('keeps the stored username', async () => {
+    const { fn } = fakeFetch([{ body: { access_token: 'new-at' } }]);
+    const t = await refreshTokens(cfg, { ...base, username: 'a@b.c' }, fn);
+    expect(t.username).toBe('a@b.c');
+  });
   it('returns a new access token and keeps the refresh token', async () => {
     const { fn, calls } = fakeFetch([{ body: { access_token: 'new-at', instance_url: 'https://inst.example' } }]);
     const t = await refreshTokens(cfg, base, fn);
