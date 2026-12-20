@@ -58,6 +58,7 @@
       "lead": "Ask in plain language. Answers come only from the Salesforce reports you can open, and every figure links back to its report."
     },
     "steps": {
+      "thinking": "Thinking…",
       "finding": "Finding the right report…",
       "found": "Found report",
       "running": "Running {report}…",

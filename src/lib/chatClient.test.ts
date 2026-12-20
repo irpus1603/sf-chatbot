@@ -79,6 +79,13 @@ describe('askQuestion', () => {
     await askQuestion('q', 'en', (e) => got.push(e), { fetchFn: (async () => new Response(streamOf([text]))) as unknown as typeof fetch });
     expect(got).toEqual([good]);
   });
+  it('passes a well-formed reply event and ignores malformed ones', async () => {
+    const good = { type: 'reply', text: 'Hi!' };
+    const text = [good, { type: 'reply' }, { type: 'reply', text: 5 }].map((l) => JSON.stringify(l)).join('\n') + '\n';
+    const got: unknown[] = [];
+    await askQuestion('q', 'en', (e) => got.push(e), { fetchFn: (async () => new Response(streamOf([text]))) as unknown as typeof fetch });
+    expect(got).toEqual([good]);
+  });
   it('maps a CHAT_FULL error body to its code', async () => {
     const got: ClientEvent[] = [];
     await askQuestion('q', 'en', (e) => got.push(e), { fetchFn: (async () => new Response(JSON.stringify({ code: 'CHAT_FULL' }), { status: 400 })) as unknown as typeof fetch });

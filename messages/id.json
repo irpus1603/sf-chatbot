@@ -58,6 +58,7 @@
       "lead": "Bertanyalah dengan bahasa sehari-hari. Jawaban hanya berasal dari laporan Salesforce yang dapat Anda akses, dan setiap angka tertaut ke laporannya."
     },
     "steps": {
+      "thinking": "Berpikir…",
       "finding": "Mencari laporan yang tepat…",
       "found": "Laporan ditemukan",
       "running": "Menjalankan {report}…",

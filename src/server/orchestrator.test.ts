@@ -528,7 +528,7 @@ describe('answerQuestion runs, lookups, deadline, context', () => {
       const p = h.run();
       await vi.advanceTimersByTimeAsync(20_000);
       const ev = await p;
-      expect(ev.map((e) => (e.type === 'step' ? e.step : e.type))).toEqual(['finding', 'thinking', 'error']);
+      expect(ev.map((e) => (e.type === 'step' ? e.step : e.type))).toEqual(['thinking', 'error']);
       expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -540,7 +540,7 @@ describe('answerQuestion runs, lookups, deadline, context', () => {
       h.llm.complete = vi.fn(() => (replies.length === 2
         ? new Promise<LlmTurn>((res) => setTimeout(() => res(replies.shift()!), 10_000))
         : Promise.resolve(replies.shift()!)));
-      h.dispatch.mockImplementation(() => new Promise((res) => setTimeout(() => res(list), 10_000)));
+      h.dispatch.mockImplementation(() => new Promise((res) => setTimeout(() => res(list), 20_000)));
       const t0 = Date.now();
       const ev: ChatEvent[] = [];
       const p = (async () => {
@@ -549,10 +549,10 @@ describe('answerQuestion runs, lookups, deadline, context', () => {
           if (e.type === 'step') at[e.step] = Date.now() - t0;
         }
       })();
-      await vi.advanceTimersByTimeAsync(20_000);
+      await vi.advanceTimersByTimeAsync(40_000);
       await p;
       expect(ev.filter((e) => e.type === 'step' && e.step === 'thinking')).toHaveLength(1);
-      expect(at.thinking).toBe(15_000);
+      expect(at.thinking).toBe(25_000); // 15 s after finding, which was sent at 10 s
       expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -713,6 +713,75 @@ describe('ask_user (clarifying questions)', () => {
     const [msgs, tools] = vi.mocked(h.llm.complete).mock.calls[0] as unknown as [{ content: string }[], { name: string }[]];
     expect(tools.map((t) => t.name)).toContain('ask_user');
     for (const t of ['ask_user', 'ambiguous', 'not_available', 'never twice in a row', 'state the assumption']) expect(msgs[0].content).toContain(t);
+  });
+});
+
+describe('reply (direct replies to small talk)', () => {
+  const rep = (text = 'Hi! Ask me about your Reports.') => tc('reply', { text });
+  const stepNames = (ev: ChatEvent[]) => ev.filter((e) => e.type === 'step').map((e) => (e as { step: string }).step);
+
+  it('ends the turn with a reply event: no answer, no finding step, no Salesforce call', async () => {
+    const h = harness([turn(rep())]);
+    const ev = await h.run('hello');
+    expect(ev).toEqual([{ type: 'reply', text: 'Hi! Ask me about your Reports.' }]);
+    expect(h.dispatch).not.toHaveBeenCalled();
+    expect(h.lines.at(-1)).toContain('"reply":true');
+    expect(h.lines.at(-1)).not.toContain('Ask me about');
+  });
+
+  it('finding is yielded on the first list_reports, once', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final()))]);
+    const ev = await h.run();
+    expect(stepNames(ev).filter((s) => s === 'finding')).toHaveLength(1);
+    expect(stepNames(ev)[0]).toBe('finding');
+  });
+
+  it('a reply after list_reports is allowed and shows finding', async () => {
+    const ev = await harness([turn(tc('list_reports')), turn(rep())]).run('what can you do?');
+    expect(ev.at(-1)).toMatchObject({ type: 'reply' });
+    expect(stepNames(ev)).toEqual(['finding']);
+  });
+
+  it('is refused after a run in the same turn; the loop continues to final_answer', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(rep()), turn(tc('final_answer', final()))]);
+    const ev = await h.run();
+    expect(ev.some((e) => e.type === 'reply')).toBe(false);
+    expect(ev.at(-1)?.type).toBe('answer');
+    const msgs = vi.mocked(h.llm.complete).mock.calls[3][0] as { role: string; content?: string }[];
+    const last = msgs.filter((m) => m.role === 'tool').at(-1)!.content!;
+    expect(last).toContain('INVALID_TOOL_INPUT');
+    expect(last).toContain('Answer with final_answer');
+  });
+
+  it('a digit in the text gives the fixed localized reply', async () => {
+    expect((await harness([turn(rep('You have 5 reports'))]).run()).at(-1)).toEqual({
+      type: 'reply',
+      text: 'Hi! I answer questions from the leadership Reports in Salesforce, for example revenue per service or orders per status. What would you like to know?',
+    });
+    const id = harness([turn(rep('Ada 5 laporan'))]);
+    const ev: ChatEvent[] = [];
+    for await (const e of answerQuestion({ cfg, ctx, llm: id.llm, dispatch: id.dispatch, locale: 'id', logger: { info: () => {} } }, 'x')) ev.push(e);
+    expect(ev.at(-1)).toMatchObject({ type: 'reply', text: expect.stringContaining('Halo!') });
+  });
+
+  it('Report names from list_reports may contain digits', async () => {
+    const named: ToolOutput = { ok: true, data: [{ id: RID, name: 'Revenue 2025 by Segment' }] };
+    const ev = await harness([turn(tc('list_reports')), turn(rep('Try Revenue 2025 by Segment.'))], { list_reports: named }).run();
+    expect(ev.at(-1)).toEqual({ type: 'reply', text: 'Try Revenue 2025 by Segment.' });
+  });
+
+  it('is allowed in the final phase when nothing ran', async () => {
+    const turns = [...Array(8)].map(() => turn(tc('list_reports'))).concat([turn(rep())]);
+    expect((await harness(turns).run()).at(-1)).toMatchObject({ type: 'reply' });
+  });
+
+  it('the context renders a reply as "Assistant replied:", and the prompt describes the tool', async () => {
+    const h = harness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('Q3', { context: [{ question: 'hi', reports: [], periods: [], filters: [], lookups: [], reply: 'Hello there' }] });
+    const msgs = vi.mocked(h.llm.complete).mock.calls[0][0] as { content: string }[];
+    expect(msgs[1].content).toContain('Assistant replied: Hello there');
+    expect(msgs[0].content).toContain('call reply');
+    expect(msgs[0].content).toContain('Never put numbers in a reply');
   });
 });
 

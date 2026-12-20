@@ -152,6 +152,8 @@ describe('history store', () => {
     expect(ctx[4]).toEqual({ question: 'q6', answerText: 'ANSWERTEXT', reports: ['Pipeline'], periods: ['Q1'], filters: ['Stage = Won'], lookups: ['Acme deal'] });
     expect(toContext([{ question: 'c', at: 1, clarify: { reason: 'ambiguous', question: 'Which?', choices: ['a'] } }])[0])
       .toEqual({ question: 'c', reports: [], periods: [], filters: [], lookups: [], clarify: { question: 'Which?', choices: ['a'] } });
+    expect(toContext([{ question: 'h', at: 1, reply: 'Hello!' }])[0])
+      .toEqual({ question: 'h', reports: [], periods: [], filters: [], lookups: [], reply: 'Hello!' });
     expect(toContext([{ question: 'e', at: 1, error: { code: 'NO_DATA' } }])[0].failed).toBe(true);
   });
 });

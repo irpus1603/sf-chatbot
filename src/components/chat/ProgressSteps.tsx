@@ -17,7 +17,13 @@ export function ProgressSteps({ steps, state, locale, sources }: {
   sources?: { reportName: string; period: string }[];
 }) {
   const t = useTranslations('chat.steps');
-  if (steps.length === 0) return null;
+  const finding = steps.some((s) => s.step === 'finding' || s.step === 'running' || s.step === 'lookup');
+  // Before the AI looks at the Reports it is just thinking; a reply-only turn never shows "Finding".
+  if (!finding) {
+    return state === 'busy'
+      ? <ul className="c-steps" role="status" aria-live="polite"><li className="c-step"><span className="c-spin" aria-hidden="true" /> {t('thinking')}</li></ul>
+      : null;
+  }
   const work = steps.filter((s) => s.step === 'running' || s.step === 'lookup');
   const runCount = work.filter((s) => s.step === 'running').length;
   // Periods are only known when every run produced a source; otherwise show the step's own name.

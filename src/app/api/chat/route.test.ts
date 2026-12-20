@@ -252,8 +252,8 @@ describe('POST /api/chat (in process)', () => {
       sfWith(rest(200, runBody([['Service A', 3e9]])));
       fake.turns = [turn(call('ask_user', { reason: 'ambiguous', question: 'Which segment?', choices: ['Cloud', 'Voice'] }))];
       const { events } = await post('sales?');
-      expect(events.map((e) => e.type)).toEqual(['conversation', 'step', 'clarify']);
-      expect(events[2]).toEqual({ type: 'clarify', reason: 'ambiguous', question: 'Which segment?', choices: ['Cloud', 'Voice'] });
+      expect(events.map((e) => e.type)).toEqual(['conversation', 'clarify']);
+      expect(events[1]).toEqual({ type: 'clarify', reason: 'ambiguous', question: 'Which segment?', choices: ['Cloud', 'Voice'] });
       const id = events[0].id;
       const turns = (await getChat(loadConfig(), '005U', id))!.turns;
       expect(turns).toHaveLength(1);
@@ -264,6 +264,22 @@ describe('POST /api/chat (in process)', () => {
       await post('Cloud', true, { conversationId: id });
       expect(lastContext()?.[0]).toMatchObject({ question: 'sales?', clarify: { question: 'Which segment?', choices: ['Cloud', 'Voice'] } });
       expect(vi.mocked(log.info).mock.calls.some(([f]) => (f as { clarify?: string }).clarify === 'ambiguous')).toBe(true);
+    });
+
+    it('a reply streams a reply event, is saved as a reply turn, and the next context says "Assistant replied:"', async () => {
+      fake.turns = [turn(call('reply', { text: 'Hello! Ask me about your Reports.' }))];
+      const { events } = await post('hi');
+      expect(events.map((e) => e.type)).toEqual(['conversation', 'reply']);
+      const id = events[0].id;
+      const turns = (await getChat(loadConfig(), '005U', id))!.turns;
+      expect(turns).toHaveLength(1);
+      expect(turns[0]).toMatchObject({ question: 'hi', reply: 'Hello! Ask me about your Reports.' });
+      expect(turns[0].answer).toBeUndefined();
+      expect(turns[0].error).toBeUndefined();
+      fake.turns = answerTurns('done');
+      await post('revenue?', true, { conversationId: id });
+      expect(lastContext()?.[0]).toMatchObject({ question: 'hi', reply: 'Hello! Ask me about your Reports.' });
+      expect(vi.mocked(log.info).mock.calls.some(([f]) => (f as { reply?: boolean }).reply === true)).toBe(true);
     });
 
     it('a second question with the id passes the earlier turns as context and stores a second turn', async () => {

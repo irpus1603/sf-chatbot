@@ -105,6 +105,7 @@ export async function POST(req: NextRequest) {
       }
       if (!closed && last?.type === 'answer') await save({ answer: last.answer, model });
       else if (!closed && last?.type === 'clarify') await save({ clarify: { reason: last.reason, question: last.question, choices: last.choices }, model });
+      else if (!closed && last?.type === 'reply') await save({ reply: last.text, model });
       else if (!closed && last?.type === 'error') await save({ error: { code: last.code, ...(last.closest ? { closest: last.closest } : {}) }, model });
       if (!closed) { closed = true; controller.close(); }
     },

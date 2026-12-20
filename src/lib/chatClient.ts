@@ -26,6 +26,7 @@ function isKnownEvent(e: unknown): e is ClientEvent {
     return (o.reason === 'ambiguous' || o.reason === 'not_available') && typeof o.question === 'string'
       && Array.isArray(o.choices) && o.choices.every((c) => typeof c === 'string');
   }
+  if (o.type === 'reply') return typeof o.text === 'string';
   if (o.type === 'error') return typeof o.code === 'string';
   if (o.type !== 'step') return false;
   if (o.step === 'lookup') return typeof o.object === 'string';

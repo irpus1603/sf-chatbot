@@ -16,6 +16,8 @@ export type StoredTurn = {
   error?: { code: ErrorCode; closest?: string[] };
   /** The AI asked a clarifying question instead of answering. */
   clarify?: { reason: 'ambiguous' | 'not_available'; question: string; choices: string[] };
+  /** The AI answered small talk directly (no Report was run). */
+  reply?: string;
   model?: { provider: ProviderId; model: string };
   at: number;
 };
@@ -170,6 +172,7 @@ export function toContext(turns: StoredTurn[]): ContextTurn[] {
       lookups: a ? a.records.map((r) => r.title) : [],
     };
     if (t.clarify) ctx.clarify = { question: t.clarify.question, choices: t.clarify.choices };
+    if (t.reply) ctx.reply = t.reply;
     if (a) ctx.answerText = a.text;
     else if (t.error) ctx.failed = true;
     return ctx;

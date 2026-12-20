@@ -319,6 +319,53 @@ describe('ChatScreen scrolling', () => {
   });
 });
 
+describe('direct replies and Thinking', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('ProgressSteps shows Thinking before any finding step and Finding after it, both locales', () => {
+    render(wrap(<ProgressSteps state="busy" locale="en" steps={[]} />));
+    expect(screen.getByRole('status').textContent).toContain('Thinking…');
+    expect(screen.getByRole('status').textContent).not.toContain('Finding');
+    cleanup();
+    render(wrap(<ProgressSteps state="busy" locale="en" steps={[{ type: 'step', step: 'thinking' }]} />));
+    expect(screen.getByRole('status').textContent).toContain('Thinking…');
+    cleanup();
+    render(wrap(<ProgressSteps state="busy" locale="en" steps={[{ type: 'step', step: 'finding' }]} />));
+    expect(screen.getByRole('status').textContent).toContain('Finding the right report…');
+    expect(screen.getByRole('status').textContent).not.toContain('Thinking');
+    cleanup();
+    render(wrap(<ProgressSteps state="busy" locale="id" steps={[]} />, 'id'));
+    expect(screen.getByRole('status').textContent).toContain('Berpikir…');
+    cleanup();
+    render(wrap(<ProgressSteps state="busy" locale="id" steps={[{ type: 'step', step: 'finding' }]} />, 'id'));
+    expect(screen.getByRole('status').textContent).toContain('Mencari laporan');
+  });
+  it('a finished turn with no finding step shows no progress line', () => {
+    const { container } = render(wrap(<ProgressSteps state="done" locale="en" steps={[]} />));
+    expect(container.textContent).toBe('');
+  });
+  it('a live reply event renders a plain bubble, with no progress and no error', async () => {
+    vi.mocked(askQuestion).mockImplementationOnce(async (_q, _l, onEvent) => {
+      onEvent({ type: 'conversation', id: 'newid', title: 'T' });
+      onEvent({ type: 'reply', text: 'Hello! Ask me about Reports.' });
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })));
+    render(wrap(<ChatScreen folder="f" currency="IDR" />));
+    await userEvent.type(screen.getByRole('textbox'), 'hi{Enter}');
+    expect(await screen.findByText('Hello! Ask me about Reports.')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+  it('a reopened chat shows the stored reply', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      summary: { id: 'abc', title: 'T', createdAt: 1, updatedAt: 2 },
+      turns: [{ question: 'hi', reply: 'Hello! Ask me about Reports.', at: 1766138400000 }],
+    }), { status: 200 })));
+    render(wrap(<ChatScreen folder="f" currency="IDR" chatId="abc" />));
+    expect(await screen.findByText('Hello! Ask me about Reports.')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
 describe('clarifying questions', () => {
   afterEach(() => vi.unstubAllGlobals());
   it('ClarifyCard shows the question and a button per choice, both locales; no choices means no buttons', async () => {

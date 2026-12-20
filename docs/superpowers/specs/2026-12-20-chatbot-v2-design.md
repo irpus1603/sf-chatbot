@@ -162,3 +162,17 @@ The user asked: "when ai doesnt understand the context or request is not availab
 **History and context.** A clarification is saved as a turn (`clarify: { reason, question, choices }`) and goes into the next turn's context as "Assistant asked: …", so the reply ("Q3, Jakarta only") is understood. Reopened chats show it as asked.
 
 **Logging.** `clarify: reason` only; never the question or choices text.
+
+## Direct replies (added 2026-12-20 at the user's request)
+
+The user decided ("yes"): greetings, thanks, help and "what can you do?" get a short direct reply without running any Report, and the progress shows "Thinking…" first and "Finding reports" only when the AI actually looks at the Reports.
+
+**Tool.** `reply({ text: 1-600 chars })`, always offered; it ends the turn like `ask_user`. The stream gets `{ type: 'reply', text }`. It is allowed only before any `run_report` or `lookup_records` that took a slot in the same turn (same `ranAny` rule as `ask_user`); otherwise the tool result is `INVALID_TOOL_INPUT` "Answer with final_answer" and the loop continues. The prompt tells the AI to use it for non-data messages, to put no numbers in it, and that it may call `list_reports` first to name a few Reports.
+
+**Leak check.** `leaksNumbers` on the text (Report names from `list_reports` allowed). On failure the server sends a fixed localized reply ("Hi! I answer questions from the leadership Reports in Salesforce, for example revenue per service or orders per status. What would you like to know?" and its Indonesian equivalent).
+
+**Progress.** The `finding` step is no longer sent at the start; it is sent the first time `list_reports`, `describe_report` or `run_report` is called. The UI shows a busy "Thinking…" line until a finding step arrives. A reply-only or clarify-only turn never shows "Finding reports" (a clarify after `list_reports` still does).
+
+**UI, history, context.** A reply renders as a plain assistant text bubble (no sources, no chart). It is saved as a turn (`reply`), shown again in reopened chats, and goes into the next turn's context as "Assistant replied: ...".
+
+**Logging.** `reply: true` only; never the text.

@@ -20,12 +20,18 @@ export type ChatEvent =
   | { type: 'answer'; answer: Answer }
   // The AI asks one clarifying question instead of answering; ends the turn.
   | { type: 'clarify'; reason: ClarifyReason; question: string; choices: string[] }
+  // A short direct reply to small talk (greeting, thanks, help); ends the turn.
+  | { type: 'reply'; text: string }
   | { type: 'error'; code: ErrorCode; closest?: string[] };
 
 export type ClarifyReason = 'ambiguous' | 'not_available';
 const CLARIFY_FALLBACK = {
   en: 'Could you tell me more about what you need?',
   id: 'Bisakah Anda ceritakan lebih lanjut apa yang Anda butuhkan?',
+} as const;
+const REPLY_FALLBACK = {
+  en: 'Hi! I answer questions from the leadership Reports in Salesforce, for example revenue per service or orders per status. What would you like to know?',
+  id: 'Halo! Saya menjawab pertanyaan dari Laporan kepemimpinan di Salesforce, misalnya pendapatan per layanan atau pesanan per status. Apa yang ingin Anda ketahui?',
 } as const;
 const ANSWER_NOW = 'Answer now with your best assumption';
 
@@ -52,6 +58,8 @@ export type ContextTurn = {
   question: string; answerText?: string; reports: string[]; periods: string[]; filters: string[]; lookups: string[]; failed?: boolean;
   /** This turn was a clarifying question (no answer). */
   clarify?: { question: string; choices: string[] };
+  /** This turn was a direct reply to small talk (no answer). */
+  reply?: string;
 };
 const NUDGE = 'Use the tools and finish with final_answer.';
 // Sent once before the last two LLM turns, so a model that keeps calling tools still answers.
@@ -105,6 +113,8 @@ export function buildSystemPrompt(
       'Only the listing and describing tools (list_reports, describe_report, and the skill tools when offered) may come before ask_user; it is refused once you have run a Report or looked up records in this turn. ' +
       'Ask at most one question, never twice in a row: when the last earlier turn was a question from you ("Assistant asked"), the user has now replied, so go straight to running Reports and answering, and state the assumption. ' +
       'Never write digits in the question or choices.',
+    `${step++}. Small talk: if the message is a greeting, thanks, a request for help or a question about what you can do (not a data question), call reply with one or two short sentences. ` +
+      'You may call list_reports first and name a few Reports. Never put numbers in a reply. For any data question, use the Reports.',
     `${step}. Finish with final_answer: report_ids lists the Reports you used (["NONE"] when no Report fits)` +
       `${lookupEnabled ? ', records lists the lookup refs (q1..) to show as tables' : ''}; chart.ref says which run the chart uses (default r1).`,
     'Never write digits or figures yourself outside placeholders. Placeholders: {{total@r1:<agg>}}, {{value@r2:<agg>:<group>}}, {{share@r2:<agg>:<group>}}, {{period@r2}}' +
@@ -143,7 +153,7 @@ export function contextMessage(turns: ContextTurn[]): string | null {
     const answer = t.answerText ? oneLine(t.answerText, 2000) : t.failed ? '(no answer: it failed)' : '-';
     lines.push(
       `${i + 1}. Question: ${oneLine(t.question, 500)}`,
-      t.clarify ? `   Assistant asked: ${oneLine(t.clarify.question, 300)}${t.clarify.choices.length ? ` (choices: ${t.clarify.choices.map((c) => oneLine(c, 60)).join('; ')})` : ''}` : `   Answer: ${answer}`,
+      t.reply ? `   Assistant replied: ${oneLine(t.reply, 600)}` : t.clarify ? `   Assistant asked: ${oneLine(t.clarify.question, 300)}${t.clarify.choices.length ? ` (choices: ${t.clarify.choices.map((c) => oneLine(c, 60)).join('; ')})` : ''}` : `   Answer: ${answer}`,
       `   Reports: ${list(t.reports)}`,
       `   Periods: ${list(t.periods)}`,
       `   Filters: ${list(t.filters)}`,
@@ -207,6 +217,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   let timedOut = false;
   let llmTurns = 0;
   let outcome: ChatEvent | null = null;
+  let found = false; // the 'finding' step was sent
   let ranAny = false; // a run_report or lookup_records was sent this turn
   const askedBefore = !!deps.context?.at(-1)?.clarify;
 
@@ -244,8 +255,14 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     return f === undefined ? null : refused(`Field "${f}" is not available for lookup`);
   };
 
+  // 'finding' is sent the first time the AI looks at the Reports, so small talk never shows it.
+  const finding = function* (): Generator<ChatEvent> {
+    if (found) return;
+    found = true;
+    yield mark({ type: 'step', step: 'finding' });
+  };
+
   try {
-  yield mark({ type: 'step', step: 'finding' });
   try {
     try {
       catalog = await readCatalog(cfg);
@@ -291,6 +308,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           messages.push(tool(c.id, c.name, refused(FINAL_NUDGE)));
           continue;
         }
+        if (c.name === 'run_report' || c.name === 'describe_report' || c.name === 'list_reports') yield* finding();
         if (c.name === 'run_report') {
           const bad = checkToolInput(c.name, c.input);
           if (bad) { reject(c.id, c.name, bad); continue; }
@@ -351,6 +369,15 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           outcome = leaksNumbers([q, ...choices], listed.map((r) => r.name))
             ? { type: 'clarify', reason, question: CLARIFY_FALLBACK[locale], choices: [] }
             : { type: 'clarify', reason, question: q, choices };
+          break;
+        } else if (c.name === 'reply') {
+          const bad = checkToolInput(c.name, c.input);
+          if (bad) { reject(c.id, c.name, bad); continue; }
+          if (ranAny) { messages.push(tool(c.id, c.name, refused('Answer with final_answer'))); continue; }
+          const text = String(input.text).trim();
+          outcome = !text || leaksNumbers([text], listed.map((r) => r.name))
+            ? { type: 'reply', text: REPLY_FALLBACK[locale] }
+            : { type: 'reply', text };
           break;
         } else {
           const out = yield* call(c.name, c.input);
@@ -416,6 +443,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       contextTurns,
       ms: now() - started,
       clarify: outcome?.type === 'clarify' ? outcome.reason : undefined,
+      reply: outcome?.type === 'reply' ? true : undefined,
       code: !completed ? 'ABORTED' : timedOut ? 'TIMEOUT' : outcome?.type === 'error' ? outcome.code : undefined,
       llmTurns,
     });

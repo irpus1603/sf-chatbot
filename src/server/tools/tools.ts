@@ -63,6 +63,8 @@ const askInput = z.strictObject({
   choices: z.array(z.string().min(1).max(60)).max(4).optional(),
 });
 
+const replyInput = z.strictObject({ text: z.string().min(1).max(600) });
+
 const reportIdProp = { type: 'string', description: 'Salesforce Report ID taken from list_reports' };
 
 export const TOOL_DEFS: ToolDef[] = [
@@ -136,6 +138,18 @@ export const TOOL_DEFS: ToolDef[] = [
         choices: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 4, description: 'Up to 4 short answers the user can click' },
       },
       required: ['reason', 'question'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'reply',
+    description:
+      'Reply directly, in one or two short sentences, to a greeting, thanks, a request for help or a question about what you can do (not a data question); ' +
+      'this ends your turn. Use it before run_report or lookup_records (list_reports may come first so you can name a few Reports). ' +
+      'Never write numbers in the reply. For any data question, use the Reports.',
+    inputSchema: {
+      type: 'object',
+      properties: { text: { type: 'string', minLength: 1, maxLength: 600 } },
+      required: ['text'], additionalProperties: false,
     },
   },
   {
@@ -259,7 +273,7 @@ function parse<T extends z.ZodType>(schema: T, input: unknown): { ok: true; valu
  * lookup_records before it counts toward the per-answer caps. null = the input is well formed.
  */
 export function checkToolInput(name: string, input: unknown): ToolOutput | null {
-  const schema = name === 'run_report' ? runInput : name === 'lookup_records' ? lookupInput : name === 'ask_user' ? askInput : null;
+  const schema = name === 'run_report' ? runInput : name === 'lookup_records' ? lookupInput : name === 'ask_user' ? askInput : name === 'reply' ? replyInput : null;
   if (!schema) return null;
   const p = parse(schema, input);
   return p.ok ? null : p.out;
@@ -348,7 +362,7 @@ export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, inpu
         return { ok: true, data: { slug, name: k.name, instructions: k.instructions, reportIds: k.reportIds } };
       }
       default:
-        return invalid(name === 'final_answer' || name === 'ask_user' ? `${name} is handled by the orchestrator` : `Unknown tool: ${name}`);
+        return invalid(name === 'final_answer' || name === 'ask_user' || name === 'reply' ? `${name} is handled by the orchestrator` : `Unknown tool: ${name}`);
     }
   } catch (e) {
     if (e instanceof AppError) return { ok: false, code: e.code, message: e.message };

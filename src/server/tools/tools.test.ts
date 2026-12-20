@@ -139,12 +139,23 @@ describe('ask_user', () => {
   });
 });
 
+describe('reply', () => {
+  it('accepts text of 1-600 characters and rejects the rest', async () => {
+    expect(checkToolInput('reply', { text: 'Hi!' })).toBeNull();
+    expect(checkToolInput('reply', { text: 'x'.repeat(600) })).toBeNull();
+    for (const bad of [{ text: '' }, { text: 'x'.repeat(601) }, {}, { text: 'a', extra: 1 }]) {
+      expect(checkToolInput('reply', bad)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+    }
+    expect(await dispatchTool(cfg, ctx, 'reply', { text: 'Hi' })).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+  });
+});
+
 describe('TOOL_DEFS', () => {
   it('lists the four tools with object schemas; every non-final tool is dispatchable', async () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toEqual(['list_reports', 'describe_report', 'run_report', 'ask_user', 'final_answer']);
+    expect(TOOL_DEFS.map((t) => t.name)).toEqual(['list_reports', 'describe_report', 'run_report', 'ask_user', 'reply', 'final_answer']);
     for (const t of TOOL_DEFS) {
       expect(t.inputSchema.type).toBe('object');
-      if (t.name === 'final_answer' || t.name === 'ask_user') continue;
+      if (t.name === 'final_answer' || t.name === 'ask_user' || t.name === 'reply') continue;
       const r = await dispatchTool(cfg, ctx, t.name, { __bad: 1 });
       expect(r).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
     }
