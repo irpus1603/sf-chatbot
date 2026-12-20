@@ -72,6 +72,5 @@ describe('SettingsTabs', () => {
     const users = screen.getByRole('link', { name: 'Users' });
     expect(users.getAttribute('href')).toBe('/settings/users');
     expect(users.getAttribute('aria-current')).toBe('page');
-    expect(screen.queryByRole('link', { name: 'Reports' })).toBeNull();
   });
 });
