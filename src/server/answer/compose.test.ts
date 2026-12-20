@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GroupedResult, ReportInfo } from '@/server/types';
 import { shapeFactMap } from '@/server/sf/runReport';
-import { composeAnswer, formatValue, parseFinalAnswer, type FinalAnswerInput } from './compose';
+import { composeAnswer, formatValue, leaksNumbers, parseFinalAnswer, type FinalAnswerInput } from './compose';
 
 const AMT = 's!CDF1';
 const UNQ = 'u!ACC';
@@ -455,5 +455,16 @@ describe('multi-report composition', () => {
     expect(parseFinalAnswer({ ...ok, report_ids: [] })).toBeNull();
     expect(parseFinalAnswer({ ...ok, report_ids: ['a', 'b', 'c', 'd'] })).toBeNull();
     expect(parseFinalAnswer({ ...ok, records: ['a', 'b', 'c', 'd'] })).toBeNull();
+  });
+});
+
+describe('leaksNumbers', () => {
+  it('flags a number word and stray digits, allows FY2025, Q1-Q4 and digits inside a Report name', () => {
+    expect(leaksNumbers(['About 5 million?'], [])).toBe(true);
+    expect(leaksNumbers(['Ten percent more?'], [])).toBe(true);
+    expect(leaksNumbers(['Do you mean FY2025?'], [])).toBe(false);
+    expect(leaksNumbers(['Use Q3 or H1?'], [])).toBe(false);
+    expect(leaksNumbers(['Use Revenue 2025 by Segment?', 'Pipeline 2024'], ['Revenue 2025 by Segment', ' Pipeline 2024 '])).toBe(false);
+    expect(leaksNumbers(['Revenue 2026 by Segment'], ['Revenue 2025 by Segment'])).toBe(true);
   });
 });

@@ -644,6 +644,23 @@ describe('ask_user (clarifying questions)', () => {
     expect(ev.at(-1)?.type).toBe('answer');
   });
 
+  it('an unknown report_id (NO_MATCH) does not block a later ask_user', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: 'NOPE' })), turn(ask({ reason: 'not_available' }))],
+      { run_report: { ok: false, code: 'NO_MATCH', message: 'unknown' } });
+    expect((await h.run()).at(-1)).toMatchObject({ type: 'clarify', reason: 'not_available' });
+  });
+
+  it('ask_user and final_answer in one reply give a clarify event and no answer', async () => {
+    const ev = await harness([turn(ask(), tc('final_answer', final()))]).run();
+    expect(ev.at(-1)?.type).toBe('clarify');
+    expect(ev.some((e) => e.type === 'answer')).toBe(false);
+  });
+
+  it('choices are trimmed and de-duplicated', async () => {
+    const ev = await harness([turn(ask({ choices: ['Cloud', ' Cloud ', 'Voice'] }))]).run();
+    expect(ev.at(-1)).toMatchObject({ choices: ['Cloud', 'Voice'] });
+  });
+
   it('more than 4 choices is a schema error to the model, and it can retry', async () => {
     const h = harness([turn(ask({ choices: ['a', 'b', 'c', 'd', 'e'] })), turn(ask({ choices: ['a', 'b'] }))]);
     const ev = await h.run();

@@ -94,7 +94,7 @@ const SENTINEL = '\u0001';
  * (Report names from the tools), Q1-Q4, H1/H2 or FYxx.
  */
 export function leaksNumbers(texts: string[], allowedNames: string[]): boolean {
-  const names = [...new Set(allowedNames.filter((n) => n.trim() !== '').map(escapeRe))].sort((x, y) => y.length - x.length);
+  const names = [...new Set(allowedNames.map((n) => n.trim()).filter((n) => n !== '').map(escapeRe))].sort((x, y) => y.length - x.length);
   return texts.some((t) => {
     let s = t;
     if (names.length) s = s.replace(new RegExp(names.join('|'), 'giu'), ' ');

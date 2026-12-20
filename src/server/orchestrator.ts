@@ -291,10 +291,10 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           if (!slot && runSlots.size >= MAX_RUNS) { messages.push(tool(c.id, c.name, refused('At most 3 Reports per answer'))); continue; }
           const ref = slot?.ref ?? `r${runSlots.size + 1}`;
           const reportName = id ? listed.find((r) => key(r.id) === id)?.name : undefined;
-          ranAny = true;
           yield mark({ type: 'step', step: 'running', ...(reportName ? { reportName } : {}), ref });
           const out = yield* call(c.name, c.input);
           if (out.ok || !RUN_EXEMPT.includes(out.code)) {
+            ranAny = true;
             if (id && !runIds.includes(id)) runIds.push(id);
             const s = slot ?? { ref, reportKey: key(input.report_id) };
             runSlots.set(sig, s);
@@ -338,7 +338,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           if (askedBefore || ranAny) { messages.push(tool(c.id, c.name, refused(ANSWER_NOW))); continue; }
           const reason = input.reason as ClarifyReason;
           const q = String(input.question);
-          const choices = (input.choices as string[] | undefined) ?? [];
+          const choices = [...new Set(((input.choices as string[] | undefined) ?? []).map((x) => x.trim()).filter(Boolean))];
           outcome = leaksNumbers([q, ...choices], listed.map((r) => r.name))
             ? { type: 'clarify', reason, question: CLARIFY_FALLBACK[locale], choices: [] }
             : { type: 'clarify', reason, question: q, choices };
