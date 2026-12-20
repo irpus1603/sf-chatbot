@@ -81,7 +81,10 @@
       "tableLabel": "Results table",
       "answeredBy": "Answered by {provider} · {model}",
       "showTable": "Show as table",
-      "pngFailed": "The chart image could not be created. Try again, or download the CSV."
+      "pngFailed": "The chart image could not be created. Try again, or download the CSV.",
+      "analysisTitle": "Analysis",
+      "analysisNote": "Calculated from the Report data above",
+      "worthChecking": "Worth checking:"
     },
     "records": {
       "yes": "Yes",

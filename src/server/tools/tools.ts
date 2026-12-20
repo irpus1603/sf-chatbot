@@ -159,7 +159,11 @@ export const TOOL_DEFS: ToolDef[] = [
       '{{total@r1:<aggKey>}}, {{value@r1:<aggKey>:<groupValue>}} and {{share@r1:<aggKey>:<groupValue>}} (@rN picks the run, default r1), ' +
       'and {{count@q1}} for a lookup row count; the system fills in the figures. ' +
       'Write the period as {{period}} or {{period@rN}}, never as a date or year. Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx. ' +
-      'Format text in simple Markdown: short paragraphs, "- " bullets for several items, **bold** for the key result; no tables. '+
+      'Format text in simple Markdown: short paragraphs, "- " bullets for several items, **bold** for the key result; no tables. ' +
+      'Optional analysis (2-4 data-only insights and one worth_checking question; skip it for single-value answers) uses the same rules and may also use ' +
+      '{{diff@rA,rB:<aggKey>[:<groupValue>]}} (rA minus rB), {{change@rA,rB:<aggKey>[:<groupValue>]}} (percent change from rB to rA), ' +
+      '{{gap@r1:<aggKey>:<groupA>|<groupB>}}, {{avg@r1:<aggKey>}}, {{rank@r1:<aggKey>:<groupValue>}}, {{topshare@r1:<aggKey>:<K>}} (top K groups, K 1-10) and {{groups@r1}}; ' +
+      'never claim causes or outside facts. ' +
       'Set report_ids to ["NONE"] when no Report fits the question.',
     inputSchema: {
       type: 'object',
@@ -169,6 +173,15 @@ export const TOOL_DEFS: ToolDef[] = [
         headline_aggregate: { type: 'string', description: 'Aggregate key for the headline figure' },
         headline_ref: { type: 'string', description: 'Run (r1..r3) the headline comes from; default r1' },
         records: { type: 'array', items: { type: 'string' }, maxItems: 3, description: 'Lookup refs (q1..q3) to show as record tables' },
+        analysis: {
+          type: 'object',
+          description: 'Optional add-on under the answer: short insights from the data, placeholders instead of numbers',
+          properties: {
+            insights: { type: 'array', items: { type: 'string', maxLength: 300 }, maxItems: 4, description: '0 to 4 one-sentence insights' },
+            worth_checking: { type: 'string', maxLength: 200, description: 'One neutral question or suggestion to look into, based only on the data' },
+          },
+          required: ['insights'], additionalProperties: false,
+        },
         chart: {
           oneOf: [
             { type: 'null' },

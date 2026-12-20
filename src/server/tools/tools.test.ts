@@ -173,6 +173,18 @@ describe('TOOL_DEFS', () => {
   });
 });
 
+describe('final_answer analysis', () => {
+  it('schema offers analysis with the limits, and the description lists the analysis placeholders', () => {
+    const t = TOOL_DEFS.find((x) => x.name === 'final_answer')!;
+    const props = (t.inputSchema as any).properties;
+    expect(props.analysis.properties.insights).toMatchObject({ type: 'array', maxItems: 4, items: { type: 'string', maxLength: 300 } });
+    expect(props.analysis.properties.worth_checking).toMatchObject({ type: 'string', maxLength: 200 });
+    expect(props.analysis.additionalProperties).toBe(false);
+    expect((t.inputSchema as any).required).not.toContain('analysis');
+    for (const ph of ['{{diff@rA,rB:', '{{change@rA,rB:', '{{gap@r1:', '{{avg@r1:', '{{rank@r1:', '{{topshare@r1:', '{{groups@r1}}']) expect(t.description).toContain(ph);
+  });
+});
+
 describe('lookup_records tool', () => {
   const empty = { records: { objects: {} } };
   const some = { records: { objects: { Opportunity: { fields: ['Name'] } } } };

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import type { Answer } from '@/server/answer/compose';
 import { ChartView, type ChartHandle } from './ChartView';
@@ -18,6 +18,9 @@ function download(href: string, name: string) {
   document.body.appendChild(a); a.click(); a.remove();
 }
 
+// Each insight is one bullet: line breaks inside it would start new blocks.
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+
 const fileName = (answer: Answer, ext: string) =>
   `${answer.sources[0].reportName.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'report'}.${ext}`;
 
@@ -33,6 +36,7 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
   const showChart = view === 'chart' && hasChart;
   // The chart instance is disposed when its view unmounts: never export from a stale handle.
   useEffect(() => { if (!showChart) chartRef.current = null; }, [showChart]);
+  const analysisId = useId();
 
   const downloadPng = async () => {
     setPngFailed(false);
@@ -56,6 +60,24 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
       <p className="c-card__caption">{answer.headline.label}</p>
       <h2 className="c-card__headline">{answer.headline.formatted}</h2>
       <div className="c-card__text"><RichText text={answer.text} /></div>
+
+      {answer.analysis && (
+        <section className="c-analysis" aria-labelledby={analysisId}>
+          <p className="c-analysis__title" id={analysisId}>{t('analysisTitle')}</p>
+          <p className="c-analysis__note">{t('analysisNote')}</p>
+          {answer.analysis.insights.length > 0 && (
+            <ul className="c-analysis__list">
+              {answer.analysis.insights.map((x, i) => <li key={i}><RichText text={oneLine(x)} /></li>)}
+            </ul>
+          )}
+          {answer.analysis.worthChecking && (
+            <div className="c-analysis__check">
+              <span className="c-analysis__label">{t('worthChecking')}</span>{' '}
+              <RichText text={oneLine(answer.analysis.worthChecking)} className="c-rt c-rt--inline" />
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="c-card__bar">
         {hasChart && (
