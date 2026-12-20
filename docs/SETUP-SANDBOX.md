@@ -118,16 +118,26 @@ The same rule and the same data-residency check apply to Gemini and to any Custo
 
 ### Server deployment (https://salesforce.signalhub.id)
 
-The app runs as a systemd service on `127.0.0.1:3100`; the server's existing Caddy is the only public entry and handles HTTPS (Let's Encrypt, automatic renewal). Files: `deploy/sf-chatbot.service`, `deploy/Caddyfile.salesforce.signalhub.id`.
+The app runs as a systemd service on `127.0.0.1:3110` (3100 is already taken on this server); the server's existing Caddy is the only public entry and handles HTTPS (Let's Encrypt, automatic renewal). Files: `deploy/sf-chatbot.service`, `deploy/Caddyfile.salesforce.signalhub.id`. Deployed on 2026-12-20.
 
-1. DNS: `salesforce.signalhub.id` A record → the server (done: 103.67.43.61).
-2. Admin: add `https://salesforce.signalhub.id/api/auth/callback` to the app's callback URLs (part A, step 3).
-3. Server prerequisites: Node 22+, pnpm (corepack), Salesforce CLI (`npm i -g @salesforce/cli`; set `SF_BIN` to its path), a system user `sfchatbot`.
-4. Layout: code in `/opt/sf-chatbot/app` (`pnpm install --frozen-lockfile && pnpm build`), `.env` in `/opt/sf-chatbot/.env` (mode 600, owner `sfchatbot`), data in `/opt/sf-chatbot/data` (mode 700, `DATA_DIR=/opt/sf-chatbot/data`). Set `SF_CALLBACK_URL=https://salesforce.signalhub.id/api/auth/callback`.
-5. Service: copy the unit to `/etc/systemd/system/`, then `systemctl enable --now sf-chatbot`.
-6. Caddy: copy the site file next to the existing ones, `caddy validate`, then `systemctl reload caddy`. Existing sites are untouched.
-7. Check: `https://salesforce.signalhub.id/en/login` loads with a valid certificate; sign-in returns to the domain.
-8. Update: `git pull && pnpm install --frozen-lockfile && pnpm build && sudo systemctl restart sf-chatbot`.
+- SSH: `ssh -p 5617 ubuntu@103.67.43.61` (port 22 is not reachable from outside).
+- Layout (all owned by the system user `sfchatbot`, no system packages installed):
+  - `/opt/sf-chatbot/app`: the code (from `git archive main`; the server has no git checkout and no GitHub credentials).
+  - `/opt/sf-chatbot/tools`: private Node 24 (`tools/node`), pnpm (`tools/pnpm`), Salesforce CLI (`tools/sfcli`).
+  - `/opt/sf-chatbot/.env` (mode 600): `SF_CALLBACK_URL=https://salesforce.signalhub.id/api/auth/callback`, `SF_BIN=/opt/sf-chatbot/tools/sfcli/node_modules/.bin/sf`, `DATA_DIR=/opt/sf-chatbot/data`, `PATH=/opt/sf-chatbot/tools/node/bin:/usr/local/bin:/usr/bin:/bin`, its own `SESSION_SECRET` and `TOKEN_ENC_KEY`, plus the Salesforce, `ADMIN_USERS` and `LLM_*` values.
+  - `/opt/sf-chatbot/data` (mode 700): tokens, `sf` homes, LLM settings.
+- Caddy: the site file is `/etc/caddy/sites/salesforce.caddy` (the main Caddyfile imports `/etc/caddy/sites/*.caddy`). Validate with the env file loaded, or an unrelated site fails validation:
+  `sudo bash -c 'set -a; . /etc/caddy/caddy.env; set +a; caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile'`, then `sudo systemctl reload caddy`. A refused reload keeps the old config running.
+- Status and logs: `systemctl status sf-chatbot`, `sudo journalctl -u sf-chatbot -f`.
+
+Update to the current `main` (run on the Mac, from the repo):
+
+```
+git archive --format=tar main | ssh -p 5617 ubuntu@103.67.43.61 'sudo -u sfchatbot tar -x -C /opt/sf-chatbot/app'
+ssh -p 5617 ubuntu@103.67.43.61 'sudo -u sfchatbot -H env HOME=/opt/sf-chatbot PATH=/opt/sf-chatbot/tools/node/bin:/usr/bin:/bin bash -c "cd /opt/sf-chatbot/app && ../tools/pnpm/node_modules/.bin/pnpm install --frozen-lockfile && ../tools/pnpm/node_modules/.bin/pnpm build" && sudo systemctl restart sf-chatbot'
+```
+
+Check: `https://salesforce.signalhub.id/en/login` loads with a valid certificate, and sign-in returns to the domain. Files deleted from the repo are not removed from `/opt/sf-chatbot/app` by this update; remove them by hand if they matter.
 
 ### Token storage and remaining exposure
 
