@@ -2,18 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import type { ProviderView, SettingsView } from '@/server/llm/settings';
+import type { TestResult } from '@/server/llm/testProvider';
 import { PROVIDER_IDS, PROVIDER_LABELS, isCompleteSelection, type ProviderId } from '@/lib/providers';
 
-type ProviderView = { model: string; baseUrl?: string; hasKey: boolean; keyLast4?: string; updatedAt?: string };
-type SettingsView = {
-  active: ProviderId | null;
-  source: 'settings' | 'env' | 'none';
-  activeProblem: 'incomplete' | 'unreadable' | null;
-  effective: { provider: ProviderId; model: string } | null;
-  providers: Record<ProviderId, ProviderView>;
-};
-type TestReason = 'auth' | 'model' | 'timeout' | 'no_tools' | 'unreachable' | 'not_saved' | 'other';
-type TestResult = { ok: true } | { ok: false; reason: TestReason };
+const TEST_REASONS = ['auth', 'model', 'timeout', 'no_tools', 'unreachable', 'not_saved', 'other'] as const;
 type PutBody = { provider: ProviderId; model?: string; baseUrl?: string; apiKey?: string; clearKey?: boolean; makeActive?: boolean };
 
 const PLACEHOLDERS: Record<ProviderId, string> = {
@@ -40,16 +33,26 @@ function Card({ id, saved, active, onView }: { id: ProviderId; saved: ProviderVi
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
 
+  const typedKey = apiKey.trim();
+  const urlEdited = id === 'custom' && baseUrl.trim() !== (saved.baseUrl ?? '');
+  const dirty = model.trim() !== saved.model || urlEdited || typedKey !== '';
   const complete = isCompleteSelection({ provider: id, model: saved.model, apiKey: saved.hasKey ? 'saved' : '', baseUrl: saved.baseUrl });
+  // What Test would check after the save: a changed Custom URL drops the saved key.
+  const testable = isCompleteSelection({
+    provider: id, model: model.trim(),
+    apiKey: typedKey || (saved.hasKey && !urlEdited ? 'saved' : ''),
+    baseUrl: id === 'custom' ? baseUrl.trim() : undefined,
+  });
   const showKeyInput = !saved.hasKey || replacing;
 
-  const send = async (body: PutBody, clearInput: boolean) => {
+  const send = async (body: PutBody, clearInput: boolean): Promise<boolean> => {
     setBusy(true); setMessage(null);
     const next = await putSettings(body);
     setBusy(false);
-    if (!next) { setMessage({ text: t('saveError'), ok: false }); return; }
+    if (!next) { setMessage({ text: t('saveError'), ok: false }); return false; }
     if (clearInput) { setApiKey(''); setReplacing(false); }
     onView(next);
+    return true;
   };
   const base = (): PutBody => {
     const b: PutBody = { provider: id };
@@ -59,15 +62,20 @@ function Card({ id, saved, active, onView }: { id: ProviderId; saved: ProviderVi
   };
   const save = () => {
     const b = base();
-    if (apiKey) b.apiKey = apiKey;
+    if (typedKey) b.apiKey = typedKey;
     return send(b, true);
   };
   const test = async () => {
+    // The page saves first and then tests, so Test never approves a key that was not saved.
+    if (dirty && !(await save())) return;
     setBusy(true); setMessage(null);
     try {
       const res = await fetch('/api/admin/llm/test', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ provider: id }) });
-      const r = (await res.json()) as TestResult;
-      setMessage(r.ok ? { text: t('testOk'), ok: true } : { text: t(`test_${r.reason}`), ok: false });
+      const r = (await res.json().catch(() => null)) as TestResult | null;
+      if (res.status === 401) setMessage({ text: t('test_session'), ok: false });
+      else if (!res.ok || !r) setMessage({ text: t('test_other'), ok: false });
+      else if (r.ok) setMessage({ text: t('testOk'), ok: true });
+      else setMessage({ text: t((TEST_REASONS as readonly string[]).includes(r.reason) ? `test_${r.reason}` : 'test_other'), ok: false });
     } catch {
       setMessage({ text: t('test_unreachable'), ok: false });
     }
@@ -91,6 +99,7 @@ function Card({ id, saved, active, onView }: { id: ProviderId; saved: ProviderVi
           <label htmlFor={`${fid}-url`}>{t('baseUrl')}</label>
           <input id={`${fid}-url`} className="s-input" value={baseUrl} placeholder="https://" autoComplete="off" inputMode="url"
             onChange={(e) => setBaseUrl(e.target.value)} />
+          {urlEdited && saved.hasKey && <span className="s-hint">{t('baseUrlChangeHint')}</span>}
         </div>
       )}
       <div className="s-field">
@@ -113,7 +122,7 @@ function Card({ id, saved, active, onView }: { id: ProviderId; saved: ProviderVi
       </div>
       <div className="s-actions">
         <button type="button" className="g-btn" disabled={busy} onClick={() => void save()}>{busy ? t('saving') : t('save')}</button>
-        <button type="button" className="g-btn" disabled={busy || !complete} onClick={() => void test()}>{t('test')}</button>
+        <button type="button" className="g-btn" disabled={busy || !testable} onClick={() => void test()}>{t('test')}</button>
         <button type="button" className="g-btn g-btn--primary" disabled={busy || !complete || active}
           onClick={() => void send({ provider: id, model: saved.model, makeActive: true }, false)}>{t('useForAll')}</button>
       </div>

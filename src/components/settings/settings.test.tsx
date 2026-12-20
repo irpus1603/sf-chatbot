@@ -150,4 +150,81 @@ describe('LlmSettings', () => {
     expect(await within(card('OpenAI')).findByText(text)).toBeTruthy();
     expect(JSON.parse(fn.mock.calls.find((x) => String(x[0]).endsWith('/test'))![1]!.body as string)).toEqual({ provider: 'openai' });
   });
+
+  const withKey = () => view({}, { openai: { model: 'm', hasKey: true, keyLast4: 'abcd' }, custom: { model: 'c', baseUrl: 'http://a.local/v1', hasKey: true, keyLast4: 'wxyz' } });
+  const puts = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.filter((x) => x[1]?.method === 'PUT');
+  const tests = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.filter((x) => String(x[0]).endsWith('/test'));
+
+  it('F3: editing the saved Custom base URL shows the key-removal hint', async () => {
+    await mount(withKey());
+    const c = card('Custom');
+    expect(within(c).queryByText('Changing the base URL removes the saved key. Enter the key again.')).toBeNull();
+    await userEvent.type(within(c).getByLabelText('Base URL'), 'x');
+    expect(within(c).getByText('Changing the base URL removes the saved key. Enter the key again.')).toBeTruthy();
+  });
+
+  it('F4: Test with unsaved edits saves first, then tests', async () => {
+    const v = withKey();
+    const fn = await mount(v, (url) => (url.endsWith('/test') ? json({ ok: true }) : json(v)));
+    const c = card('OpenAI');
+    await userEvent.type(within(c).getByLabelText('Model'), '2');
+    await userEvent.click(within(c).getByRole('button', { name: 'Test' }));
+    expect(await within(c).findByText('Connection works.')).toBeTruthy();
+    expect(JSON.parse(puts(fn)[0][1]!.body as string)).toEqual({ provider: 'openai', model: 'm2' });
+    expect(puts(fn)).toHaveLength(1);
+    expect(tests(fn)).toHaveLength(1);
+    const order = fn.mock.calls.map((x) => (String(x[0]).endsWith('/test') ? 'T' : x[1]?.method === 'PUT' ? 'P' : 'G')).join('');
+    expect(order.indexOf('P')).toBeLessThan(order.indexOf('T'));
+  });
+
+  it('F4: Test with no edits does not save; a failed save stops the test and keeps the typed values', async () => {
+    const v = withKey();
+    const fn = await mount(v, (url, init) => (init?.method === 'PUT' ? json({}, 500) : url.endsWith('/test') ? json({ ok: true }) : json(v)));
+    const c = card('OpenAI');
+    await userEvent.click(within(c).getByRole('button', { name: 'Replace' }));
+    await userEvent.click(within(c).getByRole('button', { name: 'Test' }));
+    expect(await within(c).findByText('Connection works.')).toBeTruthy();
+    expect(puts(fn)).toHaveLength(0);
+    await userEvent.type(within(c).getByLabelText('API key'), 'dummy-key-1234');
+    await userEvent.type(within(c).getByLabelText('Model'), 'z');
+    await userEvent.click(within(c).getByRole('button', { name: 'Test' }));
+    expect(await within(c).findByText('Could not save. Check the values and try again.')).toBeTruthy();
+    expect(tests(fn)).toHaveLength(1);
+    expect((within(c).getByLabelText('API key') as HTMLInputElement).value).toBe('dummy-key-1234');
+    expect((within(c).getByLabelText('Model') as HTMLInputElement).value).toBe('mz');
+  });
+
+  it('F6: a failed PUT shows the error and keeps the typed key and model', async () => {
+    const fn = await mount(view(), (_u, init) => (init?.method === 'PUT' ? json({ code: 'INTERNAL' }, 500) : json(view())));
+    const c = card('OpenAI');
+    await userEvent.type(within(c).getByLabelText('Model'), 'gpt-x');
+    await userEvent.type(within(c).getByLabelText('API key'), 'dummy-key-1234');
+    await userEvent.click(within(c).getByRole('button', { name: 'Save' }));
+    expect(await within(c).findByText('Could not save. Check the values and try again.')).toBeTruthy();
+    expect(puts(fn)).toHaveLength(1);
+    expect((within(c).getByLabelText('API key') as HTMLInputElement).value).toBe('dummy-key-1234');
+    expect((within(c).getByLabelText('Model') as HTMLInputElement).value).toBe('gpt-x');
+  });
+
+  it.each([
+    [401, { code: 'SESSION_EXPIRED' }, 'Your session has expired. Sign in again.'],
+    [403, { code: 'FORBIDDEN' }, 'The test failed.'],
+    [500, { code: 'INTERNAL' }, 'The test failed.'],
+    [200, { ok: false, reason: 'weird' }, 'The test failed.'],
+  ])('F6: a failed Test call (%i) shows a fixed message', async (status, body, text) => {
+    const v = withKey();
+    await mount(v, (url) => (url.endsWith('/test') ? json(body, status) : json(v)));
+    await userEvent.click(within(card('OpenAI')).getByRole('button', { name: 'Test' }));
+    expect(await within(card('OpenAI')).findByText(text)).toBeTruthy();
+  });
+
+  it('F7: the typed key is trimmed before it is sent', async () => {
+    const fn = await mount(view());
+    const c = card('OpenAI');
+    await userEvent.type(within(c).getByLabelText('Model'), 'm');
+    await userEvent.type(within(c).getByLabelText('API key'), 'dummy-key-1234 ');
+    await userEvent.click(within(c).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts(fn)).toHaveLength(1));
+    expect(JSON.parse(puts(fn)[0][1]!.body as string)).toEqual({ provider: 'openai', model: 'm', apiKey: 'dummy-key-1234' });
+  });
 });

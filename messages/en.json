@@ -131,6 +131,8 @@
     "test_no_tools": "This model does not support tool calls.",
     "test_unreachable": "The provider could not be reached.",
     "test_not_saved": "Save the settings first.",
-    "test_other": "The test failed."
+    "test_other": "The test failed.",
+    "test_session": "Your session has expired. Sign in again.",
+    "baseUrlChangeHint": "Changing the base URL removes the saved key. Enter the key again."
   }
 }

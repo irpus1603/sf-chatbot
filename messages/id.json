@@ -131,6 +131,8 @@
     "test_no_tools": "Model ini tidak mendukung pemanggilan alat.",
     "test_unreachable": "Penyedia tidak dapat dihubungi.",
     "test_not_saved": "Simpan pengaturan terlebih dahulu.",
-    "test_other": "Pengujian gagal."
+    "test_other": "Pengujian gagal.",
+    "test_session": "Sesi Anda telah berakhir. Silakan masuk lagi.",
+    "baseUrlChangeHint": "Mengubah base URL akan menghapus kunci yang tersimpan. Masukkan kunci lagi."
   }
 }
