@@ -1,14 +1,22 @@
 import { z } from 'zod';
 import { formatValue, periodLabel } from '@/lib/format';
 import type { GroupedResult, GroupedRow, ReportInfo } from '@/server/types';
+import type { LookupResult } from '@/server/sf/records';
 
 // What the LLM submits via the final_answer tool.
 export type FinalAnswerInput = {
-  report_id: string;
-  text: string; // may contain {{total:<aggKey>}}, {{value:<aggKey>:<groupValue>}}, {{share:<aggKey>:<groupValue>}}
+  report_ids: string[];
+  // may contain {{total[@rN]:<aggKey>}}, {{value[@rN]:<aggKey>:<groupValue>}}, {{share[@rN]:<aggKey>:<groupValue>}},
+  // {{period[@rN]}} and {{count@qN}}; no @rN means the first run
+  text: string;
   headline_aggregate: string;
-  chart: { type: 'bar' | 'line' | 'pie' | 'table'; group_level: number; aggregates: string[]; sort: 'desc' | 'asc' | 'report'; top_n?: number } | null;
+  headline_ref?: string;
+  chart: { type: 'bar' | 'line' | 'pie' | 'table'; group_level: number; aggregates: string[]; sort: 'desc' | 'asc' | 'report'; top_n?: number; ref?: string } | null;
+  records?: string[];
 };
+
+export type Run = { ref: string; result: GroupedResult; info: ReportInfo };
+export type Lookup = { ref: string; result: LookupResult };
 
 export { formatValue, periodLabel };
 
@@ -20,22 +28,26 @@ export type Answer = {
   headline: { label: string; value: number | null; formatted: string };
   chart: { type: 'bar' | 'line' | 'pie'; categories: string[]; series: { key: string; name: string; data: (number | null)[] }[]; unit: 'currency' | 'number' } | null;
   table: { columns: string[]; rows: (string | number | null)[][] };
-  source: { reportId: string; reportName: string; url: string; period: string; filters: string[]; fetchedAt: string };
+  sources: { reportId: string; reportName: string; url: string; period: string; filters: string[]; fetchedAt: string }[];
+  records: { ref: string; title: string; columns: string[]; rows: (string | number | null)[][] }[];
   followUps: { label: string; question: string }[];
   notes: Note[];
 };
 
 const finalAnswerSchema = z.strictObject({
-  report_id: z.string(),
+  report_ids: z.array(z.string()).min(1).max(3),
   text: z.string().max(2000),
   headline_aggregate: z.string(),
+  headline_ref: z.string().optional(),
   chart: z.strictObject({
     type: z.enum(['bar', 'line', 'pie', 'table']),
     group_level: z.number().int().min(0),
     aggregates: z.array(z.string()).min(1).max(5),
     sort: z.enum(['desc', 'asc', 'report']),
     top_n: z.number().int().min(1).max(50).optional(),
+    ref: z.string().optional(),
   }).nullable(),
+  records: z.array(z.string()).max(3).optional(),
 });
 
 export function parseFinalAnswer(input: unknown): FinalAnswerInput | null {
@@ -88,8 +100,21 @@ function sortRows(rows: GroupedRow[], aggKey: string, sort: 'desc' | 'asc' | 're
   });
 }
 
-export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, info: ReportInfo, locale: Locale, currency: string): Answer {
+// Rows a placeholder or the chart reads at a grouping level (leaf rows, or subtotals above the leaves).
+function poolOf(result: GroupedResult, info: ReportInfo, level: number, deepest: number): GroupedRow[] {
+  return level === deepest && info.format !== 'MATRIX' ? result.rows : result.subtotals.filter((r) => r.groups.length === level + 1);
+}
+const deepestOf = (info: ReportInfo) => Math.max(info.groupings.filter((g) => g.axis === 'down').length - 1, 0);
+
+export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Lookup[], locale: Locale, currency: string): Answer {
+  if (runs.length === 0) throw new Error('composeAnswer needs at least one run');
   const notes: Note[] = [];
+  const findRun = (ref: string | undefined) => (ref === undefined ? runs[0] : runs.find((r) => norm(r.ref) === norm(ref)));
+  const chartRef = input.chart?.ref;
+  const chartRunFound = findRun(chartRef);
+  const chartRun = chartRunFound ?? runs[0];
+  const { result, info } = chartRun;
+  const headRun = findRun(input.headline_ref) ?? runs[0];
   const aggByKey = new Map(info.aggregates.map((a) => [a.key, a]));
   // Matrix: group_level indexes the down groupings only; across values are not expanded.
   const down = info.groupings.filter((g) => g.axis === 'down').sort((a, b) => a.level - b.level);
@@ -100,6 +125,7 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   let chartOk = req !== null && req.type !== 'table';
   const levelOk = req !== null && Number.isInteger(req.group_level) && req.group_level >= 0 && req.group_level <= deepest;
   const validKeys = req ? [...new Set(req.aggregates.filter((k) => aggByKey.has(k)))] : [];
+  if (!chartRunFound) chartOk = false;
   if (chartOk && (!levelOk || validKeys.length === 0 || validKeys.length !== new Set(req!.aggregates).size)) chartOk = false;
 
   // The table (and placeholder lookup) uses the requested level when sensible, else the deepest.
@@ -108,7 +134,7 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
 
   // Matrix rows are down x across cells, so a matrix always reads the down totals in `subtotals`.
   // Across values are not charted in v1.
-  const pool = level === deepest && info.format !== 'MATRIX' ? result.rows : result.subtotals.filter((r) => r.groups.length === level + 1);
+  const pool = poolOf(result, info, level, deepest);
   const sortKey = aggKeys[0];
   const sortMode = req && req.type !== 'line' ? req.sort : 'report';
   let rows = sortKey ? sortRows(pool, sortKey, sortMode) : pool;
@@ -147,8 +173,8 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   };
 
   // ---- headline ----
-  const headAgg = aggByKey.get(input.headline_aggregate) ?? info.aggregates[0];
-  const headValue = headAgg ? (result.grandTotal[headAgg.key] ?? null) : null;
+  const headAgg = headRun.info.aggregates.find((a) => a.key === input.headline_aggregate) ?? headRun.info.aggregates[0];
+  const headValue = headAgg ? (headRun.result.grandTotal[headAgg.key] ?? null) : null;
   const headline: Answer['headline'] = {
     label: headAgg?.label ?? '',
     value: headValue,
@@ -156,42 +182,79 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
   };
 
   // ---- text: fill placeholders, then number-leak check ----
-  const fmtAgg = (key: string, v: number | null) => formatValue(v, aggByKey.get(key)?.dataType ?? 'number', locale, currency);
   let unknown = false;
   const rawText = input.text.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '');
-  const period = periodLabel(result.effective.dateRange, locale);
-  const filled = rawText.replace(/\{\{\s*period\s*\}\}/gi, () => SENTINEL + period + SENTINEL).replace(/\{\{\s*(total|value|share)\s*:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, key: string, group?: string) => {
-    const agg = aggByKey.get(key);
-    if (!agg) { unknown = true; return ''; }
-    if (kind === 'total') return SENTINEL + fmtAgg(key, result.grandTotal[key] ?? null) + SENTINEL;
-    if (group === undefined) { unknown = true; return ''; }
-    const row = pool.find((r) => norm(r.groups[level]?.value ?? '') === norm(group));
-    if (!row) { unknown = true; return ''; }
-    const v = row.values[key] ?? null;
-    if (kind === 'value') return SENTINEL + fmtAgg(key, v) + SENTINEL;
-    const grand = result.grandTotal[key] ?? null;
-    if (agg.uniqueCount || !shareable(key) || v === null || grand === null || grand === 0) { unknown = true; return ''; }
-    const pct = Math.round((v / grand) * 1000) / 10;
-    return SENTINEL + new Intl.NumberFormat(locale === 'id' ? 'id-ID' : 'en-US', { maximumFractionDigits: 1 }).format(pct) + '%' + SENTINEL;
-  });
+  const numFmt = new Intl.NumberFormat(locale === 'id' ? 'id-ID' : 'en-US', { maximumFractionDigits: 1 });
+  // The chart run reads at the chart's level; other runs at their deepest level.
+  const poolFor = (run: Run) => (run === chartRun ? pool : poolOf(run.result, run.info, deepestOf(run.info), deepestOf(run.info)));
+  const levelFor = (run: Run) => (run === chartRun ? level : deepestOf(run.info));
+  const fill = (s: string) => s
+    .replace(/\{\{\s*period\s*(?:@\s*([A-Za-z0-9_]+)\s*)?\}\}/gi, (_m, ref?: string) => {
+      const run = findRun(ref);
+      if (!run) { unknown = true; return ''; }
+      return SENTINEL + periodLabel(run.result.effective.dateRange, locale) + SENTINEL;
+    })
+    .replace(/\{\{\s*count\s*@\s*([A-Za-z0-9_]+)\s*\}\}/gi, (_m, ref: string) => {
+      const lk = lookups.find((l) => norm(l.ref) === norm(ref));
+      if (!lk) { unknown = true; return ''; }
+      return SENTINEL + numFmt.format(lk.result.rows.length) + SENTINEL;
+    })
+    .replace(/\{\{\s*(total|value|share)\s*(?:@\s*([A-Za-z0-9_]+)\s*)?:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, ref: string | undefined, key: string, group?: string) => {
+      const run = findRun(ref);
+      const agg = run?.info.aggregates.find((a) => a.key === key);
+      if (!run || !agg) { unknown = true; return ''; }
+      const fmt = (v: number | null) => formatValue(v, agg.dataType ?? 'number', locale, currency);
+      if (kind === 'total') return SENTINEL + fmt(run.result.grandTotal[key] ?? null) + SENTINEL;
+      if (group === undefined) { unknown = true; return ''; }
+      const row = poolFor(run).find((r) => norm(r.groups[levelFor(run)]?.value ?? '') === norm(group));
+      if (!row) { unknown = true; return ''; }
+      const v = row.values[key] ?? null;
+      if (kind === 'value') return SENTINEL + fmt(v) + SENTINEL;
+      const grand = run.result.grandTotal[key] ?? null;
+      if (agg.uniqueCount || !shareable(key) || v === null || grand === null || grand === 0) { unknown = true; return ''; }
+      const pct = Math.round((v / grand) * 1000) / 10;
+      return SENTINEL + numFmt.format(pct) + '%' + SENTINEL;
+    });
+  const filled = fill(rawText);
 
   if (/\{\{|\}\}/.test(filled)) unknown = true;
   const groupValues = new Set<string>();
-  for (const r of [...result.rows, ...result.subtotals]) for (const gr of r.groups) if (gr.value.trim()) groupValues.add(gr.value);
-  const names = [info.name, result.reportName].filter((s) => s.trim() !== '').map(escapeRe);
+  for (const run of runs) for (const r of [...run.result.rows, ...run.result.subtotals]) for (const gr of r.groups) if (gr.value.trim()) groupValues.add(gr.value);
+  // Record titles and text values (names) may be quoted in text; letters only, like group labels.
+  const recordTexts = new Set<string>();
+  for (const l of lookups) {
+    recordTexts.add(l.result.objectLabel);
+    for (const row of l.result.rows) for (const c of row) if (typeof c === 'string' && c.trim()) recordTexts.add(c);
+  }
+  const names = runs.flatMap((r) => [r.info.name, r.result.reportName]).filter((s) => s.trim() !== '').map(escapeRe);
   // Group values are Salesforce labels ("5G", "Tier 1"); only ones with a letter, whole-token, so a label "9" cannot excuse a stray 9.
-  const labels = [...groupValues].filter((v) => /\p{L}/u.test(v)).sort((x, y) => y.length - x.length)
+  const labels = [...new Set([...groupValues, ...recordTexts])].filter((v) => /\p{L}/u.test(v)).sort((x, y) => y.length - x.length)
     .map((v) => `(?<![\\p{L}\\p{Nd}])${escapeRe(v)}(?![\\p{L}\\p{Nd}])`);
   let stripped = filled.replace(new RegExp(`${SENTINEL}[^${SENTINEL}]*${SENTINEL}`, 'g'), ' ');
-  const stripWith = [...names, ...labels];
+  const stripWith = [...new Set(names), ...labels];
   if (stripWith.length) stripped = stripped.replace(new RegExp(stripWith.join('|'), 'giu'), ' ');
   stripped = stripped
     .replace(/\bFY(?:\d{2}|20\d{2})\b/gi, ' ')
     .replace(/\b(?:Q[1-4]|H[12])\b/gi, ' ');
   let text = filled.split(SENTINEL).join('');
   if (unknown || /\p{N}/u.test(stripped) || NUMBER_WORDS.test(stripped)) {
-    text = STRINGS[locale].fallback(result.reportName, periodLabel(result.effective.dateRange, locale));
+    const reportNames = [...new Set(runs.map((r) => r.result.reportName || r.info.name))].join(', ');
+    const periods = [...new Set(runs.map((r) => periodLabel(r.result.effective.dateRange, locale)))].join(', ');
+    text = STRINGS[locale].fallback(reportNames, periods);
     notes.push('text_fallback');
+  }
+
+  // ---- records tables ----
+  const records: Answer['records'] = [];
+  for (const ref of [...new Set(input.records ?? [])]) {
+    const lk = lookups.find((l) => norm(l.ref) === norm(ref));
+    if (!lk) continue;
+    records.push({
+      ref: lk.ref,
+      title: lk.result.objectLabel,
+      columns: lk.result.columns.map((c) => c.label),
+      rows: lk.result.rows.map((row) => row.map((c) => (typeof c === 'boolean' ? String(c) : c))),
+    });
   }
 
   // ---- follow-ups (code-made, max 3) ----
@@ -210,10 +273,11 @@ export function composeAnswer(input: FinalAnswerInput, result: GroupedResult, in
     headline,
     chart,
     table,
-    source: {
-      reportId: result.reportId, reportName: result.reportName, url: result.url,
-      period: result.effective.dateRange, filters: result.effective.filters, fetchedAt: result.fetchedAt,
-    },
+    sources: runs.map(({ result: r }) => ({
+      reportId: r.reportId, reportName: r.reportName, url: r.url,
+      period: r.effective.dateRange, filters: r.effective.filters, fetchedAt: r.fetchedAt,
+    })),
+    records,
     followUps: followUps.slice(0, 3),
     notes,
   };

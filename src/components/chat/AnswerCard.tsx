@@ -17,7 +17,7 @@ function download(href: string, name: string) {
 }
 
 const fileName = (answer: Answer, ext: string) =>
-  `${answer.source.reportName.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'report'}.${ext}`;
+  `${answer.sources[0].reportName.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'report'}.${ext}`;
 
 export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { answer: Answer; model?: { provider: ProviderId; model: string }; currency: string; onAsk: (q: string) => void; busy?: boolean }) {
   const t = useTranslations('chat.answer');
@@ -68,7 +68,7 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
         ? <ChartView chart={answer.chart} currency={currency} onReady={onReady} />
         : <ResultTable table={answer.table} label={t('tableLabel')} />}
 
-      <SourceFooter source={answer.source} />
+      <SourceFooter source={answer.sources[0]} />
       {model && <p className="c-card__note c-card__model">{t('answeredBy', { provider: PROVIDER_LABELS[model.provider], model: model.model })}</p>}
       <FollowUpChips items={answer.followUps} onAsk={onAsk} disabled={busy} onShowTable={showChart ? () => setView('table') : undefined} />
     </article>

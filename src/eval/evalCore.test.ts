@@ -11,7 +11,7 @@ import { accuracy, meetsThreshold, runCases, scoreCase, type EvalCase, type Obse
 const RID = '00OAAAAAAAAAAAA';
 const answerEvent = (name: string): ChatEvent => ({
   type: 'answer',
-  answer: { source: { reportId: RID, reportName: name, url: '', period: '', filters: [], fetchedAt: '' } } as never,
+  answer: { sources: [{ reportId: RID, reportName: name, url: '', period: '', filters: [], fetchedAt: '' }] } as never,
 });
 const obs = (name: string, literal?: string): Observed => ({ runs: [{ reportId: RID, literal }], last: answerEvent(name) });
 const c: EvalCase = { question: 'q', locale: 'en', expectReport: 'Revenue per Service', expectLiteral: 'THIS_FISCAL_QUARTER' };
@@ -86,14 +86,14 @@ describe('runCases wiring (fake llm and dispatch)', () => {
         [{ name: 'list_reports', input: {} }],
         [{ name: 'run_report', input: { report_id: RID, date_range: { literal: 'THIS_FISCAL_QUARTER' } } }],
         [{ name: 'final_answer', input: {
-          report_id: RID, text: 'Total {{total:s!A}}', headline_aggregate: 's!A',
+          report_ids: [RID], text: 'Total {{total:s!A}}', headline_aggregate: 's!A',
           chart: { type: 'bar', group_level: 0, aggregates: ['s!A'], sort: 'desc' },
         } }],
       ],
       none: [
         [{ name: 'list_reports', input: {} }],
         [{ name: 'final_answer', input: {
-          report_id: 'NONE', text: 'x', headline_aggregate: 's!A',
+          report_ids: ['NONE'], text: 'x', headline_aggregate: 's!A',
           chart: { type: 'bar', group_level: 0, aggregates: ['s!A'], sort: 'desc' },
         } }],
       ],

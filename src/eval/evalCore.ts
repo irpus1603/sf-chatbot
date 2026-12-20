@@ -24,7 +24,7 @@ const rec = (v: unknown): Record<string, unknown> => (v && typeof v === 'object'
 /** Report name and date literal the run actually produced; never any report data. */
 export function chosenOf(o: Observed): Chosen {
   if (o.last?.type !== 'answer') return {};
-  const src = o.last.answer.source;
+  const src = o.last.answer.sources[0];
   const run = [...o.runs].reverse().find((r) => r.reportId.slice(0, 15) === src.reportId.slice(0, 15));
   return { reportName: src.reportName, literal: run?.literal };
 }

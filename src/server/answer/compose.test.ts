@@ -43,11 +43,11 @@ const result: GroupedResult = {
   effective: { dateRange: 'This Fiscal Quarter', filters: ['Region equals West'] },
 };
 const base = (over: Partial<FinalAnswerInput> = {}): FinalAnswerInput => ({
-  report_id: 'R1', text: 'Connectivity leads.', headline_aggregate: AMT,
+  report_ids: ['R1'], text: 'Connectivity leads.', headline_aggregate: AMT,
   chart: { type: 'bar', group_level: 0, aggregates: [AMT], sort: 'desc' }, ...over,
 });
 const compose = (i: FinalAnswerInput, locale: 'en' | 'id' = 'en', r = result, inf = info) =>
-  composeAnswer(i, r, inf, locale, 'IDR');
+  composeAnswer(i, [{ ref: 'r1', result: r, info: inf }], [], locale, 'IDR');
 
 describe('placeholders', () => {
   it('fills share and total, en and id', () => {
@@ -295,7 +295,7 @@ describe('headline, source, follow-ups', () => {
     expect(compose(base({ headline_aggregate: UNQ })).headline).toEqual({ label: 'Accounts', value: 20, formatted: '20' });
   });
   it('source comes from result.effective', () => {
-    expect(compose(base()).source).toEqual({
+    expect(compose(base()).sources[0]).toEqual({
       reportId: 'R1', reportName: 'Revenue by Segment', url: info.url, period: 'This Fiscal Quarter',
       filters: ['Region equals West'], fetchedAt: '2026-12-19T01:00:00Z',
     });
@@ -342,7 +342,7 @@ describe('formatValue', () => {
 });
 
 describe('parseFinalAnswer', () => {
-  const ok = { report_id: 'R1', text: 'hi', headline_aggregate: AMT, chart: { type: 'bar', group_level: 0, aggregates: [AMT], sort: 'desc', top_n: 5 } };
+  const ok = { report_ids: ['R1'], text: 'hi', headline_aggregate: AMT, chart: { type: 'bar', group_level: 0, aggregates: [AMT], sort: 'desc', top_n: 5 } };
   it('accepts valid input and null chart', () => {
     expect(parseFinalAnswer(ok)).toEqual(ok);
     expect(parseFinalAnswer({ ...ok, chart: null })?.chart).toBeNull();
@@ -357,5 +357,74 @@ describe('parseFinalAnswer', () => {
     expect(parseFinalAnswer({ ...ok, chart: { ...ok.chart, top_n: 51 } })).toBeNull();
     expect(parseFinalAnswer({ ...ok, chart: { ...ok.chart, type: 'donut' } })).toBeNull();
     expect(parseFinalAnswer({ ...ok, chart: { ...ok.chart, extra: 1 } })).toBeNull();
+  });
+});
+
+describe('multi-report composition', () => {
+  const info2: ReportInfo = {
+    ...info, id: 'R2', name: 'Pipeline by Region', url: 'https://x.example/lightning/r/Report/R2/view',
+    groupings: [{ field: 'REGION', label: 'Region', level: 0, axis: 'down' }],
+    aggregates: [{ key: 's!AMT2', label: 'Pipeline', dataType: 'currency', uniqueCount: false }],
+  };
+  const result2: GroupedResult = {
+    reportId: 'R2', reportName: 'Pipeline by Region', url: info2.url, fetchedAt: '2026-12-19T02:00:00Z',
+    rows: [
+      { groups: [{ field: 'REGION', label: 'Region', value: 'West' }], values: { 's!AMT2': 3e9 } },
+      { groups: [{ field: 'REGION', label: 'Region', value: 'East' }], values: { 's!AMT2': 1e9 } },
+    ],
+    subtotals: [], grandTotal: { 's!AMT2': 4e9 },
+    effective: { dateRange: 'THIS_YEAR', filters: [] },
+  };
+  const runs = [{ ref: 'r1', result, info }, { ref: 'r2', result: result2, info: info2 }];
+  const lookup = {
+    ref: 'q1',
+    result: {
+      object: 'Opportunity', objectLabel: 'Opportunity',
+      columns: [{ field: 'Name', label: 'Name', type: 'string' }, { field: 'Amount', label: 'Amount', type: 'currency' }],
+      rows: [['Deal Alpha', 100], ['Deal Beta', null]], droppedFields: [], total: 2,
+    },
+  };
+  const go = (i: Partial<FinalAnswerInput>, rs = runs, lks: typeof lookup[] = [lookup]) =>
+    composeAnswer({ ...base(), ...i }, rs, lks, 'en', 'IDR');
+
+  it('fills @r2 placeholders from the second run, default from the first', () => {
+    const a = go({ text: '{{total@r2:s!AMT2}} vs {{total:s!CDF1}}', report_ids: ['R1', 'R2'] });
+    expect(a.text).toBe('Rp 4B vs Rp 8.5B');
+    expect(a.sources.map((s) => s.reportId)).toEqual(['R1', 'R2']);
+  });
+  it('value placeholder reads the named run', () => {
+    expect(go({ text: '{{value@r2:s!AMT2:west}}' }).text).toBe('Rp 3B');
+  });
+  it('unknown ref falls back to text', () => {
+    const a = go({ text: '{{total@r3:s!CDF1}}' });
+    expect(a.notes).toContain('text_fallback');
+    expect(a.text).toContain('Revenue by Segment');
+    expect(a.text).toContain('Pipeline by Region');
+    expect(go({ text: '{{total@r3:s!CDF1}}' }, runs.slice(0, 1)).notes).toContain('text_fallback');
+  });
+  it('chart.ref builds the chart from that run', () => {
+    const a = go({ chart: { type: 'bar', group_level: 0, aggregates: ['s!AMT2'], sort: 'desc', ref: 'r2' } });
+    expect(a.chart?.categories).toEqual(['West', 'East']);
+    expect(a.table.columns).toEqual(['Region', 'Pipeline']);
+  });
+  it('headline_ref picks the run for the headline', () => {
+    expect(go({ headline_aggregate: 's!AMT2', headline_ref: 'r2' }).headline.formatted).toBe('Rp 4B');
+  });
+  it('records builds a table with column labels; count@q1 gives the row count', () => {
+    const a = go({ records: ['q1'], text: 'Found {{count@q1}} deals: Deal Alpha.' });
+    expect(a.records).toEqual([{ ref: 'q1', title: 'Opportunity', columns: ['Name', 'Amount'], rows: [['Deal Alpha', 100], ['Deal Beta', null]] }]);
+    expect(a.text).toBe('Found 2 deals: Deal Alpha.');
+    expect(go({ text: '{{count@q2}}' }).notes).toContain('text_fallback');
+  });
+  it('a digit typed in text still falls back', () => {
+    expect(go({ text: 'About 3 deals.' }).notes).toContain('text_fallback');
+    expect(go({ text: 'Two million deals.' }).notes).toContain('text_fallback');
+  });
+  it('parseFinalAnswer enforces report_ids 1-3 and records <= 3', () => {
+    const ok = { report_ids: ['R1'], text: 'x', headline_aggregate: AMT, chart: null };
+    expect(parseFinalAnswer({ ...ok, records: ['q1'], headline_ref: 'r1' })).not.toBeNull();
+    expect(parseFinalAnswer({ ...ok, report_ids: [] })).toBeNull();
+    expect(parseFinalAnswer({ ...ok, report_ids: ['a', 'b', 'c', 'd'] })).toBeNull();
+    expect(parseFinalAnswer({ ...ok, records: ['a', 'b', 'c', 'd'] })).toBeNull();
   });
 });

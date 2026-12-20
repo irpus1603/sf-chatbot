@@ -31,7 +31,7 @@ const answer = (over: Partial<Answer> = {}): Answer => ({
   headline: { label: 'Total revenue', value: 1500000000, formatted: 'Rp 1.5B' },
   chart: { type: 'bar', categories: ['Cloud', 'Voice'], series: [{ key: 's', name: 'Revenue', data: [900, 600] }], unit: 'currency' },
   table: { columns: ['Service', 'Revenue'], rows: [['Cloud', 900], ['=Voice', 600]] },
-  source: { reportId: '00O000000000001AAA', reportName: 'Revenue per Service', url: 'https://example.my.salesforce.com/lightning/r/Report/00O000000000001AAA/view', period: 'THIS_YEAR', filters: [], fetchedAt: '2026-12-19T10:00:00Z' },
+  sources: [{ reportId: '00O000000000001AAA', reportName: 'Revenue per Service', url: 'https://example.my.salesforce.com/lightning/r/Report/00O000000000001AAA/view', period: 'THIS_YEAR', filters: [], fetchedAt: '2026-12-19T10:00:00Z' }], records: [],
   followUps: [{ label: 'Same, previous period', question: 'Show the same results for the previous period.' }],
   notes: [],
   ...over,
@@ -44,7 +44,7 @@ describe('AnswerCard', () => {
     render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={onAsk} />));
     expect(screen.getByText('Rp 1.5B')).toBeTruthy();
     const link = screen.getByRole('link', { name: /Open report in Salesforce/ });
-    expect(link.getAttribute('href')).toBe(a.source.url);
+    expect(link.getAttribute('href')).toBe(a.sources[0].url);
     expect(link.getAttribute('target')).toBe('_blank');
     for (const f of a.followUps) expect(screen.getByRole('button', { name: f.label })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Same, previous period' }));

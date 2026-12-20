@@ -28,7 +28,7 @@ const result: GroupedResult = {
 const names = ['A', 'B', 'C', 'D'];
 const list: ToolOutput = { ok: true, data: [{ id: RID, name: info.name }, ...names.map((n, i) => ({ id: `ID${i}`, name: n }))] };
 const final = (over: Record<string, unknown> = {}) => ({
-  report_id: RID, text: 'Total is {{total:s!CDF1}}.', headline_aggregate: AMT,
+  report_ids: [RID], text: 'Total is {{total:s!CDF1}}.', headline_aggregate: AMT,
   chart: { type: 'bar', group_level: 0, aggregates: [AMT], sort: 'desc' }, ...over,
 });
 let n = 0;
@@ -66,7 +66,7 @@ describe('answerQuestion', () => {
   });
 
   it('NONE gives NO_MATCH with at most 3 closest', async () => {
-    const ev = await harness([turn(tc('list_reports')), turn(tc('final_answer', final({ report_id: 'NONE' })))]).run();
+    const ev = await harness([turn(tc('list_reports')), turn(tc('final_answer', final({ report_ids: ['NONE'] })))]).run();
     expect(ev.at(-1)).toEqual({ type: 'error', code: 'NO_MATCH', closest: [info.name, 'A', 'B'] });
   });
 
@@ -93,7 +93,7 @@ describe('answerQuestion', () => {
   it('invalid final_answer is bounced back to the LLM and the loop continues', async () => {
     const h = harness([
       turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })),
-      turn(tc('final_answer', { report_id: RID })), turn(tc('final_answer', final())),
+      turn(tc('final_answer', { report_ids: [RID] })), turn(tc('final_answer', final())),
     ]);
     const ev = await h.run();
     expect(ev.at(-1)?.type).toBe('answer');
@@ -102,7 +102,7 @@ describe('answerQuestion', () => {
   });
 
   it('plain-text turn is nudged', async () => {
-    const h = harness([{ text: 'hello', toolCalls: [] }, turn(tc('final_answer', final({ report_id: 'NONE' })))]);
+    const h = harness([{ text: 'hello', toolCalls: [] }, turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
     await h.run();
     expect(JSON.stringify((h.llm.complete as any).mock.calls[1][0])).toContain('Use the tools and finish with final_answer.');
   });
@@ -134,7 +134,7 @@ describe('answerQuestion', () => {
   });
 
   it('an 18-char id in final_answer matches the 15-char run id', async () => {
-    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_id: `${RID}XYZ` })))]);
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_ids: [`${RID}XYZ`] })))]);
     expect((await h.run()).at(-1)?.type).toBe('answer');
   });
 
@@ -165,7 +165,7 @@ describe('answerQuestion', () => {
   });
 
   it('a successful run clears an earlier failure', async () => {
-    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_id: 'NONE' })))]);
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
     let calls = 0;
     h.dispatch.mockImplementation(async (_c, _x, name) =>
       name === 'list_reports' ? (calls++ ? list : { ok: false, code: 'NO_ACCESS', message: 'x' })
@@ -195,7 +195,7 @@ describe('answerQuestion', () => {
     ).run();
     expect(ev.at(-1)).toEqual({ type: 'error', code: 'NO_DATA' });
     const none = await harness(
-      [turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_id: 'NONE' })))],
+      [turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_ids: ['NONE'] })))],
       { run_report: noData },
     ).run();
     expect(none.at(-1)).toEqual({ type: 'error', code: 'NO_DATA' });
@@ -207,7 +207,7 @@ describe('answerQuestion', () => {
   });
 
   it('AUTH_ERROR from a tool passes through', async () => {
-    const ev = await harness([turn(tc('list_reports')), turn(tc('final_answer', final({ report_id: 'NONE' })))],
+    const ev = await harness([turn(tc('list_reports')), turn(tc('final_answer', final({ report_ids: ['NONE'] })))],
       { list_reports: { ok: false, code: 'AUTH_ERROR', message: 'x' } }).run();
     expect(ev.at(-1)).toEqual({ type: 'error', code: 'AUTH_ERROR' });
   });
@@ -224,7 +224,7 @@ describe('answerQuestion', () => {
   });
 
   it('logs the report id only when it is a valid Salesforce id', async () => {
-    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: 'PT Customer Name Tbk' })), turn(tc('final_answer', final({ report_id: 'NONE' })))],
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: 'PT Customer Name Tbk' })), turn(tc('final_answer', final({ report_ids: ['NONE'] })))],
       { run_report: { ok: false, code: 'INVALID_TOOL_INPUT', message: 'x' } });
     await h.run();
     expect(h.lines[0]).not.toContain('Customer');
@@ -244,7 +244,7 @@ describe('answerQuestion', () => {
   });
 
   it('a turn with neither text nor tool calls is nudged without an empty assistant message', async () => {
-    const h = harness([{ text: null, toolCalls: [] }, turn(tc('final_answer', final({ report_id: 'NONE' })))]);
+    const h = harness([{ text: null, toolCalls: [] }, turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
     await h.run();
     const msgs = vi.mocked(h.llm.complete).mock.calls[1][0] as { role: string; content?: string }[];
     expect(msgs.some((m) => m.role === 'assistant' && !('toolCalls' in m) && !m.content)).toBe(false);
@@ -260,7 +260,7 @@ describe('answerQuestion catalog wiring', () => {
       version: 1, reports: {}, records: { objects: { Opportunity: { fields: ['Name'] } } },
       skills: { a: sk('EnabledSkillName', true), b: sk('DisabledSkillName', false) },
     });
-    const h = harness([turn(tc('final_answer', final({ report_id: 'NONE' })))]);
+    const h = harness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
     await h.run();
     const [msgs, tools] = vi.mocked(h.llm.complete).mock.calls[0] as unknown as [{ role: string; content?: string }[], { name: string }[]];
     expect(msgs[0].content).toContain('EnabledSkillName');
@@ -269,7 +269,7 @@ describe('answerQuestion catalog wiring', () => {
   });
   it('logs the event name only when the catalog cannot be read', async () => {
     vi.mocked(readCatalog).mockRejectedValueOnce(new Error('secret-path'));
-    const h = harness([turn(tc('final_answer', final({ report_id: 'NONE' })))]);
+    const h = harness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
     await h.run();
     expect(h.lines).toContain(JSON.stringify({ event: 'catalog_read_failed' }));
   });

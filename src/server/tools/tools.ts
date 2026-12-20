@@ -119,15 +119,18 @@ export const TOOL_DEFS: ToolDef[] = [
     name: 'final_answer',
     description:
       'Give the final answer once you have the data (or know none fits). Never write numbers in text: use only placeholders ' +
-      '{{total:<aggKey>}}, {{value:<aggKey>:<groupValue>}} and {{share:<aggKey>:<groupValue>}}; the system fills in the figures. ' +
-      'Write the period as {{period}}, never as a date or year. Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx. ' +
-      'Set report_id to "NONE" when no Report fits the question.',
+      '{{total@r1:<aggKey>}}, {{value@r1:<aggKey>:<groupValue>}} and {{share@r1:<aggKey>:<groupValue>}} (@rN picks the run, default r1), ' +
+      'and {{count@q1}} for a lookup row count; the system fills in the figures. ' +
+      'Write the period as {{period}} or {{period@rN}}, never as a date or year. Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx. ' +
+      'Set report_ids to ["NONE"] when no Report fits the question.',
     inputSchema: {
       type: 'object',
       properties: {
-        report_id: { type: 'string', description: 'The Report used, or "NONE" when no Report fits' },
+        report_ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 3, description: 'The Reports used (1 to 3), or ["NONE"] when no Report fits' },
         text: { type: 'string', maxLength: 2000, description: 'Answer text with placeholders instead of numbers' },
         headline_aggregate: { type: 'string', description: 'Aggregate key for the headline figure' },
+        headline_ref: { type: 'string', description: 'Run (r1..r3) the headline comes from; default r1' },
+        records: { type: 'array', items: { type: 'string' }, maxItems: 3, description: 'Lookup refs (q1..q3) to show as record tables' },
         chart: {
           oneOf: [
             { type: 'null' },
@@ -139,13 +142,14 @@ export const TOOL_DEFS: ToolDef[] = [
                 aggregates: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 5 },
                 sort: { type: 'string', enum: ['desc', 'asc', 'report'] },
                 top_n: { type: 'integer', minimum: 1, maximum: 50 },
+                ref: { type: 'string', description: 'Run (r1..r3) the chart comes from; default r1' },
               },
               required: ['type', 'group_level', 'aggregates', 'sort'], additionalProperties: false,
             },
           ],
         },
       },
-      required: ['report_id', 'text', 'headline_aggregate', 'chart'], additionalProperties: false,
+      required: ['report_ids', 'text', 'headline_aggregate', 'chart'], additionalProperties: false,
     },
   },
 ];

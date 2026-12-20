@@ -109,7 +109,7 @@ describe('POST /api/chat (in process)', () => {
     fake.turns = [
       turn(call('list_reports', {})),
       turn(call('run_report', { report_id: RID, date_range: { literal: 'THIS_YEAR' } })),
-      turn(call('final_answer', { report_id: RID, text: 'Total is {{total:s!CDF1}}.', headline_aggregate: A3,
+      turn(call('final_answer', { report_ids: [RID], text: 'Total is {{total:s!CDF1}}.', headline_aggregate: A3,
         chart: { type: 'bar', group_level: 0, aggregates: [A1], sort: 'desc' } })),
     ];
     const { res, events } = await post();
@@ -117,7 +117,7 @@ describe('POST /api/chat (in process)', () => {
     expect(events.map((e) => e.type)).toEqual(['step', 'step', 'answer']);
     expect(events[1]).toEqual({ type: 'step', step: 'running', reportName: 'Revenue per Detail Service' });
     expect(events[2].answer.text).toBe('Total is 4B.');
-    expect(events[2].answer.source.reportId).toBe(RID);
+    expect(events[2].answer.sources[0].reportId).toBe(RID);
     expect(events[2].answer.followUps[0].question).toMatch(/^Show Revenue per Detail Service for /);
   });
 
@@ -137,7 +137,7 @@ describe('POST /api/chat (in process)', () => {
     fake.turns = [
       turn(call('list_reports', {})),
       turn(call('run_report', { report_id: RID, date_range: { literal: 'THIS_YEAR' } })),
-      turn(call('final_answer', { report_id: RID, text: 'x', headline_aggregate: A3, chart: null })),
+      turn(call('final_answer', { report_ids: [RID], text: 'x', headline_aggregate: A3, chart: null })),
     ];
     const { events } = await post();
     expect(events.at(-1).type).toBe('answer');
@@ -159,7 +159,7 @@ describe('POST /api/chat (in process)', () => {
       turn(call('list_reports', {})),
       turn(call('run_report', { report_id: RID, date_range: { start: '2025-13-01', end: '2025-13-31' } })),
       turn(call('run_report', { report_id: RID, date_range: { literal: 'THIS_MONTH' } })),
-      turn(call('final_answer', { report_id: RID, text: 'x', headline_aggregate: A1, chart: null })),
+      turn(call('final_answer', { report_ids: [RID], text: 'x', headline_aggregate: A1, chart: null })),
     ];
     const { text, events } = await post();
     expect(events.at(-1)).toEqual({ type: 'error', code: 'NO_DATA' });
@@ -173,7 +173,7 @@ describe('POST /api/chat (in process)', () => {
       fake.turns = [
         turn(call('list_reports', {})),
         turn(call('run_report', { report_id: RID })),
-        turn(call('final_answer', { report_id: RID, text: 'x', headline_aggregate: A1, chart: null })),
+        turn(call('final_answer', { report_ids: [RID], text: 'x', headline_aggregate: A1, chart: null })),
       ];
       const { events } = await post();
       expect(events.at(-1)).toEqual({ type: 'error', code: 'SESSION_EXPIRED' });

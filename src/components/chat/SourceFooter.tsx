@@ -4,7 +4,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import type { Answer } from '@/server/answer/compose';
 import { periodLabel } from '@/lib/format';
 
-export function SourceFooter({ source }: { source: Answer['source'] }) {
+export function SourceFooter({ source }: { source: Answer['sources'][number] }) {
   const t = useTranslations('chat.source');
   const locale = useLocale() as 'en' | 'id';
   const when = new Date(source.fetchedAt);

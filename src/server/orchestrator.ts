@@ -184,13 +184,14 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
         messages.push(tool(fin.id, fin.name, { ok: false, code: 'INVALID_TOOL_INPUT', message: 'final_answer did not match the schema' }));
         continue;
       }
-      if (parsed.report_id === 'NONE') { outcome = endError(); break; }
-      const result = runs.get(key(parsed.report_id));
+      const usedId = parsed.report_ids[0];
+      if (usedId === 'NONE') { outcome = endError(); break; }
+      const result = runs.get(key(usedId));
       if (!result) { outcome = endError(); break; }
-      reportId = safeId(parsed.report_id) ?? reportId;
-      const info = await call('describe_report', { report_id: parsed.report_id });
+      reportId = safeId(usedId) ?? reportId;
+      const info = await call('describe_report', { report_id: usedId });
       if (!info.ok) { outcome = { type: 'error', code: info.code }; break; }
-      outcome = { type: 'answer', answer: composeAnswer(parsed, result, info.data as ReportInfo, locale, cfg.currency) };
+      outcome = { type: 'answer', answer: composeAnswer(parsed, [{ ref: 'r1', result, info: info.data as ReportInfo }], [], locale, cfg.currency) };
     }
     if (!outcome) {
       outcome = lastFailure && PASSTHROUGH.includes(lastFailure)
