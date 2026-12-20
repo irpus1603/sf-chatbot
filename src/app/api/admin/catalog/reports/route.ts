@@ -7,7 +7,7 @@ import { addReport, removeReport, toId15 } from '@/server/catalog/store';
 import { withRefresh } from '@/server/sf/cli';
 import { clearReportCache, describeReport } from '@/server/sf/reports';
 import { AppError } from '@/server/types';
-import { guard, json, readJson } from '../../guard';
+import { guard, json, originOk, readJson } from '../../guard';
 import { errorResponse } from '../errors';
 import { catalogView } from '../view';
 
@@ -43,8 +43,7 @@ export async function DELETE(req: NextRequest) {
   const cfg = loadConfig();
   const g = await guard(cfg, req, false);
   if ('res' in g) return g.res;
-  const origin = req.headers.get('origin');
-  if (origin !== null && origin !== new URL(cfg.sfCallbackUrl).origin) return json({ code: 'FORBIDDEN' }, 403);
+  if (!originOk(cfg, req)) return json({ code: 'FORBIDDEN' }, 403);
   const id = req.nextUrl.searchParams.get('id');
   if (!id || !toId15(id)) return json({ code: 'BAD_REQUEST' }, 400);
   try {
