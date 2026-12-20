@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { ZodError } from 'zod';
 import { loadConfig } from '@/server/config';
 import { getProvider, PROVIDER_IDS } from '@/server/llm';
+import { resolveEffectiveSelection } from '@/server/llm/settings';
 import { dispatchTool } from '@/server/tools/tools';
 import { readCatalog } from '@/server/catalog/store';
 import { getTokens } from '@/server/auth/tokenStore';
@@ -23,6 +24,8 @@ async function main() {
   const i = process.argv.indexOf('--provider');
   const override = i >= 0 ? process.argv[i + 1] : undefined;
   if (override && !(PROVIDERS as readonly string[]).includes(override)) fail(`--provider must be one of: ${PROVIDERS.join(', ')}`);
+  const stored = process.argv.includes('--stored'); // use the model the admin saved in Settings > AI model, as the chat route does
+  if (stored && override) fail('--stored and --provider cannot be combined.');
   const userId = process.env.EVAL_USER_ID;
   if (!userId) fail('EVAL_USER_ID is not set. Set it to the Salesforce user id of a pilot user who has signed in through the app on this machine.');
 
@@ -35,9 +38,19 @@ async function main() {
     }
     throw e;
   }
-  if (!base.envLlm) fail('No complete LLM_PROVIDER / LLM_MODEL / LLM_API_KEY (custom: LLM_BASE_URL) in the environment.');
   const cfg = base;
-  const llm = override ? { ...base.envLlm, provider: override as (typeof PROVIDERS)[number] } : base.envLlm;
+  let llm;
+  if (stored) {
+    try {
+      llm = await resolveEffectiveSelection(cfg);
+    } catch {
+      fail('Could not read the saved AI model settings in DATA_DIR.');
+    }
+    if (!llm) fail('No AI model saved (Settings > AI model) and none in the environment.');
+  } else {
+    if (!base.envLlm) fail('No complete LLM_PROVIDER / LLM_MODEL / LLM_API_KEY (custom: LLM_BASE_URL) in the environment. Or use --stored.');
+    llm = override ? { ...base.envLlm, provider: override as (typeof PROVIDERS)[number] } : base.envLlm;
+  }
   const tokens = await getTokens(cfg, userId);
   if (!tokens) fail('No stored tokens for EVAL_USER_ID in DATA_DIR. Sign in through the app (pnpm dev) as that user first.');
   const ctx = { userId: tokens.userId, instanceUrl: tokens.instanceUrl, accessToken: tokens.accessToken };
