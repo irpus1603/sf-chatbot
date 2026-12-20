@@ -60,7 +60,8 @@ function Card({ id, saved, active, onView }: { id: ProviderId; saved: ProviderVi
     if (id === 'custom' && baseUrl.trim()) b.baseUrl = baseUrl.trim();
     return b;
   };
-  const save = () => {
+  const save = async () => {
+    if (model.includes('://')) { setMessage({ text: t('modelIsUrl'), ok: false }); return false; }
     const b = base();
     if (typedKey) b.apiKey = typedKey;
     return send(b, true);

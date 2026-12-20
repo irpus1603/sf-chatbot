@@ -109,6 +109,7 @@
     "loading": "Memuat…",
     "loadError": "Pengaturan tidak dapat dimuat.",
     "saveError": "Tidak dapat menyimpan. Periksa isian lalu coba lagi.",
+    "modelIsUrl": "Kolom Model diisi nama model, bukan alamat web. Untuk Sahabat isi sahabat-llm.",
     "model": "Model",
     "apiKey": "Kunci API",
     "baseUrl": "URL dasar",

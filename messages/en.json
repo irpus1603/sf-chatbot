@@ -109,6 +109,7 @@
     "loading": "Loading…",
     "loadError": "Settings could not be loaded.",
     "saveError": "Could not save. Check the values and try again.",
+    "modelIsUrl": "The Model field takes the model's name, not a web address. For Sahabat enter sahabat-llm.",
     "model": "Model",
     "apiKey": "API key",
     "baseUrl": "Base URL",

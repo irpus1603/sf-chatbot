@@ -227,4 +227,12 @@ describe('LlmSettings', () => {
     await waitFor(() => expect(puts(fn)).toHaveLength(1));
     expect(JSON.parse(puts(fn)[0][1]!.body as string)).toEqual({ provider: 'openai', model: 'm', apiKey: 'dummy-key-1234' });
   });
+  it('a web address in Model is not saved and explains what to enter', async () => {
+    const fn = await mount(view());
+    const c = card('Sahabat');
+    await userEvent.type(within(c).getByLabelText('Model'), 'https://sahabat.signalhub.id/v1');
+    await userEvent.click(within(c).getByRole('button', { name: 'Save' }));
+    expect(await within(c).findByText(/not a web address/)).toBeTruthy();
+    expect(fn.mock.calls.filter((x) => x[1]?.method === 'PUT')).toHaveLength(0);
+  });
 });

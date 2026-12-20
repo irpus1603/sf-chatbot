@@ -79,6 +79,11 @@ describe('/api/admin/llm access', () => {
     expect(fs.readFileSync(settingsFile()).equals(before)).toBe(true);
   });
 
+  it('refuses a web address in the model field (400)', async () => {
+    const res = await put({ provider: 'sahabat', model: 'https://sahabat.signalhub.id/v1' });
+    expect(res.status).toBe(400);
+  });
+
   it('responses are no-store', async () => {
     expect((await GET(req('GET'))).headers.get('cache-control')).toBe('no-store');
     expect((await GET(req('GET', undefined, { cookie: null }))).headers.get('cache-control')).toBe('no-store');

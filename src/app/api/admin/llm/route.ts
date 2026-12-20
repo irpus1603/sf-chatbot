@@ -13,7 +13,8 @@ const httpUrl = z.string().max(500).refine((v) => {
 });
 const Body = z.object({
   provider: z.enum(PROVIDER_IDS),
-  model: z.string().regex(/^[^\u0000-\u001f]{1,200}$/).optional(),
+  // A model name, never a web address (a base URL pasted here makes every request fail).
+  model: z.string().regex(/^[^\u0000-\u001f]{1,200}$/).refine((v) => !v.includes('://')).optional(),
   baseUrl: httpUrl.nullable().optional(),
   apiKey: z.string().trim().min(8).max(500).optional(),
   clearKey: z.boolean().optional(),

@@ -2,7 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'next-intl';
-import { useRouter } from '@/i18n/navigation';
+import { usePathname, useRouter } from '@/i18n/navigation';
 import { parseRecent, RECENT_KEY } from '@/lib/recent';
 import { readStored, subscribeStored } from '@/lib/storage';
 import { Ambient } from './Ambient';
@@ -42,8 +42,13 @@ export function AppShell({ displayName, isAdmin = false, children }: { displayNa
   const recent = useMemo(() => parseRecent(rawRecent), [rawRecent]);
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<ShellState>({ draft: '', draftId: 0, newId: 0 });
-  const onAsk = useCallback((q: string) => setState((s) => ({ ...s, draft: q, draftId: s.draftId + 1 })), []);
-  const onNew = useCallback(() => setState((s) => ({ draft: '', draftId: s.draftId + 1, newId: s.newId + 1 })), []);
+  /* The chat lives at '/'. From another page (Settings), the sidebar's actions go back to it;
+     the shell keeps its state across that navigation, so the chat opens with the draft. */
+  const router = useRouter();
+  const pathname = usePathname();
+  const toChat = useCallback(() => { if (pathname !== '/') router.push('/'); }, [pathname, router]);
+  const onAsk = useCallback((q: string) => { setState((s) => ({ ...s, draft: q, draftId: s.draftId + 1 })); toChat(); }, [toChat]);
+  const onNew = useCallback(() => { setState((s) => ({ draft: '', draftId: s.draftId + 1, newId: s.newId + 1 })); toChat(); }, [toChat]);
 
   /* Opens the drawer (mobile) and moves focus to the Reports heading in the sidebar. */
   const openReports = useCallback(() => {
