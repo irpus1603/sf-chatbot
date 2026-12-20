@@ -119,6 +119,7 @@ export function buildSystemPrompt(
       `${lookupEnabled ? ', records lists the lookup refs (q1..) to show as tables' : ''}; chart.ref says which run the chart uses (default r1).`,
     'Never write digits or figures yourself outside placeholders. Placeholders: {{total@r1:<agg>}}, {{value@r2:<agg>:<group>}}, {{share@r2:<agg>:<group>}}, {{period@r2}}' +
       `${lookupEnabled ? ', {{count@q1}}' : ''}.`,
+    'Format the text of final_answer in simple Markdown: short paragraphs, \'- \' bullet lists when naming several items, and **bold** around the key result placeholder. No tables (the app shows tables and charts itself). Placeholders still replace every number, also inside lists and bold.',
     'The @rN part picks the run; without it a placeholder means r1.',
     'Write periods only as {{period}} or {{period@rN}}. Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx.',
     'Never reuse a number from earlier turns of the conversation, even if it appears there: re-run the Report and use placeholders.',

@@ -785,6 +785,15 @@ describe('reply (direct replies to small talk)', () => {
   });
 });
 
+describe('buildSystemPrompt formatting', () => {
+  it('asks for simple Markdown in the answer text', () => {
+    const p = buildSystemPrompt('en', { skills: [], lookupEnabled: false });
+    expect(p).toMatch(/Markdown/);
+    expect(p).toMatch(/bullet/i);
+    expect(p).toMatch(/no tables/i);
+  });
+});
+
 describe('buildSystemPrompt', () => {
   const none = { skills: [], lookupEnabled: false };
   it('limits the digit rule to text outside placeholders', () => {

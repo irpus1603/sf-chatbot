@@ -259,6 +259,29 @@ describe('several sources and records', () => {
   });
 });
 
+describe('AskBox auto-grow', () => {
+  it('starts at one row and grows with content, then resets after send', async () => {
+    const user = userEvent.setup();
+    render(wrap(<AskBox busy={false} onAsk={vi.fn()} />));
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(box.getAttribute('rows')).toBe('1');
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 80 });
+    await user.type(box, 'hello');
+    expect(box.style.height).toBe('80px');
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 20 });
+    await user.keyboard('{Enter}');
+    expect(box.style.height).toBe('20px');
+  });
+  it('caps the height at about six lines', async () => {
+    const user = userEvent.setup();
+    render(wrap(<AskBox busy={false} onAsk={vi.fn()} />));
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: 900 });
+    await user.type(box, 'x');
+    expect(parseInt(box.style.height, 10)).toBeLessThanOrEqual(140);
+  });
+});
+
 describe('AskBox', () => {
   it('sends on Enter, trims, and clears', async () => {
     const onAsk = vi.fn();

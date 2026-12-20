@@ -8,6 +8,7 @@ import { askQuestion } from '@/lib/chatClient';
 import { loadChat, refreshChats } from '@/lib/chats';
 import { Link } from '@/i18n/navigation';
 import { useShell } from '@/components/shell/AppShell';
+import { RichText } from './RichText';
 import { AskBox } from './AskBox';
 import { ProgressSteps, type StepEvent } from './ProgressSteps';
 import type { ProviderId } from '@/lib/providers';
@@ -125,7 +126,7 @@ function Conversation({ folder, currency, chatId }: { folder: string; currency: 
             {turn.asOf && <p className="c-asof">{h('asOf', { time: when(turn.asOf) })}</p>}
             {turn.answer && <AnswerCard answer={turn.answer} model={turn.model} currency={currency} onAsk={ask} busy={busy} />}
             {turn.clarify && <ClarifyCard question={turn.clarify.question} choices={turn.clarify.choices} onAsk={ask} busy={busy} />}
-            {turn.reply && <div className="c-clarify"><p>{turn.reply}</p></div>}
+            {turn.reply && <div className="c-clarify"><RichText text={turn.reply} /></div>}
             {turn.error && <ErrorNotice code={turn.error.code} closest={turn.error.closest} folder={folder} onAsk={ask} busy={busy} />}
           </section>
         ))}

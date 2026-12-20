@@ -1,6 +1,7 @@
 'use client';
 
 import { useTranslations } from 'next-intl';
+import { RichText } from './RichText';
 
 /* The AI's clarifying question with its choices as buttons. A click sends the choice as the next
    question in the same chat; typing a reply in the box works too. */
@@ -10,7 +11,7 @@ export function ClarifyCard({ question, choices, onAsk, busy = false }: {
   const t = useTranslations('chat.clarify');
   return (
     <div className="c-clarify" role="group" aria-label={t('label')}>
-      <p className="c-clarify__q">{question}</p>
+      <div className="c-clarify__q"><RichText text={question} /></div>
       {choices.length > 0 && (
         <>
           <div className="c-chips">

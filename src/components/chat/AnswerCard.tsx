@@ -6,6 +6,7 @@ import type { Answer } from '@/server/answer/compose';
 import { ChartView, type ChartHandle } from './ChartView';
 import { ResultTable } from './ResultTable';
 import { RecordsTable } from './RecordsTable';
+import { RichText } from './RichText';
 import { SourceFooter } from './SourceFooter';
 import { FollowUpChips } from './FollowUpChips';
 import { PROVIDER_LABELS, type ProviderId } from '@/lib/providers';
@@ -49,7 +50,7 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
     <article className="c-card g-glass">
       <p className="c-card__caption">{answer.headline.label}</p>
       <h2 className="c-card__headline">{answer.headline.formatted}</h2>
-      <p className="c-card__text">{answer.text}</p>
+      <div className="c-card__text"><RichText text={answer.text} /></div>
 
       <div className="c-card__bar">
         {answer.chart && (

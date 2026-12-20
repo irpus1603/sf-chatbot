@@ -159,6 +159,7 @@ export const TOOL_DEFS: ToolDef[] = [
       '{{total@r1:<aggKey>}}, {{value@r1:<aggKey>:<groupValue>}} and {{share@r1:<aggKey>:<groupValue>}} (@rN picks the run, default r1), ' +
       'and {{count@q1}} for a lookup row count; the system fills in the figures. ' +
       'Write the period as {{period}} or {{period@rN}}, never as a date or year. Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx. ' +
+      'Format text in simple Markdown: short paragraphs, "- " bullets for several items, **bold** for the key result; no tables. '+
       'Set report_ids to ["NONE"] when no Report fits the question.',
     inputSchema: {
       type: 'object',
