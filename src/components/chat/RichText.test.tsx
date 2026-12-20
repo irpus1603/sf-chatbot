@@ -49,6 +49,22 @@ describe('RichText', () => {
     expect(container.querySelector('h1,h2,h3')).toBeNull();
     expect(container.querySelector('.c-rt__h')?.textContent).toBe('Summary');
   });
+  it('shows only the text of a blocked link', () => {
+    expect(render(<RichText text="[click](javascript:alert(1))" />).container.textContent).toBe('click');
+  });
+  it('links uppercase-scheme URLs', () => {
+    render(<RichText text="go HTTPS://example.com/a" />);
+    expect(screen.getByRole('link')).toBeTruthy();
+  });
+  it('keeps numbering across loose list items', () => {
+    const { container } = render(<RichText text={'1. a\n\n2. b\n\n3. c'} />);
+    expect([...container.querySelectorAll('ol')].map((o) => o.getAttribute('start'))).toEqual(['1', '2', '3']);
+  });
+  it('renders a long padded heading quickly', () => {
+    const t0 = performance.now();
+    render(<RichText text={'# Title' + ' '.repeat(1900) + 'x '} />);
+    expect(performance.now() - t0).toBeLessThan(50);
+  });
   it('renders HTML-looking input as text', () => {
     const { container } = render(<RichText text={'<img src=x onerror=alert(1)> <b>hi</b>'} />);
     expect(container.querySelector('img,b')).toBeNull();

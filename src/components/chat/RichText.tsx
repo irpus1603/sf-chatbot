@@ -16,7 +16,7 @@ const INLINE = new RegExp(
     '(?<![\\p{L}\\p{N}_])_(?=[^\\s_])([^_\\n]+?)(?<=[^\\s_])_(?![\\p{L}\\p{N}_])',
     '(https?:\\/\\/[^\\s<>"]+)',
   ].join('|'),
-  'u',
+  'ui',
 );
 
 const TRAILING = /[.,;:!?)\]'"]+$/;
@@ -38,7 +38,7 @@ function inline(text: string, keyPrefix: string, inLink = false): ReactNode[] {
     if (m[1] !== undefined) out.push(<code key={key}>{m[1]}</code>);
     else if (m[2] !== undefined) {
       if (!inLink && isSafe(m[3])) out.push(link(m[3], inline(m[2], key, true), key));
-      else out.push(m[0]);
+      else out.push(...inline(m[2], key, true));
     } else if (m[4] !== undefined) out.push(<strong key={key}>{inline(m[4], key, inLink)}</strong>);
     else if (m[5] !== undefined) out.push(<em key={key}>{inline(m[5], key, inLink)}</em>);
     else if (m[6] !== undefined) out.push(<em key={key}>{inline(m[6], key, inLink)}</em>);
@@ -55,7 +55,8 @@ function inline(text: string, keyPrefix: string, inLink = false): ReactNode[] {
 
 const BULLET = /^\s*(?:[-*•])\s+(.*)$/;
 const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
-const HEADING = /^\s*#{1,3}\s+(.*?)\s*#*\s*$/;
+const HEADING = /^\s*#{1,3}\s+(.*)$/;
+const headingText = (s: string) => s.trimEnd().replace(/#+$/, '').trimEnd();
 
 function lines(ls: string[], key: string): ReactNode[] {
   const out: ReactNode[] = [];
@@ -84,18 +85,19 @@ export function RichText({ text, className = 'c-rt' }: { text: string; className
       const isNum = NUMBERED.test(line);
       if (h) {
         flush();
-        nodes.push(<p key={`h${bi}-${i}`} className="c-rt__p c-rt__h">{inline(h[1], `h${bi}-${i}`)}</p>);
+        nodes.push(<p key={`h${bi}-${i}`} className="c-rt__p c-rt__h">{inline(headingText(h[1]), `h${bi}-${i}`)}</p>);
         i++;
       } else if (isBullet || isNum) {
         flush();
         const re = isBullet ? BULLET : NUMBERED;
+        const first = isNum ? Number(/\d+/.exec(line)![0]) : 1;
         const items: string[] = [];
         const start = i;
         while (i < ls.length && re.test(ls[i])) { items.push(re.exec(ls[i])![1]); i++; }
         const lis = items.map((it, k) => <li key={k}>{inline(it, `li${bi}-${start}-${k}`)}</li>);
         nodes.push(isBullet
           ? <ul key={`l${bi}-${start}`} className="c-rt__list">{lis}</ul>
-          : <ol key={`l${bi}-${start}`} className="c-rt__list">{lis}</ol>);
+          : <ol key={`l${bi}-${start}`} start={first} className="c-rt__list">{lis}</ol>);
       } else {
         para.push(line);
         i++;

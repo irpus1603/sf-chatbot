@@ -284,7 +284,7 @@
 .c-error p { margin: 0; }
 .c-error__label { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; }
 .c-clarify { display: flex; flex-direction: column; gap: 10px; }
-.c-clarify p { margin: 0; }
+.c-clarify p:not(.c-rt__p) { margin: 0; }
 .c-clarify__q { font-weight: 600; }
 .c-clarify__hint { font-size: 12px; opacity: 0.7; }
 .c-error__link { color: inherit; font-weight: 600; }
@@ -298,8 +298,8 @@
 .app-glass .c-ask__input:focus-visible { outline: none; }
 .c-ask:focus-within { outline: 3px solid var(--g-focus); outline-offset: 2px; }
 .c-ask__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; }
-.c-ask__row .g-btn { padding: 5px 14px; font-size: 13px; }
-.c-ask__hint { font-size: 11px; line-height: 1.3; color: var(--g-muted); opacity: 0.85; }
+.c-ask__row .g-btn { padding: 5px 14px; font-size: 13px; min-height: 32px; }
+.c-ask__hint { font-size: 11px; line-height: 1.3; color: var(--g-muted); }
 
 /* Formatted chat text: same size and colour as the surrounding text, only structure and emphasis. */
 .c-rt { font: inherit; color: inherit; overflow-wrap: anywhere; }
