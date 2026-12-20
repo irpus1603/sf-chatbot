@@ -29,7 +29,8 @@
     "about": "About {name}",
     "signedIn": "Signed in with Salesforce",
     "signOut": "Sign out",
-    "close": "Close menu"
+    "close": "Close menu",
+    "settings": "Settings"
   },
   "topbar": {
     "menu": "Open menu",
@@ -96,5 +97,40 @@
     "title": "Something went wrong",
     "lead": "This page could not be shown. Your Salesforce data was not changed.",
     "retry": "Try again"
+  },
+  "settings": {
+    "title": "AI model",
+    "intro": "Choose which AI model answers everyone's questions. Keys are stored encrypted on the server and are never shown again.",
+    "bannerSettings": "Active: {provider} · {model}",
+    "bannerEnv": "Using the server default from .env",
+    "bannerNone": "No model set",
+    "problemUnreadable": "{provider} is selected but its key could not be read (encryption key changed). Re-enter the key.",
+    "problemIncomplete": "{provider} is selected but is missing a model or key. Using the fallback.",
+    "loading": "Loading…",
+    "loadError": "Settings could not be loaded.",
+    "saveError": "Could not save. Check the values and try again.",
+    "model": "Model",
+    "apiKey": "API key",
+    "baseUrl": "Base URL",
+    "keyOptional": "API key (optional)",
+    "saved": "Saved •••• {last4}",
+    "savedNoKey": "Saved",
+    "replaceKey": "Replace",
+    "removeKey": "Remove",
+    "noKey": "No key saved",
+    "save": "Save",
+    "saving": "Saving…",
+    "test": "Test",
+    "testing": "Testing…",
+    "useForAll": "Use for everyone",
+    "active": "In use",
+    "testOk": "Connection works.",
+    "test_auth": "The provider rejected the key.",
+    "test_model": "The model name was not accepted.",
+    "test_timeout": "The provider did not answer in time.",
+    "test_no_tools": "This model does not support tool calls.",
+    "test_unreachable": "The provider could not be reached.",
+    "test_not_saved": "Save the settings first.",
+    "test_other": "The test failed."
   }
 }

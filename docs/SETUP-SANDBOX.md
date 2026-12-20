@@ -61,14 +61,26 @@ Send the developer: the Consumer Key, the sandbox login URL, the exact folder na
 | `DATA_DIR` | Where encrypted tokens and each user's `sf` home are stored, default `./.data`. Must be readable only by the app's OS user (see "Token storage" below) |
 | `SESSION_SECRET` | Random string, at least 32 characters: `openssl rand -base64 48` |
 | `TOKEN_ENC_KEY` | Base64 of exactly 32 random bytes: `openssl rand -base64 32` |
-| `LLM_PROVIDER` | `openai`, `anthropic` or `deepseek` |
-| `LLM_MODEL` | Model name for that provider |
-| `LLM_API_KEY` | API key for that provider |
+| `ADMIN_USERS` | Optional. Comma-separated Salesforce usernames or user ids (15 or 18 characters) of the people who may choose the AI model. Empty means nobody is admin |
+| `LLM_PROVIDER` | Optional fallback: `openai`, `anthropic`, `gemini`, `deepseek` or `custom` |
+| `LLM_MODEL` | Optional fallback: model name for that provider |
+| `LLM_API_KEY` | Optional fallback: API key for that provider |
+| `LLM_BASE_URL` | Optional, only for `custom`: base URL of an OpenAI-compatible API |
 | `CURRENCY` | `IDR` |
 
-Empty values fall back to the defaults where one exists. `SF_CLIENT_ID`, `SF_CALLBACK_URL`, `SESSION_SECRET`, `TOKEN_ENC_KEY`, `LLM_PROVIDER`, `LLM_MODEL` and `LLM_API_KEY` are required.
+Empty values fall back to the defaults where one exists. `SF_CLIENT_ID`, `SF_CALLBACK_URL`, `SESSION_SECRET`, and `TOKEN_ENC_KEY` are required. The `LLM_*` variables are optional: an admin can choose the model in the app (see "Choose the AI model (admin)"), and `.env` is the fallback when none is chosen there.
 
 3. The Salesforce CLI (`sf`) must be installed and on the PATH of the server process (or set `SF_BIN`). It is used only to run Reports for the signed-in user.
+
+## Choose the AI model (admin)
+
+Admins pick the model that answers everyone's questions on the Settings page (`/settings`, the Settings link in the sidebar).
+
+- **Who is admin:** the users listed in `ADMIN_USERS` (usernames or user ids). Everyone else does not see the link, and the page and its API return not found or forbidden.
+- **After being added by username:** sign out and sign in once, so the app learns your username.
+- **Set it up:** on a provider's card enter the model and the API key, then Save, then Test, then Use for everyone. For Custom (any OpenAI-compatible API) also enter the Base URL; its key is optional.
+- **Where keys live:** encrypted in `DATA_DIR/settings`, never shown again after saving (only the last four characters). Replace or Remove a key on its card.
+- **Rotating `TOKEN_ENC_KEY`:** saved keys can no longer be read. The page then shows a warning and chat uses the `.env` fallback. Enter the keys again.
 
 ## F. Choosing the LLM provider, and the DeepSeek check
 

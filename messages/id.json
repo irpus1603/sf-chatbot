@@ -29,7 +29,8 @@
     "about": "Tentang {name}",
     "signedIn": "Masuk dengan Salesforce",
     "signOut": "Keluar",
-    "close": "Tutup menu"
+    "close": "Tutup menu",
+    "settings": "Pengaturan"
   },
   "topbar": {
     "menu": "Buka menu",
@@ -96,5 +97,40 @@
     "title": "Terjadi kesalahan",
     "lead": "Halaman ini tidak dapat ditampilkan. Data Salesforce Anda tidak berubah.",
     "retry": "Coba lagi"
+  },
+  "settings": {
+    "title": "Model AI",
+    "intro": "Pilih model AI yang menjawab pertanyaan semua pengguna. Kunci disimpan terenkripsi di server dan tidak pernah ditampilkan lagi.",
+    "bannerSettings": "Aktif: {provider} · {model}",
+    "bannerEnv": "Memakai bawaan server dari .env",
+    "bannerNone": "Belum ada model yang diatur",
+    "problemUnreadable": "{provider} dipilih tetapi kuncinya tidak dapat dibaca (kunci enkripsi berubah). Masukkan kunci kembali.",
+    "problemIncomplete": "{provider} dipilih tetapi model atau kuncinya belum lengkap. Memakai cadangan.",
+    "loading": "Memuat…",
+    "loadError": "Pengaturan tidak dapat dimuat.",
+    "saveError": "Tidak dapat menyimpan. Periksa isian lalu coba lagi.",
+    "model": "Model",
+    "apiKey": "Kunci API",
+    "baseUrl": "URL dasar",
+    "keyOptional": "Kunci API (opsional)",
+    "saved": "Tersimpan •••• {last4}",
+    "savedNoKey": "Tersimpan",
+    "replaceKey": "Ganti",
+    "removeKey": "Hapus",
+    "noKey": "Belum ada kunci tersimpan",
+    "save": "Simpan",
+    "saving": "Menyimpan…",
+    "test": "Uji",
+    "testing": "Menguji…",
+    "useForAll": "Pakai untuk semua",
+    "active": "Sedang dipakai",
+    "testOk": "Koneksi berhasil.",
+    "test_auth": "Penyedia menolak kunci.",
+    "test_model": "Nama model tidak diterima.",
+    "test_timeout": "Penyedia tidak menjawab tepat waktu.",
+    "test_no_tools": "Model ini tidak mendukung pemanggilan alat.",
+    "test_unreachable": "Penyedia tidak dapat dihubungi.",
+    "test_not_saved": "Simpan pengaturan terlebih dahulu.",
+    "test_other": "Pengujian gagal."
   }
 }
