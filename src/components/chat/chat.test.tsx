@@ -136,7 +136,7 @@ describe('model label and LLM_NOT_CONFIGURED', () => {
     render(wrap(<AnswerCard answer={answer()} model={{ provider: 'gemini', model: 'm1' }} currency="IDR" onAsk={vi.fn()} />, 'id'));
     expect(screen.getByText('Dijawab oleh Gemini · m1')).toBeTruthy();
     cleanup();
-    const names = { openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek', custom: 'Custom' } as const;
+    const names = { openai: 'OpenAI', anthropic: 'Claude', gemini: 'Gemini', deepseek: 'DeepSeek', sahabat: 'Sahabat', custom: 'Custom' } as const;
     for (const [provider, label] of Object.entries(names) as [keyof typeof names, string][]) {
       render(wrap(<AnswerCard answer={answer()} model={{ provider, model: 'x' }} currency="IDR" onAsk={vi.fn()} />));
       expect(screen.getByText(`Answered by ${label} · x`)).toBeTruthy();

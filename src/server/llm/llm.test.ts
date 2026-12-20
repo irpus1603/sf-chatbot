@@ -65,6 +65,12 @@ describe('OpenAI adapter', () => {
     expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 0 }]);
   });
 
+  it('sahabat uses the self-hosted Sahabat baseURL', () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    getProvider(cfg('sahabat'), { openai: fakeOpenAi({}, rec) });
+    expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 2, baseURL: 'https://sahabat.signalhub.id/v1' }]);
+  });
+
   it('deepseek uses the DeepSeek baseURL', () => {
     const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
     getProvider(cfg('deepseek'), { openai: fakeOpenAi({}, rec) });

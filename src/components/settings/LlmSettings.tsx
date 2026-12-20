@@ -10,7 +10,7 @@ const TEST_REASONS = ['auth', 'model', 'timeout', 'no_tools', 'unreachable', 'no
 type PutBody = { provider: ProviderId; model?: string; baseUrl?: string; apiKey?: string; clearKey?: boolean; makeActive?: boolean };
 
 const PLACEHOLDERS: Record<ProviderId, string> = {
-  openai: 'gpt-4.1', anthropic: 'claude-sonnet-5-5', gemini: 'gemini-2.5-pro', deepseek: 'deepseek-chat', custom: 'your-model',
+  openai: 'gpt-4.1', anthropic: 'claude-sonnet-5-5', gemini: 'gemini-2.5-pro', deepseek: 'deepseek-chat', sahabat: 'sahabat-llm', custom: 'your-model',
 };
 const JSON_HEADERS = { 'content-type': 'application/json' };
 

@@ -11,6 +11,8 @@ export { PROVIDER_IDS, isCompleteSelection } from '@/lib/providers';
 export type { LlmSelection } from '@/lib/providers';
 
 const DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
+// Self-hosted Sahabat endpoint (OpenAI-compatible, served model alias `sahabat-llm`), the one the cpaas portal uses.
+const SAHABAT_BASE_URL = 'https://sahabat.signalhub.id/v1';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
 
 export function getProvider(sel: LlmSelection, deps: { openai?: new (opts: any) => any; anthropic?: new (opts: any) => any; maxRetries?: number } = {}): LlmProvider {
@@ -23,6 +25,7 @@ export function getProvider(sel: LlmSelection, deps: { openai?: new (opts: any) 
   let opts: Record<string, unknown> = base;
   if (sel.provider === 'deepseek') opts = { ...base, baseURL: DEEPSEEK_BASE_URL };
   else if (sel.provider === 'gemini') opts = { ...base, baseURL: GEMINI_BASE_URL };
+  else if (sel.provider === 'sahabat') opts = { ...base, baseURL: SAHABAT_BASE_URL };
   else if (sel.provider === 'custom') opts = { ...base, apiKey: sel.apiKey || 'none', baseURL: sel.baseUrl };
   return createOpenAiCompatProvider(new Ctor(opts), sel.model);
 }

@@ -62,7 +62,7 @@ Send the developer: the Consumer Key, the sandbox login URL, the exact folder na
 | `SESSION_SECRET` | Random string, at least 32 characters: `openssl rand -base64 48` |
 | `TOKEN_ENC_KEY` | Base64 of exactly 32 random bytes: `openssl rand -base64 32` |
 | `ADMIN_USERS` | Optional. Comma-separated Salesforce usernames or user ids (15 or 18 characters) of the people who may choose the AI model. Empty means nobody is admin |
-| `LLM_PROVIDER` | Optional fallback: `openai`, `anthropic`, `gemini`, `deepseek` or `custom` |
+| `LLM_PROVIDER` | Optional fallback: `openai`, `anthropic`, `gemini`, `deepseek`, `sahabat` or `custom` |
 | `LLM_MODEL` | Optional fallback: model name for that provider |
 | `LLM_API_KEY` | Optional fallback: API key for that provider |
 | `LLM_BASE_URL` | Optional, only for `custom`: base URL of an OpenAI-compatible API |
@@ -96,6 +96,8 @@ Before choosing DeepSeek, either by setting `LLM_PROVIDER=deepseek` in `.env` or
 Without that sign-off use `openai` or `anthropic`.
 
 The same rule and the same data-residency check apply to Gemini and to any Custom endpoint, whether chosen in `.env` or in Settings. Any admin can pick these providers in Settings, and the requests can carry report labels that include customer names. For a Custom endpoint, the base URL usually needs the `/v1` path (for example `https://host/v1`), because the SDK appends `/chat/completions` to it.
+
+**Sahabat** is the company's self-hosted model endpoint (`https://sahabat.signalhub.id/v1`, OpenAI-compatible, on the same server as the chatbot), the one the cpaas portal uses. Requests stay on company infrastructure. In Settings, choose Sahabat, set the model to `sahabat-llm`, and paste an API key for the endpoint (one of its `API_KEYS`; the same kind of key the portal uses). Then Save, Test, Use for everyone. In `.env`: `LLM_PROVIDER=sahabat`, `LLM_MODEL=sahabat-llm`, `LLM_API_KEY=<key>`. It is a 9B model: check its answers with the eval below before relying on it.
 
 ## G. Start the app
 
