@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import type { Answer } from '@/server/answer/compose';
 import { ChartView, type ChartHandle } from './ChartView';
 import { ResultTable } from './ResultTable';
+import { RecordsTable } from './RecordsTable';
 import { SourceFooter } from './SourceFooter';
 import { FollowUpChips } from './FollowUpChips';
 import { PROVIDER_LABELS, type ProviderId } from '@/lib/providers';
@@ -68,7 +69,9 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
         ? <ChartView chart={answer.chart} currency={currency} onReady={onReady} />
         : <ResultTable table={answer.table} label={t('tableLabel')} />}
 
-      <SourceFooter source={answer.sources[0]} />
+      {answer.records.map((r) => <RecordsTable key={r.ref} records={r} />)}
+
+      <SourceFooter sources={answer.sources} />
       {model && <p className="c-card__note c-card__model">{t('answeredBy', { provider: PROVIDER_LABELS[model.provider], model: model.model })}</p>}
       <FollowUpChips items={answer.followUps} onAsk={onAsk} disabled={busy} onShowTable={showChart ? () => setView('table') : undefined} />
     </article>

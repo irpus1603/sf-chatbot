@@ -6,24 +6,45 @@ import { periodLabel } from '@/lib/format';
 
 export type StepEvent = Extract<ChatEvent, { type: 'step' }>;
 
+// "Custom_Thing__c" -> "Custom Thing"
+const pretty = (api: string) => api.replace(/__c$/, '').replace(/_+/g, ' ').trim() || api;
+
 /* state: busy while the stream is open, done after an answer, failed after an error.
-   source: the answer's report and effective period (the last run), shown once done. */
-export function ProgressSteps({ steps, state, locale, source }: {
+   sources: the answer's Reports and effective periods, one per run in order, shown once done.
+   'thinking' steps are heartbeats: they add no line. */
+export function ProgressSteps({ steps, state, locale, sources }: {
   steps: StepEvent[]; state: 'busy' | 'done' | 'failed'; locale: 'en' | 'id';
-  source?: { reportName: string; period: string };
+  sources?: { reportName: string; period: string }[];
 }) {
   const t = useTranslations('chat.steps');
-  const running = steps.findLast((s) => s.step === 'running');
   if (steps.length === 0) return null;
-  const report = (state === 'done' ? source?.reportName : undefined) ?? running?.reportName ?? '';
-  const period = periodLabel(source?.period ?? '', locale);
-  const done = (text: React.ReactNode) => <li className="c-step is-done"><span aria-hidden="true">✓</span> {text}</li>;
-  const busy = (text: React.ReactNode) => <li className="c-step"><span className="c-spin" aria-hidden="true" /> {text}</li>;
+  const work = steps.filter((s) => s.step === 'running' || s.step === 'lookup');
+  const runCount = work.filter((s) => s.step === 'running').length;
+  // Periods are only known when every run produced a source; otherwise show the step's own name.
+  const matched = state === 'done' && sources && sources.length === runCount ? sources : undefined;
+  const done = (key: string, text: React.ReactNode) => <li key={key} className="c-step is-done"><span aria-hidden="true">✓</span> {text}</li>;
+  const busy = (key: string, text: React.ReactNode) => <li key={key} className="c-step"><span className="c-spin" aria-hidden="true" /> {text}</li>;
+  const plain = (key: string, text: React.ReactNode) => <li key={key} className="c-step">{text}</li>;
+  let run = 0;
+  const lines = work.map((s, i) => {
+    const last = i === work.length - 1;
+    if (s.step === 'lookup') {
+      const object = pretty(s.object);
+      return last && state === 'busy' ? busy(`w${i}`, t('lookup', { object }))
+        : last && state === 'failed' ? plain(`w${i}`, t('lookup', { object })) : done(`w${i}`, t('looked', { object }));
+    }
+    const src = matched?.[run++];
+    const report = src?.reportName ?? s.reportName ?? '';
+    if (last && state === 'busy') return busy(`w${i}`, t('running', { report }));
+    if (last && state === 'failed') return plain(`w${i}`, t('running', { report }));
+    return done(`w${i}`, src
+      ? t.rich('ran', { report, period: periodLabel(src.period, locale), b: (c) => <b>{c}</b> })
+      : t.rich('ranNoPeriod', { report, b: (c) => <b>{c}</b> }));
+  });
   return (
     <ul className="c-steps" role="status" aria-live="polite">
-      {running ? done(t('found')) : state === 'busy' ? busy(t('finding')) : null}
-      {running && state === 'busy' && busy(t('running', { report }))}
-      {running && state === 'done' && done(t.rich('ran', { report, period, b: (c) => <b>{c}</b> }))}
+      {runCount > 0 || work.length > 0 ? done('found', t('found')) : state === 'busy' ? busy('finding', t('finding')) : null}
+      {lines}
     </ul>
   );
 }

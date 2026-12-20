@@ -54,7 +54,10 @@
       "finding": "Mencari laporan yang tepat…",
       "found": "Laporan ditemukan",
       "running": "Menjalankan {report}…",
-      "ran": "Dijalankan: <b>{report}</b> · {period}"
+      "ran": "Dijalankan: <b>{report}</b> · {period}",
+      "lookup": "Mencari data {object}…",
+      "looked": "Data {object} dicari",
+      "ranNoPeriod": "Dijalankan: <b>{report}</b>"
     },
     "answer": {
       "viewChart": "Grafik",
@@ -70,6 +73,10 @@
       "answeredBy": "Dijawab oleh {provider} · {model}",
       "showTable": "Tampilkan sebagai tabel",
       "pngFailed": "Gambar grafik tidak dapat dibuat. Coba lagi, atau unduh CSV."
+    },
+    "records": {
+      "yes": "Ya",
+      "no": "Tidak"
     },
     "source": {
       "report": "Buka laporan di Salesforce",

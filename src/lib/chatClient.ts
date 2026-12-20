@@ -18,6 +18,17 @@ async function codeOf(res: Response): Promise<ErrorCode> {
   return typeof code === 'string' && CODES.has(code) ? (code as ErrorCode) : 'LLM_ERROR';
 }
 
+// Known event shapes only; anything else (a newer server's event) is ignored.
+function isKnownEvent(e: unknown): e is ChatEvent {
+  if (typeof e !== 'object' || e === null) return false;
+  const o = e as Record<string, unknown>;
+  if (o.type === 'answer') return typeof o.answer === 'object' && o.answer !== null;
+  if (o.type === 'error') return typeof o.code === 'string';
+  if (o.type !== 'step') return false;
+  if (o.step === 'lookup') return typeof o.object === 'string';
+  return o.step === 'finding' || o.step === 'running' || o.step === 'thinking';
+}
+
 /* Sends one question and reads the NDJSON stream, one ChatEvent per line. A 401 means the
    session is gone. Other failures use the body's error code when it is a known one, so the UI
    never shows server text. */
@@ -44,7 +55,9 @@ export async function askQuestion(
 
   const emit = (line: string) => {
     if (!line.trim()) return;
-    try { onEvent(JSON.parse(line) as ChatEvent); } catch { /* skip a malformed line */ }
+    let e: unknown;
+    try { e = JSON.parse(line); } catch { return; /* skip a malformed line */ }
+    if (isKnownEvent(e)) onEvent(e);
   };
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

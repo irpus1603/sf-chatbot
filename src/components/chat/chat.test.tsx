@@ -187,16 +187,74 @@ describe('ErrorNotice', () => {
 
 describe('ProgressSteps', () => {
   it('shows Found report and, when done, the report and period of the answer', () => {
-    render(wrap(<ProgressSteps state="done" locale="en" source={{ reportName: 'Revenue per Service', period: 'THIS_YEAR' }}
+    render(wrap(<ProgressSteps state="done" locale="en" sources={[{ reportName: 'Revenue per Service', period: 'THIS_YEAR' }]}
       steps={[{ type: 'step', step: 'finding' }, { type: 'step', step: 'running', reportName: 'Earlier Report' }]} />));
     expect(screen.getByText(/Found report/)).toBeTruthy();
     expect(screen.getByRole('status').textContent).toContain('Ran Revenue per Service · this year');
     expect(screen.getByRole('status').textContent).not.toContain('Earlier Report');
   });
   it('an invalid custom period does not crash the render', () => {
-    render(wrap(<ProgressSteps state="done" locale="en" source={{ reportName: 'R', period: '2025-13-01..2025-13-31' }}
+    render(wrap(<ProgressSteps state="done" locale="en" sources={[{ reportName: 'R', period: '2025-13-01..2025-13-31' }]}
       steps={[{ type: 'step', step: 'running', reportName: 'R' }]} />));
     expect(screen.getByRole('status').textContent).toContain('Ran R ·');
+  });
+});
+
+describe('several sources and records', () => {
+  const src = (reportName: string, period: string, id: string) => ({ reportId: id, reportName, url: `https://example.my.salesforce.com/lightning/r/Report/${id}/view`, period, filters: [], fetchedAt: '2026-12-19T10:00:00Z' });
+
+  it('the footer lists every Report with its period, the same Report twice with both periods', () => {
+    const a = answer({ sources: [src('Revenue per Service', 'THIS_YEAR', '00O1'), src('Revenue per Service', 'LAST_YEAR', '00O1'), src('Pipeline', 'THIS_QUARTER', '00O2')] });
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.getAllByRole('link', { name: /Open report in Salesforce/ })).toHaveLength(3);
+    const text = document.querySelector('footer')!.textContent!;
+    expect(text).toContain('this year');
+    expect(text).toContain('last year');
+    expect(text).toContain('Pipeline');
+  });
+
+  it('renders record tables with their titles, booleans localized, null as a dash', () => {
+    const records = [{ ref: 'r1', title: 'Open Opportunities', columns: ['Name', 'Won', 'Amount'], rows: [['Deal A', 'true', 1500], ['Deal B', 'false', null]] }];
+    render(wrap(<AnswerCard answer={answer({ records })} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.getByText('Open Opportunities')).toBeTruthy();
+    const region = screen.getByRole('region', { name: 'Open Opportunities' });
+    expect(region.textContent).toContain('Yes');
+    expect(region.textContent).toContain('No');
+    expect(region.textContent).toContain('—');
+    cleanup();
+    render(wrap(<AnswerCard answer={answer({ records })} currency="IDR" onAsk={vi.fn()} />, 'id'));
+    const idRegion = screen.getByRole('region', { name: 'Open Opportunities' });
+    expect(idRegion.textContent).toContain('Ya');
+    expect(idRegion.textContent).toContain('Tidak');
+  });
+
+  it('progress shows a line per run and lookup, and thinking adds none', () => {
+    const steps = [
+      { type: 'step', step: 'finding' }, { type: 'step', step: 'running', reportName: 'Revenue per Service' },
+      { type: 'step', step: 'thinking' }, { type: 'step', step: 'lookup', object: 'Opportunity' },
+      { type: 'step', step: 'running', reportName: 'Pipeline' }, { type: 'step', step: 'thinking' },
+    ] as const;
+    render(wrap(<ProgressSteps state="busy" locale="en" steps={[...steps]} />));
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toHaveLength(4);
+    expect(items.join('|')).toContain('Revenue per Service');
+    expect(items.join('|')).toContain('Looked up Opportunity');
+    expect(items[3]).toContain('Running Pipeline');
+    cleanup();
+    render(wrap(<ProgressSteps state="busy" locale="en" steps={[{ type: 'step', step: 'lookup', object: 'Custom_Thing__c' }]} />));
+    expect(screen.getByRole('status').textContent).toContain('Looking up Custom Thing…');
+    cleanup();
+    render(wrap(<ProgressSteps state="busy" locale="en" steps={[{ type: 'step', step: 'finding' }, { type: 'step', step: 'thinking' }]} />));
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('done progress shows each run with its own period', () => {
+    render(wrap(<ProgressSteps state="done" locale="en"
+      sources={[{ reportName: 'Revenue per Service', period: 'THIS_YEAR' }, { reportName: 'Revenue per Service', period: 'LAST_YEAR' }]}
+      steps={[{ type: 'step', step: 'running', reportName: 'Revenue per Service' }, { type: 'step', step: 'running', reportName: 'Revenue per Service' }]} />));
+    const text = screen.getByRole('status').textContent!;
+    expect(text).toContain('this year');
+    expect(text).toContain('last year');
   });
 });
 

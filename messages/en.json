@@ -54,7 +54,10 @@
       "finding": "Finding the right report…",
       "found": "Found report",
       "running": "Running {report}…",
-      "ran": "Ran <b>{report}</b> · {period}"
+      "ran": "Ran <b>{report}</b> · {period}",
+      "lookup": "Looking up {object}…",
+      "looked": "Looked up {object}",
+      "ranNoPeriod": "Ran <b>{report}</b>"
     },
     "answer": {
       "viewChart": "Chart",
@@ -70,6 +73,10 @@
       "answeredBy": "Answered by {provider} · {model}",
       "showTable": "Show as table",
       "pngFailed": "The chart image could not be created. Try again, or download the CSV."
+    },
+    "records": {
+      "yes": "Yes",
+      "no": "No"
     },
     "source": {
       "report": "Open report in Salesforce",

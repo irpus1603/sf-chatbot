@@ -26,6 +26,19 @@ describe('askQuestion', () => {
     expect(url).toBe('/api/chat');
     expect(JSON.parse(init.body as string)).toEqual({ question: 'q', locale: 'en' });
   });
+  it('passes lookup and thinking steps and ignores unknown events', async () => {
+    const known = [
+      { type: 'step', step: 'running', reportName: 'R', ref: 'a' },
+      { type: 'step', step: 'lookup', object: 'Opportunity' },
+      { type: 'step', step: 'thinking' },
+    ];
+    const lines = [...known, { type: 'mystery' }, { type: 'step', step: 'future' }, { type: 'step', step: 'lookup' }, null, 5];
+    const text = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
+    const fetchFn = (async () => new Response(streamOf([text]))) as unknown as typeof fetch;
+    const got: ChatEvent[] = [];
+    await askQuestion('q', 'en', (e) => got.push(e), fetchFn);
+    expect(got).toEqual(known);
+  });
   it('maps a 401 to SESSION_EXPIRED', async () => {
     const fetchFn = (async () => new Response('{}', { status: 401 })) as unknown as typeof fetch;
     const got: ChatEvent[] = [];
