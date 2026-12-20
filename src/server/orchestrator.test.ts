@@ -4,6 +4,7 @@ import type { LlmProvider, LlmTurn } from '@/server/llm';
 import type { ToolOutput } from '@/server/tools/tools';
 import type { GroupedResult, ReportInfo, UserCtx } from '@/server/types';
 vi.mock('@/server/catalog/store', () => ({ readCatalog: vi.fn(async () => ({ version: 1, reports: {}, skills: {}, records: { objects: {} } })) }));
+import { readCatalog } from '@/server/catalog/store';
 import { answerQuestion, buildSystemPrompt, type ChatEvent } from './orchestrator';
 
 const AMT = 's!CDF1';
@@ -252,6 +253,28 @@ describe('answerQuestion', () => {
   });
 });
 
+describe('answerQuestion catalog wiring', () => {
+  it('offers skill and lookup tools and lists only enabled skills in the prompt', async () => {
+    const sk = (name: string, enabled: boolean) => ({ name, whenToUse: 'w', reportIds: [], instructions: 'i', enabled, updatedAt: 0, updatedBy: 'x' });
+    vi.mocked(readCatalog).mockResolvedValueOnce({
+      version: 1, reports: {}, records: { objects: { Opportunity: { fields: ['Name'] } } },
+      skills: { a: sk('EnabledSkillName', true), b: sk('DisabledSkillName', false) },
+    });
+    const h = harness([turn(tc('final_answer', final({ report_id: 'NONE' })))]);
+    await h.run();
+    const [msgs, tools] = vi.mocked(h.llm.complete).mock.calls[0] as unknown as [{ role: string; content?: string }[], { name: string }[]];
+    expect(msgs[0].content).toContain('EnabledSkillName');
+    expect(msgs[0].content).not.toContain('DisabledSkillName');
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['list_skills', 'get_skill', 'lookup_records']));
+  });
+  it('logs the event name only when the catalog cannot be read', async () => {
+    vi.mocked(readCatalog).mockRejectedValueOnce(new Error('secret-path'));
+    const h = harness([turn(tc('final_answer', final({ report_id: 'NONE' })))]);
+    await h.run();
+    expect(h.lines).toContain(JSON.stringify({ event: 'catalog_read_failed' }));
+  });
+});
+
 describe('buildSystemPrompt', () => {
   const none = { skills: [], lookupEnabled: false };
   it('limits the digit rule to text outside placeholders', () => {
@@ -284,6 +307,7 @@ describe('buildSystemPrompt', () => {
     const skills = Array.from({ length: 31 }, (_, i) => ({ slug: `s${i}`, name: `Skill${i}`, whenToUse: 'x' }));
     const p = buildSystemPrompt('en', { skills, lookupEnabled: false });
     expect(p).not.toContain('Skill0 ');
-    expect(p).toContain('call list_skills');
+    expect(p).toContain('There are many skills: call list_skills to see them.');
+    expect(p).not.toContain('Skill1:');
   });
 });
