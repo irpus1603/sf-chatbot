@@ -50,6 +50,27 @@ const withRecords = (n: number, tools: string[]): Observed => ({
   runs: [], tools, last: { type: 'answer', answer: { sources: [], records: Array.from({ length: n }, () => ({})) } as never },
 });
 
+describe('scoreCase with clarify and analysis comparisons', () => {
+  it('expectNoMatch also passes on a not_available clarify with no run', () => {
+    const nm: EvalCase = { question: 'q', locale: 'en', expectNoMatch: true };
+    const cl = (reason: string): Observed => ({ runs: [], last: { type: 'clarify', reason, question: 'x', choices: [] } as never });
+    expect(scoreCase(nm, cl('not_available')).pass).toBe(true);
+    expect(scoreCase(nm, cl('ambiguous')).pass).toBe(false);
+    expect(scoreCase(nm, { ...cl('not_available'), runs: [{ reportId: RID }] }).pass).toBe(false);
+  });
+  it('expectReport passes when the expected period is among the runs of that Report (comparison for analysis)', () => {
+    const two: Observed = {
+      runs: [{ reportId: RID, literal: 'THIS_FISCAL_QUARTER' }, { reportId: RID, literal: 'LAST_FISCAL_QUARTER' }],
+      last: { type: 'answer', answer: { sources: [
+        { reportId: RID, reportName: 'Revenue per Service' }, { reportId: RID, reportName: 'Revenue per Service' },
+      ], records: [] } as never },
+    };
+    expect(scoreCase({ ...c, expectLiteral: 'LAST_FISCAL_QUARTER' }, two).pass).toBe(true);
+    expect(scoreCase({ ...c, expectLiteral: 'THIS_FISCAL_QUARTER' }, two).pass).toBe(true);
+    expect(scoreCase({ ...c, expectLiteral: 'THIS_FISCAL_YEAR' }, two)).toMatchObject({ pass: false, reason: 'wrong date literal' });
+  });
+});
+
 describe('scoreCase v2 cases', () => {
   const cmp: EvalCase = { question: 'q', locale: 'en', expectReports: ['Revenue per Service', 'Revenue by Product'], expectLiteral: 'THIS_FISCAL_YEAR' };
   it('comparison needs every Report and the literal on every run', () => {

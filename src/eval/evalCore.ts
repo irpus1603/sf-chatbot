@@ -50,6 +50,8 @@ export function scoreCase(c: EvalCase, o: Observed): Score {
   if (c.expectNoMatch) {
     if (o.runs.length > 0) return { pass: false, reason: 'ran a report but none should match' };
     if (o.last?.type === 'error' && o.last.code === 'NO_MATCH') return { pass: true, reason: 'NO_MATCH' };
+    // Since clarifying questions, "this isn't in the Reports" is told to the user as a not_available clarify.
+    if (o.last?.type === 'clarify' && o.last.reason === 'not_available') return { pass: true, reason: 'not_available' };
     return { pass: false, reason: `expected NO_MATCH, got ${o.last?.type === 'error' ? o.last.code : o.last?.type ?? 'nothing'}` };
   }
   if (o.last?.type !== 'answer') {
@@ -63,7 +65,10 @@ export function scoreCase(c: EvalCase, o: Observed): Score {
   }
   if (c.expectReport) {
     if (ch.reportName !== c.expectReport) return { pass: false, reason: 'wrong report' };
-    if (c.expectLiteral && ch.literal !== c.expectLiteral) return { pass: false, reason: 'wrong date literal' };
+    // The analysis may run the same Report for a second period to compare: the asked period must be one of its runs.
+    const ids = o.last.answer.sources.filter((x) => x.reportName === c.expectReport).map((x) => x.reportId.slice(0, 15));
+    const lits = o.runs.filter((r) => ids.includes(r.reportId.slice(0, 15))).map((r) => r.literal);
+    if (c.expectLiteral && !lits.includes(c.expectLiteral)) return { pass: false, reason: 'wrong date literal' };
   }
   if (c.expectSkill && !o.tools?.includes('get_skill')) return { pass: false, reason: 'skill not used' };
   if (c.expectLookup) {
