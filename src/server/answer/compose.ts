@@ -114,7 +114,8 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
   const chartRunFound = findRun(chartRef);
   const chartRun = chartRunFound ?? runs[0];
   const { result, info } = chartRun;
-  const headRun = findRun(input.headline_ref) ?? runs[0];
+  const headRunFound = findRun(input.headline_ref);
+  const headRun = headRunFound ?? runs[0];
   const aggByKey = new Map(info.aggregates.map((a) => [a.key, a]));
   // Matrix: group_level indexes the down groupings only; across values are not expanded.
   const down = info.groupings.filter((g) => g.axis === 'down').sort((a, b) => a.level - b.level);
@@ -182,7 +183,7 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
   };
 
   // ---- text: fill placeholders, then number-leak check ----
-  let unknown = false;
+  let unknown = !headRunFound;
   const rawText = input.text.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '');
   const numFmt = new Intl.NumberFormat(locale === 'id' ? 'id-ID' : 'en-US', { maximumFractionDigits: 1 });
   // The chart run reads at the chart's level; other runs at their deepest level.
@@ -220,11 +221,12 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
   if (/\{\{|\}\}/.test(filled)) unknown = true;
   const groupValues = new Set<string>();
   for (const run of runs) for (const r of [...run.result.rows, ...run.result.subtotals]) for (const gr of r.groups) if (gr.value.trim()) groupValues.add(gr.value);
-  // Record titles and text values (names) may be quoted in text; letters only, like group labels.
+  // Only the object label and the Name column may be quoted in text; other cells (descriptions, datetimes) never excuse digits.
   const recordTexts = new Set<string>();
   for (const l of lookups) {
     recordTexts.add(l.result.objectLabel);
-    for (const row of l.result.rows) for (const c of row) if (typeof c === 'string' && c.trim()) recordTexts.add(c);
+    const nameCol = l.result.columns.findIndex((c) => c.field === 'Name');
+    if (nameCol >= 0) for (const row of l.result.rows) { const c = row[nameCol]; if (typeof c === 'string' && c.trim()) recordTexts.add(c); }
   }
   const names = runs.flatMap((r) => [r.info.name, r.result.reportName]).filter((s) => s.trim() !== '').map(escapeRe);
   // Group values are Salesforce labels ("5G", "Tier 1"); only ones with a letter, whole-token, so a label "9" cannot excuse a stray 9.

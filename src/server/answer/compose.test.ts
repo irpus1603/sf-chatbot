@@ -420,6 +420,35 @@ describe('multi-report composition', () => {
     expect(go({ text: 'About 3 deals.' }).notes).toContain('text_fallback');
     expect(go({ text: 'Two million deals.' }).notes).toContain('text_fallback');
   });
+  it('only the Name column and object label excuse digits in text', () => {
+    const lk = {
+      ref: 'q1',
+      result: {
+        object: 'Project__c', objectLabel: 'Project',
+        columns: [{ field: 'Name', label: 'Name', type: 'string' }, { field: 'Description', label: 'Description', type: 'string' }],
+        rows: [['Project 7 Renewal', 'Renew by 2026-12-01 for 9 sites']], droppedFields: [], total: 1,
+      },
+    };
+    expect(go({ text: 'See Project 7 Renewal.' }, runs, [lk]).notes).not.toContain('text_fallback');
+    expect(go({ text: 'Note: Renew by 2026-12-01 for 9 sites.' }, runs, [lk]).notes).toContain('text_fallback');
+  });
+  it('unknown headline_ref falls back to text; unknown chart.ref gives chart_fallback and the first run table', () => {
+    expect(go({ headline_ref: 'r9' }).notes).toContain('text_fallback');
+    const a = go({ chart: { type: 'bar', group_level: 0, aggregates: [AMT], sort: 'desc', ref: 'r9' } });
+    expect(a.notes).toContain('chart_fallback');
+    expect(a.chart).toBeNull();
+    expect(a.table.columns).toEqual(['Segment', 'Amount']);
+  });
+  it('period@r2 and share@r2 read the second run', () => {
+    expect(go({ text: 'In {{period@r2}}.' }).text).toBe('In this year.');
+    expect(go({ text: '{{share@r2:s!AMT2:West}}' }).text).toBe('75%');
+  });
+  it("a second run's own group label excuses its digit, a stray digit does not", () => {
+    const r3 = { ...result2, rows: [{ groups: [{ field: 'REGION', label: 'Region', value: 'Zone 5' }], values: { 's!AMT2': 1e9 } }] };
+    const rs = [runs[0], { ref: 'r2', result: r3, info: info2 }];
+    expect(go({ text: 'Zone 5 leads.' }, rs).notes).not.toContain('text_fallback');
+    expect(go({ text: 'Zone 5 leads with 3 deals.' }, rs).notes).toContain('text_fallback');
+  });
   it('parseFinalAnswer enforces report_ids 1-3 and records <= 3', () => {
     const ok = { report_ids: ['R1'], text: 'x', headline_aggregate: AMT, chart: null };
     expect(parseFinalAnswer({ ...ok, records: ['q1'], headline_ref: 'r1' })).not.toBeNull();
