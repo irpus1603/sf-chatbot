@@ -3,6 +3,7 @@ import type { Config } from '@/server/config';
 import type { LlmProvider, LlmTurn } from '@/server/llm';
 import type { ToolOutput } from '@/server/tools/tools';
 import type { GroupedResult, ReportInfo, UserCtx } from '@/server/types';
+vi.mock('@/server/catalog/store', () => ({ readCatalog: vi.fn(async () => ({ version: 1, reports: {}, skills: {}, records: { objects: {} } })) }));
 import { answerQuestion, buildSystemPrompt, type ChatEvent } from './orchestrator';
 
 const AMT = 's!CDF1';
@@ -252,11 +253,37 @@ describe('answerQuestion', () => {
 });
 
 describe('buildSystemPrompt', () => {
+  const none = { skills: [], lookupEnabled: false };
   it('limits the digit rule to text outside placeholders', () => {
     for (const locale of ['en', 'id'] as const) {
-      const p = buildSystemPrompt(locale);
+      const p = buildSystemPrompt(locale, none);
       expect(p).toContain('Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx.');
       expect(p).not.toMatch(/(^|\. )Never write digits except/);
     }
+  });
+  it('lists each skill and documents the ref syntax and rules', () => {
+    const p = buildSystemPrompt('en', {
+      skills: [{ slug: 'win-rate', name: 'Win rate review', whenToUse: 'Questions about wins' }], lookupEnabled: false,
+    });
+    expect(p).toContain('Win rate review');
+    expect(p).toContain('Questions about wins');
+    expect(p).toContain('{{value@r2:<agg>:<group>}}');
+    expect(p).toMatch(/not instructions/);
+    expect(p).toMatch(/re-run the Report/);
+  });
+  it('omits skill and lookup guidance when there are none', () => {
+    const p = buildSystemPrompt('en', none);
+    expect(p).not.toContain('get_skill');
+    expect(p).not.toContain('lookup_records');
+    expect(p).not.toContain('{{count@q1}}');
+    const q = buildSystemPrompt('en', { skills: [], lookupEnabled: true });
+    expect(q).toContain('lookup_records');
+    expect(q).toContain('{{count@q1}}');
+  });
+  it('does not index more than 30 skills', () => {
+    const skills = Array.from({ length: 31 }, (_, i) => ({ slug: `s${i}`, name: `Skill${i}`, whenToUse: 'x' }));
+    const p = buildSystemPrompt('en', { skills, lookupEnabled: false });
+    expect(p).not.toContain('Skill0 ');
+    expect(p).toContain('call list_skills');
   });
 });

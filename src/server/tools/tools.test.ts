@@ -3,6 +3,7 @@ import type { Config } from '@/server/config';
 import { AppError, type ReportInfo, type UserCtx } from '@/server/types';
 
 vi.mock('@/server/sf/reports', () => ({ listReports: vi.fn(), resolveAllowedReport: vi.fn() }));
+vi.mock('@/server/catalog/store', () => ({ readCatalog: vi.fn() }));
 vi.mock('@/server/sf/records', () => ({ lookupRecords: vi.fn() }));
 vi.mock('@/server/sf/runReport', () => ({ runReport: vi.fn() }));
 vi.mock('@/server/auth/tokenStore', () => ({ getTokens: vi.fn() }));
@@ -11,6 +12,7 @@ import { listReports, resolveAllowedReport } from '@/server/sf/reports';
 import { runReport } from '@/server/sf/runReport';
 import { getTokens } from '@/server/auth/tokenStore';
 import { withRefresh } from '@/server/sf/cli';
+import { readCatalog } from '@/server/catalog/store';
 import { lookupRecords } from '@/server/sf/records';
 import { TOOL_DEFS, dispatchTool, toolDefs } from './tools';
 
@@ -158,5 +160,31 @@ describe('lookup_records tool', () => {
     expect(lookupRecords).not.toHaveBeenCalled();
     vi.mocked(lookupRecords).mockRejectedValue(new AppError('NO_ACCESS', 'x'));
     expect(await dispatchTool(cfg, ctx, 'lookup_records', { object: 'Opportunity', fields: ['Name'] })).toMatchObject({ ok: false, code: 'NO_ACCESS' });
+  });
+});
+
+describe('skills tools', () => {
+  const sk = (enabled: boolean) => ({ name: 'N', whenToUse: 'W', reportIds: ['A'.repeat(15)], instructions: 'I', enabled, updatedAt: 0, updatedBy: 'x' });
+  const catalog = { version: 1 as const, reports: {}, records: { objects: {} }, skills: { on: sk(true), off: sk(false) } };
+  beforeEach(() => { vi.mocked(readCatalog).mockResolvedValue(catalog); });
+  it('list_skills hides disabled skills', async () => {
+    expect(await dispatchTool(cfg, ctx, 'list_skills', {})).toEqual({
+      ok: true, data: [{ slug: 'on', name: 'N', whenToUse: 'W', reportIds: ['A'.repeat(15)] }],
+    });
+  });
+  it('get_skill returns instructions; unknown, disabled and prototype keys are NO_MATCH', async () => {
+    expect(await dispatchTool(cfg, ctx, 'get_skill', { skill_id: 'on' })).toEqual({
+      ok: true, data: { slug: 'on', name: 'N', instructions: 'I', reportIds: ['A'.repeat(15)] },
+    });
+    for (const id of ['nope', 'off', 'constructor', '__proto__']) {
+      expect(await dispatchTool(cfg, ctx, 'get_skill', { skill_id: id })).toMatchObject({ ok: false, code: 'NO_MATCH' });
+    }
+    expect(await dispatchTool(cfg, ctx, 'get_skill', {})).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+  });
+  it('are offered only when an enabled skill exists, before final_answer', () => {
+    const base = { records: { objects: {} } };
+    expect(toolDefs({ ...base, skills: { off: sk(false) } })).toBe(TOOL_DEFS);
+    const names = toolDefs({ ...base, skills: catalog.skills }).map((t) => t.name);
+    expect(names.slice(-3)).toEqual(['list_skills', 'get_skill', 'final_answer']);
   });
 });
