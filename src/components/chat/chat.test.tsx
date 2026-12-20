@@ -161,7 +161,7 @@ describe('model label and LLM_NOT_CONFIGURED', () => {
 });
 
 describe('ErrorNotice', () => {
-  const codes: ErrorCode[] = ['LLM_NOT_CONFIGURED', 'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'INVALID_TOOL_INPUT'];
+  const codes: ErrorCode[] = ['LLM_NOT_CONFIGURED', 'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'INVALID_TOOL_INPUT', 'CHAT_FULL'];
   for (const locale of ['en', 'id'] as const) {
     it.each(codes)(`renders a localized message for %s (${locale})`, (code) => {
       render(wrap(<ErrorNotice code={code} folder="Leadership" onAsk={vi.fn()} />, locale));

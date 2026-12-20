@@ -4,12 +4,12 @@ import type { ErrorCode } from '@/server/types';
 import type { ProviderId } from '@/lib/providers';
 
 /* What /api/chat streams: the orchestrator's events, with the model added to the answer. */
-export type ClientEvent = Exclude<ChatEvent, { type: 'answer' }> | (Extract<ChatEvent, { type: 'answer' }> & { model?: { provider: ProviderId; model: string } });
+export type ClientEvent = Exclude<ChatEvent, { type: 'answer' }> | { type: 'conversation'; id: string; title: string } | (Extract<ChatEvent, { type: 'answer' }> & { model?: { provider: ProviderId; model: string } });
 
 export { getRecent, pushRecent } from './recent';
 
 const CODES: ReadonlySet<string> = new Set<ErrorCode>([
-  'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'LLM_NOT_CONFIGURED', 'INVALID_TOOL_INPUT', 'AUTH_ERROR',
+  'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'LLM_NOT_CONFIGURED', 'INVALID_TOOL_INPUT', 'AUTH_ERROR', 'CHAT_FULL',
 ]);
 
 // A known error code from a JSON error body ({ code }), else LLM_ERROR. Only codes are read, never text.
@@ -19,9 +19,10 @@ async function codeOf(res: Response): Promise<ErrorCode> {
 }
 
 // Known event shapes only; anything else (a newer server's event) is ignored.
-function isKnownEvent(e: unknown): e is ChatEvent {
+function isKnownEvent(e: unknown): e is ClientEvent {
   if (typeof e !== 'object' || e === null) return false;
   const o = e as Record<string, unknown>;
+  if (o.type === 'conversation') return typeof o.id === 'string' && typeof o.title === 'string';
   if (o.type === 'answer') return typeof o.answer === 'object' && o.answer !== null;
   if (o.type === 'error') return typeof o.code === 'string';
   if (o.type !== 'step') return false;
@@ -36,14 +37,16 @@ export async function askQuestion(
   question: string,
   locale: 'en' | 'id',
   onEvent: (e: ClientEvent) => void,
-  fetchFn: typeof fetch = fetch,
+  opts: { conversationId?: string; fetchFn?: typeof fetch } | typeof fetch = {},
 ): Promise<void> {
+  const o = typeof opts === 'function' ? { fetchFn: opts } : opts;
+  const fetchFn = o.fetchFn ?? fetch;
   let res: Response;
   try {
     res = await fetchFn('/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ question, locale }),
+      body: JSON.stringify({ question, locale, ...(o.conversationId ? { conversationId: o.conversationId } : {}) }),
     });
   } catch {
     onEvent({ type: 'error', code: 'SF_UNAVAILABLE' });

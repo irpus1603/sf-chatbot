@@ -45,6 +45,7 @@ function Conversation({ folder, currency }: { folder: string; currency: string }
     const patch = (fn: (t: Turn) => Turn) => setTurns((ts) => ts.map((x) => (x.id === id ? fn(x) : x)));
     await askQuestion(question, locale, (e) => {
       if (e.type === 'step') patch((x) => ({ ...x, steps: [...x.steps, e] }));
+      else if (e.type === 'conversation') return; // wired to the chat list in a later task
       else if (e.type === 'answer') patch((x) => ({ ...x, answer: e.answer, model: e.model }));
       else patch((x) => ({ ...x, error: { code: e.code, closest: e.closest } }));
     });

@@ -25,6 +25,10 @@ vi.mock('@/server/llm', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/llm')>()),
   getProvider: () => ({ complete: async () => fake.turns.shift() ?? { text: null, toolCalls: [] } }),
 }));
+vi.mock('@/server/orchestrator', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/server/orchestrator')>();
+  return { ...orig, answerQuestion: vi.fn(orig.answerQuestion) };
+});
 vi.mock('@/server/log', () => ({ log: { info: vi.fn() } }));
 const settingsMock = vi.hoisted(() => ({ fail: false }));
 vi.mock('@/server/llm/settings', async (importOriginal) => {
@@ -42,6 +46,8 @@ import { clearReportCache } from '@/server/sf/reports';
 import { POST } from './route';
 import { log } from '@/server/log';
 import { updateProvider } from '@/server/llm/settings';
+import * as orchestrator from '@/server/orchestrator';
+import { appendTurn, createChat, getChat, listChats } from '@/server/history/store';
 
 const RID = summary.reportMetadata.id;
 const DENIED = '00OMS000000DluK2AS';
@@ -114,11 +120,11 @@ describe('POST /api/chat (in process)', () => {
     ];
     const { res, events } = await post();
     expect(res.headers.get('content-type')).toBe('application/x-ndjson');
-    expect(events.map((e) => e.type)).toEqual(['step', 'step', 'answer']);
-    expect(events[1]).toEqual({ type: 'step', step: 'running', reportName: 'Revenue per Detail Service', ref: 'r1' });
-    expect(events[2].answer.text).toBe('Total is 4B.');
-    expect(events[2].answer.sources[0].reportId).toBe(RID);
-    expect(events[2].answer.followUps[0].question).toMatch(/^Show Revenue per Detail Service for /);
+    expect(events.map((e) => e.type)).toEqual(['conversation', 'step', 'step', 'answer']);
+    expect(events[2]).toEqual({ type: 'step', step: 'running', reportName: 'Revenue per Detail Service', ref: 'r1' });
+    expect(events[3].answer.text).toBe('Total is 4B.');
+    expect(events[3].answer.sources[0].reportId).toBe(RID);
+    expect(events[3].answer.followUps[0].question).toMatch(/^Show Revenue per Detail Service for /);
   });
 
   it('without any LLM configured, streams one LLM_NOT_CONFIGURED error after the session check', async () => {
@@ -201,7 +207,7 @@ describe('POST /api/chat (in process)', () => {
     expect(JSON.parse(text)).toEqual({ code: 'SESSION_EXPIRED' });
   });
 
-  it('accepts an optional conversationId (string, at most 40 chars) and answers without context for now', async () => {
+  it('accepts an optional conversationId (string, at most 40 chars) and answers (an unknown id starts a new chat)', async () => {
     sfWith(rest(200, runBody([['Service A', 3e9]])));
     fake.turns = [turn(call('final_answer', { report_ids: ['NONE'], text: 'x', headline_aggregate: A1, chart: null }))];
     const { res, events } = await post('q', true, { conversationId: 'c'.repeat(40) });
@@ -211,5 +217,93 @@ describe('POST /api/chat (in process)', () => {
     expect((await post('q', true, { conversationId: 'c'.repeat(41) })).res.status).toBe(400);
     expect((await post('q', true, { conversationId: 7 })).res.status).toBe(400);
     expect((await post('q', true, { conversationId: '' })).res.status).toBe(400);
+  });
+
+  describe('chat history', () => {
+    const answerTurns = (text: string) => [
+      turn(call('list_reports', {})),
+      turn(call('run_report', { report_id: RID, date_range: { literal: 'THIS_YEAR' } })),
+      turn(call('final_answer', { report_ids: [RID], text, headline_aggregate: A3, chart: null })),
+    ];
+    const lastContext = () => vi.mocked(orchestrator.answerQuestion).mock.calls.at(-1)![0].context;
+
+    it('a first question announces the conversation, then answers, and stores one turn', async () => {
+      sfWith(rest(200, runBody([['Service A', 3e9]])));
+      fake.turns = answerTurns('first');
+      const { events } = await post('private question');
+      expect(events[0]).toMatchObject({ type: 'conversation', title: 'private question' });
+      expect(events.at(-1).type).toBe('answer');
+      const chat = await getChat(loadConfig(), '005U', events[0].id);
+      expect(chat!.turns).toHaveLength(1);
+      expect(chat!.turns[0]).toMatchObject({ question: 'private question', model: { provider: 'openai', model: 'm' } });
+      expect(chat!.turns[0].answer!.text).toBe('first');
+    });
+
+    it('a second question with the id passes the earlier turns as context and stores a second turn', async () => {
+      sfWith(rest(200, runBody([['Service A', 3e9]])));
+      fake.turns = answerTurns('first');
+      const id = (await post('one')).events[0].id;
+      fake.turns = answerTurns('second');
+      const { events } = await post('two', true, { conversationId: id });
+      expect(events.some((e) => e.type === 'conversation')).toBe(false);
+      expect(lastContext()).toHaveLength(1);
+      expect(lastContext()?.[0]).toMatchObject({ question: 'one', answerText: 'first' });
+      expect((await getChat(loadConfig(), '005U', id))!.turns.map((t) => t.question)).toEqual(['one', 'two']);
+    });
+
+    it('another user\'s id starts a new chat and leaves the old one untouched', async () => {
+      const cfg = loadConfig();
+      const other = await createChat(cfg, '005OTHER', 'theirs');
+      sfWith(rest(200, runBody([['Service A', 3e9]])));
+      fake.turns = answerTurns('mine');
+      const { events } = await post('q', true, { conversationId: other.id });
+      expect(events[0]).toMatchObject({ type: 'conversation' });
+      expect(events[0].id).not.toBe(other.id);
+      expect(lastContext()).toEqual([]);
+      expect((await getChat(cfg, '005OTHER', other.id))!.turns).toEqual([]);
+    });
+
+    it('a failed answer is saved with its error code', async () => {
+      sfWith(rest(200, runBody([])));
+      fake.turns = [turn(call('final_answer', { report_ids: ['NONE'], text: 'x', headline_aggregate: A1, chart: null }))];
+      const { events } = await post('q');
+      expect(events.at(-1)).toMatchObject({ type: 'error', code: 'NO_MATCH' });
+      const chat = await getChat(loadConfig(), '005U', events[0].id);
+      expect(chat!.turns[0].error!.code).toBe('NO_MATCH');
+      expect(chat!.turns[0].answer).toBeUndefined();
+    });
+
+    it('a full chat gives CHAT_FULL before the AI is called, and saves nothing', async () => {
+      const cfg = loadConfig();
+      const c = await createChat(cfg, '005U', 'full');
+      for (let i = 0; i < 30; i++) await appendTurn(cfg, '005U', c.id, { question: `q${i}`, error: { code: 'NO_DATA' }, at: i });
+      vi.mocked(orchestrator.answerQuestion).mockClear();
+      const { events } = await post('one more', true, { conversationId: c.id });
+      expect(events).toEqual([{ type: 'error', code: 'CHAT_FULL' }]);
+      expect(orchestrator.answerQuestion).not.toHaveBeenCalled();
+      expect((await getChat(cfg, '005U', c.id))!.turns).toHaveLength(30);
+    });
+
+    it('rejected requests create no chat', async () => {
+      await post('q', false);
+      await post('q', true, { conversationId: 7 });
+      delete process.env.LLM_PROVIDER; delete process.env.LLM_MODEL; delete process.env.LLM_API_KEY;
+      await post('q');
+      expect(await listChats(loadConfig(), '005U')).toEqual([]);
+    });
+
+    it('a history write failure is logged by name only and the answer still arrives', async () => {
+      sfWith(rest(200, runBody([['Service A', 3e9]])));
+      fake.turns = answerTurns('ok');
+      fs.mkdirSync(path.join(dir, 'history'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'history', 'x'), '');
+      fs.chmodSync(path.join(dir, 'history'), 0o500);
+      try {
+        const { events } = await post('secret words');
+        expect(events.at(-1).type).toBe('answer');
+        expect(vi.mocked(log.info)).toHaveBeenCalledWith({ event: 'history_write_failed' });
+        expect(JSON.stringify(vi.mocked(log.info).mock.calls)).not.toContain('secret words');
+      } finally { fs.chmodSync(path.join(dir, 'history'), 0o700); }
+    });
   });
 });

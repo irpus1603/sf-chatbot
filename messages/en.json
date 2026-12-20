@@ -12,6 +12,7 @@
     "errors": {
       "denied": "Sign-in was cancelled or not allowed. Try again, or ask your Salesforce admin for access to this app.",
       "SESSION_EXPIRED": "The sign-in took too long or was already used. Please sign in again.",
+      "CHAT_FULL": "This chat is full. Start a new question.",
       "AUTH_ERROR": "Salesforce sign-in is not set up correctly for this app. Please contact your administrator.",
       "SF_UNAVAILABLE": "Salesforce could not be reached. Please try again in a moment.",
       "generic": "Sign-in did not complete. Please try again."
