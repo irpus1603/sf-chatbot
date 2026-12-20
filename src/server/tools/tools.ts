@@ -47,7 +47,7 @@ export const TOOL_DEFS: ToolDef[] = [
   {
     name: 'list_reports',
     description:
-      'List the Reports the user may query: id, name, description, groupings, aggregates, date filter and whether it is supported. ' +
+      'List the Reports the user may query: id, name, description, admin notes, groupings, aggregates, date filter and whether it is supported. ' +
       'Reports with supported=false cannot be run yet; tell the user so. Call this first.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
@@ -159,7 +159,7 @@ export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, inpu
         return {
           ok: true,
           data: reports.map((r) => ({
-            id: r.id, name: r.name, description: r.description, groupings: r.groupings,
+            id: r.id, name: r.name, description: r.description, notes: r.notes, groupings: r.groupings,
             aggregates: r.aggregates, dateFilter: r.dateFilter, supported: r.supported,
           })),
         };

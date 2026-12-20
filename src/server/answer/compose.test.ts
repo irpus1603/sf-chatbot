@@ -21,6 +21,7 @@ const info: ReportInfo = {
     { field: 'PRODUCT', label: 'Product', dataType: 'string' },
   ],
   url: 'https://x.example/lightning/r/Report/R1/view',
+  notes: '', added: false,
 };
 const g = (segment: string, product?: string) => [
   { field: 'SEGMENT', label: 'Segment', value: segment },

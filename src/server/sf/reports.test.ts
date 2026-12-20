@@ -6,7 +6,9 @@ import matrix from './__fixtures__/describe-matrix.json';
 
 vi.mock('./cli', () => ({ runSf: vi.fn() }));
 import { runSf } from './cli';
-import { clearReportCache, describeReport, describeReportRaw, isAllowedReport, listReports, resolveAllowedReport } from './reports';
+vi.mock('@/server/catalog/store', async (orig) => ({ ...(await orig<typeof import('@/server/catalog/store')>()), readCatalog: vi.fn() }));
+import { readCatalog, type Catalog } from '@/server/catalog/store';
+import { clearReportCache, describeReport, describeReportRaw, isAllowedReport, listReports, listReportsForAdmin, resolveAllowedReport } from './reports';
 
 const cfg = { sfApiVersion: 'v62.0', chatbotFolders: ['AI Chatbot'] } as unknown as Config;
 const ctx: UserCtx = { userId: 'u1', instanceUrl: 'https://example.my.salesforce.com', accessToken: 't' };
@@ -32,7 +34,12 @@ function fake(opts: { describes?: Record<string, unknown>; records?: unknown[] }
   });
 }
 
-beforeEach(() => { run.mockReset(); clearReportCache(); });
+const ID2 = '00OMS000000DluK2AS';
+const entry = (e: Partial<Catalog['reports'][string]>) => ({ enabled: true, notes: '', added: false, updatedAt: 1, updatedBy: 'a', ...e });
+const setCatalog = (reports: Catalog['reports']) =>
+  vi.mocked(readCatalog).mockResolvedValue({ version: 1, reports, skills: {}, records: { objects: {} } });
+
+beforeEach(() => { run.mockReset(); clearReportCache(); setCatalog({}); });
 afterEach(() => vi.useRealTimers());
 
 describe('describeReport', () => {
@@ -156,6 +163,56 @@ describe('listReports', () => {
     vi.advanceTimersByTime(301_000);
     await listReports(cfg, ctx);
     expect(run.mock.calls.length).toBe(n * 3);
+  });
+});
+
+describe('catalog-aware listing', () => {
+  it('hides a disabled folder Report; resolveAllowedReport returns null for it; admin list keeps it', async () => {
+    fake();
+    setCatalog({ [ID.slice(0, 15)]: entry({ enabled: false, notes: 'old' }) });
+    expect(await listReports(cfg, ctx)).toEqual([]);
+    expect(await resolveAllowedReport(cfg, ctx, ID)).toBeNull();
+    const admin = await listReportsForAdmin(cfg, ctx);
+    expect(admin).toHaveLength(1);
+    expect(admin[0]).toMatchObject({ id: ID, enabled: false, notes: 'old', added: false });
+  });
+
+  it('merges notes and defaults a missing entry to enabled, no notes, not added', async () => {
+    fake();
+    expect(await listReports(cfg, ctx)).toMatchObject([{ id: ID, notes: '', added: false }]);
+    setCatalog({ [ID.slice(0, 15)]: entry({ notes: 'use for revenue' }) });
+    const l = await listReports(cfg, ctx);
+    expect(l[0].notes).toBe('use for revenue');
+    expect('enabled' in l[0]).toBe(false);
+    expect((await listReportsForAdmin(cfg, ctx))[0].enabled).toBe(true);
+  });
+
+  it('includes an added Report from outside the folder, with notes', async () => {
+    fake({ describes: { [ID]: summary, [ID2.slice(0, 15)]: { ...summary, reportMetadata: { ...summary.reportMetadata, id: ID2, name: 'Extra' } } } });
+    setCatalog({ [ID2.slice(0, 15)]: entry({ added: true, notes: 'extra notes' }) });
+    const l = await listReports(cfg, ctx);
+    expect(l.map((r) => r.id)).toEqual([ID, ID2]);
+    expect(l[1]).toMatchObject({ name: 'Extra', notes: 'extra notes', added: true, folder: '' });
+  });
+
+  it('skips an added Report the user cannot open', async () => {
+    fake({ describes: { [ID]: summary, [ID2.slice(0, 15)]: new AppError('NO_ACCESS', 'no') } });
+    setCatalog({ [ID2.slice(0, 15)]: entry({ added: true }) });
+    expect((await listReports(cfg, ctx)).map((r) => r.id)).toEqual([ID]);
+  });
+
+  it('shows flag and notes changes at once despite the per-user cache', async () => {
+    fake();
+    expect(await listReports(cfg, ctx)).toHaveLength(1);
+    setCatalog({ [ID.slice(0, 15)]: entry({ enabled: false }) });
+    expect(await listReports(cfg, ctx)).toEqual([]);
+  });
+
+  it('refetches when the set of added Reports changes', async () => {
+    fake({ describes: { [ID]: summary, [ID2.slice(0, 15)]: { ...summary, reportMetadata: { ...summary.reportMetadata, id: ID2 } } } });
+    expect(await listReports(cfg, ctx)).toHaveLength(1);
+    setCatalog({ [ID2.slice(0, 15)]: entry({ added: true }) });
+    expect(await listReports(cfg, ctx)).toHaveLength(2);
   });
 });
 

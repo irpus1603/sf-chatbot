@@ -19,6 +19,8 @@ export type ReportInfo = {
   dateFilter: { column: string; label: string; defaultLiteral: string } | null;
   filterableFields: { field: string; label: string; dataType: string }[]; // detail + grouping columns
   url: string;                              // `${instanceUrl}/lightning/r/Report/${id}/view`
+  notes: string;                            // admin notes from the catalog
+  added: boolean;                           // added by an admin from outside the chatbot folders
 };
 
 export type GroupedRow = {

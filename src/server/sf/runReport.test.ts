@@ -25,6 +25,7 @@ const info = (over: Partial<ReportInfo> = {}): ReportInfo => ({
   dateFilter: { column: 'Quote.Opportunity.CloseDate', label: 'Close Date', defaultLiteral: 'THIS_FISCAL_QUARTER' },
   filterableFields: [{ field: 'Order.OrderNumber', label: 'Order Number', dataType: 'string' }],
   url: 'https://example.my.salesforce.com/lightning/r/Report/x/view',
+  notes: '', added: false,
   ...over,
 });
 const fm = (a: number, c = 1) => ({ aggregates: [{ value: a }, { value: c }] });

@@ -16,6 +16,7 @@ const info: ReportInfo = {
   aggregates: [{ key: AMT, label: 'Amount', dataType: 'currency', uniqueCount: false }],
   dateFilter: null, filterableFields: [{ field: 'SEGMENT', label: 'Segment', dataType: 'string' }],
   url: 'https://x.example/lightning/r/Report/x/view',
+  notes: '', added: false,
 };
 const result: GroupedResult = {
   reportId: RID, reportName: info.name, url: info.url, fetchedAt: '2026-12-19T01:00:00Z',

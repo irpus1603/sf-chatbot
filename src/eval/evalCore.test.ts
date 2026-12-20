@@ -63,7 +63,7 @@ describe('test set file', () => {
 
 describe('runCases wiring (fake llm and dispatch)', () => {
   const info = {
-    id: RID, name: 'Revenue per Service', description: '', folder: 'F', format: 'SUMMARY', supported: true,
+    id: RID, name: 'Revenue per Service', description: '', folder: 'F', format: 'SUMMARY', supported: true, notes: '', added: false,
     groupings: [{ field: 'G', label: 'G', level: 0, axis: 'down' }],
     aggregates: [{ key: 's!A', label: 'A', dataType: 'currency', uniqueCount: false }],
     dateFilter: null, filterableFields: [], url: 'https://x.example/r',

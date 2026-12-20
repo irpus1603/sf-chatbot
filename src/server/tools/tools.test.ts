@@ -19,7 +19,7 @@ const report: ReportInfo = {
   id: ID, name: 'Rev', description: 'd', folder: 'F', format: 'SUMMARY', supported: true,
   groupings: [], aggregates: [{ key: 's!AMOUNT', label: 'Amount', dataType: 'currency', uniqueCount: false }],
   dateFilter: null, filterableFields: [{ field: 'STAGE_NAME', label: 'Stage', dataType: 'picklist' }],
-  url: 'https://x/r',
+  url: 'https://x/r', notes: 'n1', added: false,
 };
 
 beforeEach(() => {
@@ -102,7 +102,8 @@ describe('dispatchTool other tools', () => {
     const r = await dispatchTool(cfg, ctx, 'list_reports', {});
     expect(r.ok && (r.data as unknown[]).length).toBe(2);
     const first = (r as { data: Record<string, unknown>[] }).data[0];
-    expect(Object.keys(first).sort()).toEqual(['aggregates', 'dateFilter', 'description', 'groupings', 'id', 'name', 'supported']);
+    expect(first.notes).toBe('n1');
+    expect(Object.keys(first).sort()).toEqual(['aggregates', 'dateFilter', 'description', 'groupings', 'id', 'name', 'notes', 'supported']);
   });
   it('describe_report returns canonical info, NO_ACCESS when unknown, validates input', async () => {
     expect(await dispatchTool(cfg, ctx, 'describe_report', { report_id: ID })).toEqual({ ok: true, data: report });

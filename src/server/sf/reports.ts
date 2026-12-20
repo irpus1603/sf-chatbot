@@ -1,12 +1,13 @@
 import type { Config } from '@/server/config';
 import { AppError, type ReportFormat, type ReportInfo, type UserCtx } from '@/server/types';
+import { readCatalog, toId15 } from '@/server/catalog/store';
 import { runSf } from './cli';
 
 const TTL_MS = 300_000;
 const CONCURRENCY = 4;
 
 type Entry<T> = { at: number; value: T };
-type UserCache = { list?: Entry<ReportInfo[]>; raw: Map<string, Entry<any>> };
+type UserCache = { list?: Entry<ReportInfo[]> & { key: string }; raw: Map<string, Entry<any>> };
 const cache = new Map<string, UserCache>();
 
 export function clearReportCache(userId?: string): void {
@@ -101,6 +102,8 @@ export async function describeReport(cfg: Config, ctx: UserCtx, id: string, fold
     dateFilter,
     filterableFields,
     url: `${ctx.instanceUrl}/lightning/r/Report/${id}/view`,
+    notes: '',
+    added: false,
   };
 }
 
@@ -116,25 +119,53 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R
 
 type Row = { Id: string; Name: string; Description: string | null; FolderName: string };
 
-export async function listReports(cfg: Config, ctx: UserCtx): Promise<ReportInfo[]> {
+/**
+ * Folder Reports plus the catalog's added Reports, described as the user. Cached per user for 5 minutes,
+ * keyed by the set of added ids. Enabled flags and notes are NOT cached here: they are applied on every
+ * call from the catalog (itself cached 5 s, cleared on write), so catalog changes show immediately.
+ */
+async function baseReports(cfg: Config, ctx: UserCtx, addedIds: string[]): Promise<ReportInfo[]> {
   const uc = userCache(ctx.userId);
-  if (fresh(uc.list)) return uc.list.value;
+  const key = addedIds.join(',');
+  if (fresh(uc.list) && uc.list.key === key) return uc.list.value;
   const soql =
     'SELECT Id, Name, Description, FolderName, Format FROM Report WHERE FolderName IN (' +
     cfg.chatbotFolders.map(soqlString).join(', ') + ') ORDER BY Name';
   const res = (await runSf(cfg, ctx, ['data', 'query', '-q', soql])) as { records?: Row[] };
-  const described = await mapLimit(res.records ?? [], CONCURRENCY, async (r) => {
+  const rows = res.records ?? [];
+  const inFolder = new Set(rows.map((r) => r.Id.slice(0, 15)));
+  const jobs: { id: string; row: Row | null }[] = [
+    ...rows.map((row) => ({ id: row.Id, row })),
+    ...addedIds.filter((a) => !inFolder.has(a)).map((id) => ({ id, row: null })),
+  ];
+  const described = await mapLimit(jobs, CONCURRENCY, async ({ id, row }) => {
     try {
-      const info = await describeReport(cfg, ctx, r.Id, r.FolderName);
-      return { ...info, name: info.name || r.Name, description: info.description || r.Description || '' };
+      const info = await describeReport(cfg, ctx, id, row?.FolderName ?? '');
+      return row ? { ...info, name: info.name || row.Name, description: info.description || row.Description || '' } : info;
     } catch (e) {
       if (e instanceof AppError && e.code === 'NO_ACCESS') return null;
       throw e;
     }
   });
   const value = described.filter((r): r is ReportInfo => r !== null);
-  uc.list = { at: Date.now(), value };
+  uc.list = { at: Date.now(), value, key };
   return value;
+}
+
+/** Every Report the user can open that is in the folders or added to the catalog, with admin flags; disabled ones included. */
+export async function listReportsForAdmin(cfg: Config, ctx: UserCtx): Promise<(ReportInfo & { enabled: boolean })[]> {
+  const catalog = await readCatalog(cfg);
+  const entries = new Map(Object.entries(catalog.reports));
+  const addedIds = [...entries].filter(([, e]) => e.added).map(([id]) => id).sort();
+  const base = await baseReports(cfg, ctx, addedIds);
+  return base.map((r) => {
+    const e = entries.get(toId15(r.id) ?? r.id.slice(0, 15));
+    return { ...r, notes: e?.notes ?? '', added: e?.added ?? false, enabled: e?.enabled ?? true };
+  });
+}
+
+export async function listReports(cfg: Config, ctx: UserCtx): Promise<ReportInfo[]> {
+  return (await listReportsForAdmin(cfg, ctx)).filter((r) => r.enabled).map(({ enabled: _e, ...r }) => r);
 }
 
 export async function resolveAllowedReport(cfg: Config, ctx: UserCtx, id: string): Promise<ReportInfo | null> {
