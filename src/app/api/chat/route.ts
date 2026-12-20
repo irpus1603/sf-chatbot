@@ -27,9 +27,13 @@ export async function POST(req: NextRequest) {
   }
 
   const { question, locale } = parsed.data;
+  if (!cfg.envLlm) {
+    const body = `${JSON.stringify({ type: 'error', code: 'LLM_NOT_CONFIGURED' } satisfies ChatEvent)}\n`;
+    return new Response(body, { headers: { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' } });
+  }
   let events: AsyncGenerator<ChatEvent>;
   try {
-    events = answerQuestion({ cfg, ctx, llm: getProvider(cfg), dispatch: dispatchTool, locale }, question);
+    events = answerQuestion({ cfg, ctx, llm: getProvider(cfg.envLlm), dispatch: dispatchTool, locale }, question);
   } catch {
     return NextResponse.json({ code: 'LLM_ERROR' }, { status: 500 });
   }

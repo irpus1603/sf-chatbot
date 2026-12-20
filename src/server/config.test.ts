@@ -7,9 +7,6 @@ const base = (): Record<string, string | undefined> => ({
   SF_CALLBACK_URL: 'http://localhost:3000/api/auth/callback',
   SESSION_SECRET: 'x'.repeat(32),
   TOKEN_ENC_KEY: key32,
-  LLM_PROVIDER: 'openai',
-  LLM_MODEL: 'some-model',
-  LLM_API_KEY: 'test-key',
 });
 
 const load = (env: Record<string, string | undefined>) => loadConfig(env as unknown as NodeJS.ProcessEnv);
@@ -39,7 +36,29 @@ describe('loadConfig', () => {
   });
 
   it('rejects an unknown LLM_PROVIDER', () => {
-    expect(() => load({ ...base(), LLM_PROVIDER: 'gemini' })).toThrow();
+    expect(() => load({ ...base(), LLM_PROVIDER: 'bogus', LLM_MODEL: 'm' })).toThrow();
+  });
+
+  it('LLM_* are optional: envLlm is null without them', () => {
+    expect(load(base()).envLlm).toBeNull();
+  });
+
+  it('builds envLlm from LLM_*', () => {
+    expect(load({ ...base(), LLM_PROVIDER: 'gemini', LLM_MODEL: 'm', LLM_API_KEY: 'k' }).envLlm).toEqual({ provider: 'gemini', model: 'm', apiKey: 'k' });
+  });
+
+  it('custom provider needs no key and keeps the base URL', () => {
+    const c = load({ ...base(), LLM_PROVIDER: 'custom', LLM_MODEL: 'm', LLM_BASE_URL: 'http://10.0.0.5:8000/v1' });
+    expect(c.envLlm).toEqual({ provider: 'custom', model: 'm', apiKey: '', baseUrl: 'http://10.0.0.5:8000/v1' });
+  });
+
+  it('incomplete LLM_* gives null', () => {
+    expect(load({ ...base(), LLM_PROVIDER: 'openai', LLM_MODEL: 'm' }).envLlm).toBeNull();
+  });
+
+  it('parses ADMIN_USERS: trimmed, usernames lower-cased, ids kept', () => {
+    expect(load({ ...base(), ADMIN_USERS: ' Alice@X.com ,005xx0000012345AAA' }).adminUsers).toEqual(['alice@x.com', '005xx0000012345AAA']);
+    expect(load(base()).adminUsers).toEqual([]);
   });
 
   it('rejects missing required keys', () => {

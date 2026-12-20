@@ -21,7 +21,8 @@ vi.mock('node:child_process', () => ({
     else cb(null, { stdout: r.stdout, stderr: '' });
   },
 }));
-vi.mock('@/server/llm', () => ({
+vi.mock('@/server/llm', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/llm')>()),
   getProvider: () => ({ complete: async () => fake.turns.shift() ?? { text: null, toolCalls: [] } }),
 }));
 vi.mock('@/server/log', () => ({ log: { info: vi.fn() } }));
@@ -108,6 +109,15 @@ describe('POST /api/chat (in process)', () => {
     expect(events[2].answer.text).toBe('Total is 4B.');
     expect(events[2].answer.source.reportId).toBe(RID);
     expect(events[2].answer.followUps[0].question).toMatch(/^Show Revenue per Detail Service for /);
+  });
+
+  it('without any LLM configured, streams one LLM_NOT_CONFIGURED error after the session check', async () => {
+    delete process.env.LLM_PROVIDER; delete process.env.LLM_MODEL; delete process.env.LLM_API_KEY;
+    const { res, events } = await post();
+    expect(res.headers.get('content-type')).toBe('application/x-ndjson');
+    expect(events).toEqual([{ type: 'error', code: 'LLM_NOT_CONFIGURED' }]);
+    const noCookie = await post('q', false);
+    expect(noCookie.res.status).toBe(401);
   });
 
   it('NO_DATA reaches the stream, and an invalid model date never appears in a step', async () => {

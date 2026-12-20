@@ -4,7 +4,7 @@ import type { ErrorCode } from '@/server/types';
 export { getRecent, pushRecent } from './recent';
 
 const CODES: ReadonlySet<string> = new Set<ErrorCode>([
-  'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'INVALID_TOOL_INPUT', 'AUTH_ERROR',
+  'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'LLM_NOT_CONFIGURED', 'INVALID_TOOL_INPUT', 'AUTH_ERROR',
 ]);
 
 // A known error code from a JSON error body ({ code }), else LLM_ERROR. Only codes are read, never text.
