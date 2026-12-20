@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readJson, updateJson, writeJson, type JsonStoreOpts } from './jsonFile';
+
+vi.mock('@/server/log', () => ({ log: { info: () => undefined } }));
 
 type Doc = { version: 1; n: number };
 const opts: JsonStoreOpts<Doc> = {
@@ -48,6 +50,13 @@ describe('jsonFile', () => {
     await fs.mkdir(file, { recursive: true }); // a directory: readFile fails with EISDIR
     expect(await readJson(file, opts)).toEqual({ version: 1, n: 0 });
     expect((await fs.stat(file)).isDirectory()).toBe(true);
+  });
+
+  it('update rejects on an unreadable file and writes nothing', async () => {
+    await fs.mkdir(file, { recursive: true }); // EISDIR
+    await expect(updateJson(file, opts, (d) => { d.n = 1; })).rejects.toThrow('STORE_UNREADABLE');
+    expect((await fs.stat(file)).isDirectory()).toBe(true);
+    expect((await fs.readdir(path.dirname(file))).filter((n) => n !== 'a.json')).toEqual([]);
   });
 
   it('serialises concurrent updates on one file', async () => {

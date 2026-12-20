@@ -102,7 +102,7 @@ const addedCount = (c: Catalog) => Object.values(c.reports).filter((r) => r.adde
 export async function updateReport(cfg: Config, actor: string, id: string, patch: { enabled?: boolean; notes?: string }): Promise<Catalog> {
   const key = reportId(id);
   return change(cfg, (c) => {
-    const prev = c.reports[key] ?? { enabled: true, notes: '', added: false, updatedAt: 0, updatedBy: '' };
+    const prev = (Object.hasOwn(c.reports, key) ? c.reports[key] : undefined) ?? { enabled: true, notes: '', added: false, updatedAt: 0, updatedBy: '' };
     c.reports[key] = {
       ...prev,
       ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
@@ -116,7 +116,7 @@ export async function updateReport(cfg: Config, actor: string, id: string, patch
 export async function addReport(cfg: Config, actor: string, id: string): Promise<Catalog> {
   const key = reportId(id);
   return change(cfg, (c) => {
-    if (c.reports[key]) return; // already in the catalog: nothing to add
+    if (Object.hasOwn(c.reports, key)) return; // already in the catalog: nothing to add
     if (addedCount(c) >= MAX_ADDED_REPORTS) throw new Error('LIMIT');
     c.reports[key] = { enabled: true, notes: '', added: true, updatedAt: Date.now(), updatedBy: actor };
   });
@@ -125,7 +125,7 @@ export async function addReport(cfg: Config, actor: string, id: string): Promise
 export async function removeReport(cfg: Config, actor: string, id: string): Promise<Catalog> {
   const key = reportId(id);
   return change(cfg, (c) => {
-    if (!c.reports[key]?.added) throw new Error('NOT_ADDED');
+    if (!Object.hasOwn(c.reports, key) || !c.reports[key].added) throw new Error('NOT_ADDED');
     delete c.reports[key];
   });
 }
@@ -133,8 +133,9 @@ export async function removeReport(cfg: Config, actor: string, id: string): Prom
 export function upsertSkill(
   cfg: Config, actor: string, slug: string, s: Omit<Skill, 'updatedAt' | 'updatedBy'>,
 ): Promise<Catalog> {
+  if (slug === '__proto__') return Promise.reject(new Error('BAD_ID'));
   return change(cfg, (c) => {
-    if (!c.skills[slug] && Object.keys(c.skills).length >= MAX_SKILLS) throw new Error('LIMIT');
+    if (!Object.hasOwn(c.skills, slug) && Object.keys(c.skills).length >= MAX_SKILLS) throw new Error('LIMIT');
     c.skills[slug] = {
       name: s.name, whenToUse: s.whenToUse, reportIds: [...s.reportIds], instructions: s.instructions,
       enabled: s.enabled, updatedAt: Date.now(), updatedBy: actor,

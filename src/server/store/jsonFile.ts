@@ -50,10 +50,12 @@ async function moveAside(file: string, event: string): Promise<void> {
 }
 
 /** Load, moving a corrupt file aside. Call only from inside the file's queue (or accept that it re-checks first). */
-async function loadMovingCorrupt<T>(file: string, o: JsonStoreOpts<T>): Promise<T> {
+async function loadMovingCorrupt<T>(file: string, o: JsonStoreOpts<T>, forUpdate = false): Promise<T> {
   const r = await load(file, o);
   if (r.ok) return r.data;
   if (r.reason === 'corrupt') await moveAside(file, o.event);
+  // A transient read error must not turn into "mutate the empty default and overwrite a good file".
+  if (r.reason === 'unreadable' && forUpdate) throw new Error('STORE_UNREADABLE');
   return o.empty();
 }
 
@@ -90,7 +92,7 @@ export function updateJson<T>(
   file: string, o: JsonStoreOpts<T>, mutate: (doc: T) => T | void | Promise<T | void>,
 ): Promise<T> {
   return enqueue(file, async () => {
-    const doc = await loadMovingCorrupt(file, o);
+    const doc = await loadMovingCorrupt(file, o, true);
     const out = (await mutate(doc)) ?? doc;
     await writeJson(file, out);
     return out as T;
