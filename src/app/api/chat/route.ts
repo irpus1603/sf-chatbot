@@ -13,7 +13,10 @@ import { AppError } from '@/server/types';
 
 export const dynamic = 'force-dynamic';
 
-const body = z.strictObject({ question: z.string().min(1).max(500), locale: z.enum(['en', 'id']) });
+// conversationId is accepted now; loading the chat's earlier turns as context comes with chat storage.
+const body = z.strictObject({
+  question: z.string().min(1).max(500), locale: z.enum(['en', 'id']), conversationId: z.string().max(40).optional(),
+});
 
 const HEADERS = { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' };
 const ndjson = (events: ChatEvent[]) => new Response(events.map((e) => `${JSON.stringify(e)}\n`).join(''), { headers: HEADERS });
@@ -45,7 +48,7 @@ export async function POST(req: NextRequest) {
   let events: AsyncGenerator<ChatEvent>;
   try {
     events = answerQuestion({
-      cfg, ctx, llm: getProvider(sel), dispatch: dispatchTool, locale,
+      cfg, ctx, llm: getProvider(sel), dispatch: dispatchTool, locale, context: [],
       logger: { info: (fields) => log.info({ ...fields, ...model }) },
     }, question);
   } catch {

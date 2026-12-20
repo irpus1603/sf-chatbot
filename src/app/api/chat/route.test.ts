@@ -79,9 +79,9 @@ function sfWith(run: Out) {
     return run;
   };
 }
-async function post(question = 'private question', withCookie = true) {
+async function post(question = 'private question', withCookie = true, extra: Record<string, unknown> = {}) {
   const req = new NextRequest('https://app.example/api/chat', {
-    method: 'POST', body: JSON.stringify({ question, locale: 'en' }),
+    method: 'POST', body: JSON.stringify({ question, locale: 'en', ...extra }),
     headers: { 'content-type': 'application/json', ...(withCookie ? { cookie: `cb_session=${cookie}` } : {}) },
   });
   const res = await POST(req);
@@ -115,7 +115,7 @@ describe('POST /api/chat (in process)', () => {
     const { res, events } = await post();
     expect(res.headers.get('content-type')).toBe('application/x-ndjson');
     expect(events.map((e) => e.type)).toEqual(['step', 'step', 'answer']);
-    expect(events[1]).toEqual({ type: 'step', step: 'running', reportName: 'Revenue per Detail Service' });
+    expect(events[1]).toEqual({ type: 'step', step: 'running', reportName: 'Revenue per Detail Service', ref: 'r1' });
     expect(events[2].answer.text).toBe('Total is 4B.');
     expect(events[2].answer.sources[0].reportId).toBe(RID);
     expect(events[2].answer.followUps[0].question).toMatch(/^Show Revenue per Detail Service for /);
@@ -199,5 +199,16 @@ describe('POST /api/chat (in process)', () => {
     const { res, text } = await post('q', false);
     expect(res.status).toBe(401);
     expect(JSON.parse(text)).toEqual({ code: 'SESSION_EXPIRED' });
+  });
+
+  it('accepts an optional conversationId (string, at most 40 chars) and answers without context for now', async () => {
+    sfWith(rest(200, runBody([['Service A', 3e9]])));
+    fake.turns = [turn(call('final_answer', { report_ids: ['NONE'], text: 'x', headline_aggregate: A1, chart: null }))];
+    const { res, events } = await post('q', true, { conversationId: 'c'.repeat(40) });
+    expect(res.status).toBe(200);
+    expect(events.at(-1)).toMatchObject({ type: 'error', code: 'NO_MATCH' });
+    expect(vi.mocked(log.info)).toHaveBeenCalledWith(expect.objectContaining({ event: 'chat', contextTurns: 0 }));
+    expect((await post('q', true, { conversationId: 'c'.repeat(41) })).res.status).toBe(400);
+    expect((await post('q', true, { conversationId: 7 })).res.status).toBe(400);
   });
 });

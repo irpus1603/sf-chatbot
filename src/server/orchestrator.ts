@@ -2,20 +2,37 @@ import { createHash } from 'node:crypto';
 import type { Config } from '@/server/config';
 import type { LlmMessage, LlmProvider } from '@/server/llm';
 import { toolDefs, type dispatchTool, type ToolOutput } from '@/server/tools/tools';
-import { composeAnswer, parseFinalAnswer, type Answer } from '@/server/answer/compose';
+import { composeAnswer, parseFinalAnswer, type Answer, type Lookup, type Run } from '@/server/answer/compose';
 import { readCatalog, type Catalog } from '@/server/catalog/store';
 import { log as defaultLog, type Logger } from '@/server/log';
 import { isReportId } from '@/server/sf/reports';
 import type { ErrorCode, GroupedResult, ReportInfo, UserCtx } from '@/server/types';
+import type { LookupResult } from '@/server/sf/records';
 
 export type ChatEvent =
   // reportName comes from list_reports (Salesforce). No period here: the model's date range is
   // unvalidated at this point; the answer carries the effective period.
-  | { type: 'step'; step: 'finding' | 'running'; reportName?: string }
+  | { type: 'step'; step: 'finding' }
+  | { type: 'step'; step: 'running'; reportName?: string; ref?: string }
+  | { type: 'step'; step: 'lookup'; object: string }
+  // Heartbeat: sent when a model or tool call has run for HEARTBEAT_MS without another event.
+  | { type: 'step'; step: 'thinking' }
   | { type: 'answer'; answer: Answer }
   | { type: 'error'; code: ErrorCode; closest?: string[] };
 
-export const MAX_LLM_TURNS = 6;
+export const MAX_LLM_TURNS = 10;
+export const ANSWER_DEADLINE_MS = 120_000;
+export const HEARTBEAT_MS = 15_000;
+const MAX_RUNS = 3;
+const MAX_LOOKUPS = 3;
+const MAX_CONTEXT_TURNS = 5;
+// Failures returned before anything ran in Salesforce: they use up no run or lookup slot.
+const REJECTED: ErrorCode[] = ['INVALID_TOOL_INPUT', 'NO_ACCESS', 'NO_MATCH'];
+
+/** One earlier turn of the conversation, as stored with the chat. */
+export type ContextTurn = {
+  question: string; answerText?: string; reports: string[]; periods: string[]; filters: string[]; lookups: string[]; failed?: boolean;
+};
 const NUDGE = 'Use the tools and finish with final_answer.';
 const ID_PREFIX = 15; // canonical Salesforce report id length
 const PASSTHROUGH: ErrorCode[] = ['NO_ACCESS', 'NO_DATA', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'AUTH_ERROR'];
@@ -74,6 +91,9 @@ export function buildSystemPrompt(
 type Deps = {
   cfg: Config; ctx: UserCtx; llm: LlmProvider; dispatch: typeof dispatchTool; locale: 'en' | 'id';
   logger?: Pick<Logger, 'info'>;
+  context?: ContextTurn[];
+  deadlineMs?: number;
+  now?: () => number;
 };
 type Listed = { id: string; name: string };
 
@@ -83,29 +103,69 @@ const key = (id: unknown): string => String(id ?? '').slice(0, ID_PREFIX);
 // For the log: only a well-formed Salesforce id, never raw model text.
 const safeId = (id: unknown): string | undefined => (typeof id === 'string' && isReportId(id) ? key(id) : undefined);
 
+/** "Earlier in this chat:" and the last turns, numbered, newest last. */
+export function contextMessage(turns: ContextTurn[]): string | null {
+  const last = turns.slice(-MAX_CONTEXT_TURNS);
+  if (last.length === 0) return null;
+  const list = (xs: string[]) => (xs.length ? xs.map((x) => oneLine(x, 200)).join('; ') : '-');
+  const lines = ['Earlier in this chat:'];
+  last.forEach((t, i) => {
+    const answer = t.answerText ? oneLine(t.answerText, 2000) : t.failed ? '(no answer: it failed)' : '-';
+    lines.push(
+      `${i + 1}. Question: ${oneLine(t.question, 500)}`,
+      `   Answer: ${answer}`,
+      `   Reports: ${list(t.reports)}`,
+      `   Periods: ${list(t.periods)}`,
+      `   Filters: ${list(t.filters)}`,
+      `   Lookups: ${list(t.lookups)}`,
+    );
+  });
+  return lines.join('\n');
+}
+
+class DeadlineExceeded extends Error {}
+
 export async function* answerQuestion(deps: Deps, question: string): AsyncGenerator<ChatEvent> {
   const { cfg, ctx, llm, dispatch, locale } = deps;
   const logger = deps.logger ?? defaultLog;
-  const started = Date.now();
-  let catalog: Pick<Catalog, 'records' | 'skills'> = { records: { objects: {} }, skills: {} };
-  try {
-    catalog = await readCatalog(cfg);
-  } catch {
-    // An unreadable catalog only means no skills and no lookups; Reports still work.
-    logger.info({ event: 'catalog_read_failed' });
+  const now = deps.now ?? Date.now;
+  const started = now();
+  const deadlineAt = started + (deps.deadlineMs ?? ANSWER_DEADLINE_MS);
+  const contextTurns = Math.min(deps.context?.length ?? 0, MAX_CONTEXT_TURNS);
+
+  // Waits for a model or tool call: a heartbeat every HEARTBEAT_MS, and DeadlineExceeded once the
+  // answer deadline passes (the late result is then ignored). Each timer is cleared when its race ends.
+  async function* wait<T>(p: Promise<T>): AsyncGenerator<ChatEvent, T> {
+    p.catch(() => {}); // a call abandoned at the deadline must not surface as an unhandled rejection
+    for (;;) {
+      const remaining = deadlineAt - now();
+      if (remaining <= 0) throw new DeadlineExceeded();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const tick = new Promise<{ done: false }>((res) => { timer = setTimeout(() => res({ done: false }), Math.min(HEARTBEAT_MS, remaining)); });
+      try {
+        const r = await Promise.race([p.then((value) => ({ done: true as const, value })), tick]);
+        if (r.done) return r.value;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (deadlineAt - now() <= 0) throw new DeadlineExceeded();
+      yield { type: 'step', step: 'thinking' };
+    }
   }
-  const skills = Object.entries(catalog.skills).filter(([, k]) => k.enabled).map(([slug, k]) => ({ slug, name: k.name, whenToUse: k.whenToUse }));
-  const tools = toolDefs(catalog);
-  const messages: LlmMessage[] = [
-    { role: 'system', content: buildSystemPrompt(locale, { skills, lookupEnabled: Object.keys(catalog.records.objects).length > 0 }) },
-    { role: 'user', content: question },
-  ];
+
+  let catalog: Pick<Catalog, 'records' | 'skills'> = { records: { objects: {} }, skills: {} };
   let listed: Listed[] = [];
-  const runs = new Map<string, GroupedResult>();
+  // Runs by report id + inputs; ref is assigned in run order and kept on a re-run with the same inputs.
+  const runSlots = new Map<string, { ref: string; reportKey: string; result?: GroupedResult }>();
+  const lookups: Lookup[] = [];
+  let lookupSlots = 0;
+  const runIds: string[] = [];
+  let usedIds: string[] | null = null;
+  let skill: string | undefined;
   let lastFailure: ErrorCode | null = null;
-  let reportId: string | undefined;
-  let filters: { field: string; operator?: string }[] = [];
+  const filters: { field: string; operator?: string }[] = [];
   let completed = false;
+  let timedOut = false;
   let llmTurns = 0;
   let outcome: ChatEvent | null = null;
 
@@ -115,21 +175,38 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       ? { type: 'error', code: lastFailure }
       : { type: 'error', code: 'NO_MATCH', closest: closest() };
 
-  const call = async (name: string, input: unknown): Promise<ToolOutput> => {
-    const out = await dispatch(cfg, ctx, name, input);
+  async function* call(name: string, input: unknown): AsyncGenerator<ChatEvent, ToolOutput> {
+    const out = yield* wait(dispatch(cfg, ctx, name, input));
     if (!out.ok) lastFailure = out.code;
     return out;
-  };
+  }
+  const refused = (message: string): ToolOutput => ({ ok: false, code: 'INVALID_TOOL_INPUT', message });
 
   try {
   yield { type: 'step', step: 'finding' };
   try {
+    try {
+      catalog = await readCatalog(cfg);
+    } catch {
+      // An unreadable catalog only means no skills and no lookups; Reports still work.
+      logger.info({ event: 'catalog_read_failed' });
+    }
+    const skills = Object.entries(catalog.skills).filter(([, k]) => k.enabled).map(([slug, k]) => ({ slug, name: k.name, whenToUse: k.whenToUse }));
+    const tools = toolDefs(catalog);
+    const ctxMsg = contextMessage(deps.context ?? []);
+    const messages: LlmMessage[] = [
+      { role: 'system', content: buildSystemPrompt(locale, { skills, lookupEnabled: Object.keys(catalog.records.objects).length > 0 }) },
+      ...(ctxMsg ? [{ role: 'user' as const, content: ctxMsg }] : []),
+      { role: 'user', content: question },
+    ];
+
     for (let turn = 0; turn < MAX_LLM_TURNS && !outcome; turn++) {
       llmTurns++;
       let reply;
       try {
-        reply = await llm.complete(messages, tools);
-      } catch {
+        reply = yield* wait(llm.complete(messages, tools));
+      } catch (e) {
+        if (e instanceof DeadlineExceeded) throw e;
         outcome = { type: 'error', code: 'LLM_ERROR' };
         break;
       }
@@ -146,32 +223,60 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       const others = reply.toolCalls.filter((c) => c.name !== 'final_answer');
 
       for (const c of others) {
+        const input = rec(c.input);
         if (c.name === 'run_report') {
-          const id = safeId(rec(c.input).report_id);
-          if (id) reportId = id;
+          const id = safeId(input.report_id);
+          const sig = JSON.stringify([key(input.report_id), input.date_range ?? null, input.filters ?? null]);
+          const slot = runSlots.get(sig);
+          if (!slot && runSlots.size >= MAX_RUNS) { messages.push(tool(c.id, c.name, refused('At most 3 Reports per answer'))); continue; }
+          const ref = slot?.ref ?? `r${runSlots.size + 1}`;
           const reportName = id ? listed.find((r) => key(r.id) === id)?.name : undefined;
-          yield { type: 'step', step: 'running', ...(reportName ? { reportName } : {}) };
+          yield { type: 'step', step: 'running', ...(reportName ? { reportName } : {}), ref };
+          if (id && !runIds.includes(id)) runIds.push(id);
+          const out = yield* call(c.name, c.input);
+          if (out.ok || !REJECTED.includes(out.code)) {
+            const s = slot ?? { ref, reportKey: key(input.report_id) };
+            runSlots.set(sig, s);
+            if (out.ok) s.result = out.data as GroupedResult;
+          }
+          if (out.ok) {
+            lastFailure = null;
+            // Log only filter fields the report actually allows (never raw LLM text or values).
+            const d = yield* wait(dispatch(cfg, ctx, 'describe_report', { report_id: input.report_id }));
+            const allowed = new Set(d.ok ? (d.data as ReportInfo).filterableFields.map((f) => f.field) : []);
+            const sent = Array.isArray(input.filters) ? (input.filters as unknown[]) : [];
+            for (const f of sent.map(rec)) {
+              if (typeof f.field !== 'string' || !allowed.has(f.field)) continue;
+              const entry = { field: f.field, ...(typeof f.operator === 'string' && FILTER_OPS.has(f.operator) ? { operator: f.operator } : {}) };
+              if (!filters.some((x) => x.field === entry.field && x.operator === entry.operator)) filters.push(entry);
+            }
+            messages.push(tool(c.id, c.name, { ...out, ref }));
+          } else {
+            messages.push(tool(c.id, c.name, out));
+          }
+        } else if (c.name === 'lookup_records') {
+          if (lookupSlots >= MAX_LOOKUPS) { messages.push(tool(c.id, c.name, refused('At most 3 lookups per answer'))); continue; }
+          // Only an object the admin allowed is shown; never raw model text.
+          const object = typeof input.object === 'string' && Object.hasOwn(catalog.records.objects, input.object) ? input.object : undefined;
+          if (object) yield { type: 'step', step: 'lookup', object };
+          const out = yield* call(c.name, c.input);
+          if (out.ok || !REJECTED.includes(out.code)) lookupSlots++;
+          if (out.ok) {
+            const ref = `q${lookups.length + 1}`;
+            lookups.push({ ref, result: out.data as LookupResult });
+            messages.push(tool(c.id, c.name, { ...out, ref }));
+          } else {
+            messages.push(tool(c.id, c.name, out));
+          }
+        } else {
+          const out = yield* call(c.name, c.input);
+          if (out.ok && c.name === 'list_reports' && Array.isArray(out.data)) {
+            listed = out.data.map((r) => ({ id: String(rec(r).id ?? ''), name: String(rec(r).name ?? '') }));
+          }
+          if (out.ok && c.name === 'get_skill') skill = String(rec(out.data).slug ?? '') || undefined;
+          messages.push(tool(c.id, c.name, out));
         }
-        const out = await call(c.name, c.input);
-        if (out.ok && c.name === 'list_reports' && Array.isArray(out.data)) {
-          listed = out.data.map((r) => ({ id: String(rec(r).id ?? ''), name: String(rec(r).name ?? '') }));
-        }
-        if (out.ok && c.name === 'run_report') {
-          const data = out.data as GroupedResult;
-          runs.set(key(rec(c.input).report_id), data);
-          lastFailure = null;
-          // Log only filter fields the report actually allows (never raw LLM text or values).
-          const d = await dispatch(cfg, ctx, 'describe_report', { report_id: rec(c.input).report_id });
-          const allowed = new Set(d.ok ? (d.data as ReportInfo).filterableFields.map((f) => f.field) : []);
-          const sent = Array.isArray(rec(c.input).filters) ? (rec(c.input).filters as unknown[]) : [];
-          filters = sent.map(rec).filter((f) => typeof f.field === 'string' && allowed.has(f.field))
-            .map((f) => ({
-              field: f.field as string,
-              ...(typeof f.operator === 'string' && FILTER_OPS.has(f.operator) ? { operator: f.operator } : {}),
-            }));
-        }
-        messages.push(tool(c.id, c.name, out));
-        if (!out.ok && out.code === 'SESSION_EXPIRED') { outcome = { type: 'error', code: 'SESSION_EXPIRED' }; break; }
+        if (lastFailure === 'SESSION_EXPIRED') { outcome = { type: 'error', code: 'SESSION_EXPIRED' }; break; }
       }
       if (outcome) break;
 
@@ -184,20 +289,32 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
         messages.push(tool(fin.id, fin.name, { ok: false, code: 'INVALID_TOOL_INPUT', message: 'final_answer did not match the schema' }));
         continue;
       }
-      const usedId = parsed.report_ids[0];
-      if (usedId === 'NONE') { outcome = endError(); break; }
-      const result = runs.get(key(usedId));
-      if (!result) { outcome = endError(); break; }
-      reportId = safeId(usedId) ?? reportId;
-      const info = await call('describe_report', { report_id: usedId });
-      if (!info.ok) { outcome = { type: 'error', code: info.code }; break; }
-      outcome = { type: 'answer', answer: composeAnswer(parsed, [{ ref: 'r1', result, info: info.data as ReportInfo }], [], locale, cfg.currency) };
+      if (parsed.report_ids[0] === 'NONE') { outcome = endError(); break; }
+      // Only runs of the Reports the answer names, in run order, with their original refs.
+      const wanted = new Set(parsed.report_ids.map(key));
+      const used = [...runSlots.values()].filter((s) => s.result && wanted.has(s.reportKey))
+        .sort((a, b) => Number(a.ref.slice(1)) - Number(b.ref.slice(1)));
+      if (used.length === 0) { outcome = endError(); break; }
+      usedIds = [...new Set(used.map((s) => safeId(s.reportKey)).filter((x): x is string => !!x))];
+      const infos = new Map<string, ReportInfo>();
+      const runs: Run[] = [];
+      for (const s of used) {
+        if (!infos.has(s.reportKey)) {
+          const info = yield* call('describe_report', { report_id: s.reportKey });
+          if (!info.ok) { outcome = { type: 'error', code: info.code }; break; }
+          infos.set(s.reportKey, info.data as ReportInfo);
+        }
+        runs.push({ ref: s.ref, result: s.result!, info: infos.get(s.reportKey)! });
+      }
+      if (outcome) break;
+      outcome = { type: 'answer', answer: composeAnswer(parsed, runs, lookups, locale, cfg.currency) };
     }
     if (!outcome) {
       outcome = lastFailure && PASSTHROUGH.includes(lastFailure)
         ? { type: 'error', code: lastFailure } : { type: 'error', code: 'LLM_ERROR' };
     }
-  } catch {
+  } catch (e) {
+    if (e instanceof DeadlineExceeded) timedOut = true;
     outcome = { type: 'error', code: 'LLM_ERROR' };
   }
   yield outcome;
@@ -207,11 +324,14 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       event: 'chat',
       userHash: createHash('sha256').update(ctx.userId).digest('hex').slice(0, 12),
       questionChars: question.length,
-      reportId,
+      reportIds: usedIds ?? runIds,
       answered: outcome?.type === 'answer',
       filters,
-      ms: Date.now() - started,
-      code: !completed ? 'ABORTED' : outcome?.type === 'error' ? outcome.code : undefined,
+      lookups: lookups.map((l) => ({ object: l.result.object, count: l.result.rows.length })),
+      skill,
+      contextTurns,
+      ms: now() - started,
+      code: !completed ? 'ABORTED' : timedOut ? 'TIMEOUT' : outcome?.type === 'error' ? outcome.code : undefined,
       llmTurns,
     });
   }

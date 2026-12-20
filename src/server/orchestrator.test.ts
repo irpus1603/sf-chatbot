@@ -1,11 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '@/server/config';
 import type { LlmProvider, LlmTurn } from '@/server/llm';
 import type { ToolOutput } from '@/server/tools/tools';
 import type { GroupedResult, ReportInfo, UserCtx } from '@/server/types';
 vi.mock('@/server/catalog/store', () => ({ readCatalog: vi.fn(async () => ({ version: 1, reports: {}, skills: {}, records: { objects: {} } })) }));
 import { readCatalog } from '@/server/catalog/store';
-import { answerQuestion, buildSystemPrompt, type ChatEvent } from './orchestrator';
+import { answerQuestion, buildSystemPrompt, MAX_LLM_TURNS, type ChatEvent, type ContextTurn } from './orchestrator';
 
 const AMT = 's!CDF1';
 const RID = '00OAAAAAAAAAAAA'; // 15-char id
@@ -41,12 +41,12 @@ function harness(turns: LlmTurn[], overrides: Record<string, ToolOutput> = {}) {
   const outs: Record<string, ToolOutput> = {
     list_reports: list, run_report: { ok: true, data: result }, describe_report: { ok: true, data: info }, ...overrides,
   };
-  const dispatch = vi.fn(async (_c: Config, _x: UserCtx, name: string) => outs[name]);
+  const dispatch = vi.fn(async (_c: Config, _x: UserCtx, name: string, _input?: unknown): Promise<ToolOutput> => outs[name]);
   const lines: string[] = [];
   const logger = { info: (o: Record<string, unknown>) => void lines.push(JSON.stringify(o)) };
-  const run = async (q = 'secret question text'): Promise<ChatEvent[]> => {
+  const run = async (q = 'secret question text', extra: { context?: ContextTurn[]; deadlineMs?: number; now?: () => number } = {}): Promise<ChatEvent[]> => {
     const ev: ChatEvent[] = [];
-    for await (const e of answerQuestion({ cfg, ctx, llm, dispatch, locale: 'en', logger }, q)) ev.push(e);
+    for await (const e of answerQuestion({ cfg, ctx, llm, dispatch, locale: 'en', logger, ...extra }, q)) ev.push(e);
     return ev;
   };
   return { run, llm, dispatch, lines };
@@ -61,7 +61,7 @@ describe('answerQuestion', () => {
     ]);
     const ev = await h.run();
     expect(ev.map((e) => e.type)).toEqual(['step', 'step', 'answer']);
-    expect(ev[1]).toEqual({ type: 'step', step: 'running', reportName: info.name });
+    expect(ev[1]).toEqual({ type: 'step', step: 'running', reportName: info.name, ref: 'r1' });
     expect(ev[2].type === 'answer' && ev[2].answer.text).toBe('Total is Rp 2B.');
   });
 
@@ -75,11 +75,12 @@ describe('answerQuestion', () => {
     expect(ev.at(-1)).toMatchObject({ type: 'error', code: 'NO_MATCH' });
   });
 
-  it('6 turns without an answer gives LLM_ERROR', async () => {
-    const h = harness(Array.from({ length: 7 }, () => turn(tc('list_reports'))));
+  it('10 turns without an answer gives LLM_ERROR', async () => {
+    expect(MAX_LLM_TURNS).toBe(10);
+    const h = harness(Array.from({ length: 11 }, () => turn(tc('list_reports'))));
     const ev = await h.run();
     expect(ev.at(-1)).toEqual({ type: 'error', code: 'LLM_ERROR' });
-    expect(h.llm.complete).toHaveBeenCalledTimes(6);
+    expect(h.llm.complete).toHaveBeenCalledTimes(10);
   });
 
   it('NO_ACCESS dispatch failure then final answer without a run gives NO_ACCESS', async () => {
@@ -219,7 +220,7 @@ describe('answerQuestion', () => {
       turn(tc('final_answer', final())),
     ]).run();
     const steps = ev.filter((e) => e.type === 'step');
-    expect(steps[1]).toEqual({ type: 'step', step: 'running', reportName: info.name });
+    expect(steps[1]).toEqual({ type: 'step', step: 'running', reportName: info.name, ref: 'r1' });
     expect(JSON.stringify(steps)).not.toContain('2025-13');
   });
 
@@ -228,10 +229,10 @@ describe('answerQuestion', () => {
       { run_report: { ok: false, code: 'INVALID_TOOL_INPUT', message: 'x' } });
     await h.run();
     expect(h.lines[0]).not.toContain('Customer');
-    expect(h.lines[0]).not.toContain('reportId');
+    expect(h.lines[0]).toContain('"reportIds":[]');
     const ok = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final()))]);
     await ok.run();
-    expect(ok.lines[0]).toContain(`"reportId":"${RID}"`);
+    expect(ok.lines[0]).toContain(`"reportIds":["${RID}"]`);
   });
 
   it('logs only known filter operators', async () => {
@@ -250,6 +251,230 @@ describe('answerQuestion', () => {
     expect(msgs.some((m) => m.role === 'assistant' && !('toolCalls' in m) && !m.content)).toBe(false);
     // The array is shared with later turns: [system, question, nudge, ...].
     expect(msgs[2]).toEqual({ role: 'user', content: 'Use the tools and finish with final_answer.' });
+  });
+});
+
+describe('answerQuestion runs, lookups, deadline, context', () => {
+  const RID2 = '00OBBBBBBBBBBBB';
+  const RID3 = '00OCCCCCCCCCCCC';
+  const RID4 = '00ODDDDDDDDDDDD';
+  const infoFor = (id: string, name: string): ReportInfo => ({ ...info, id, name });
+  const resultFor = (id: string, name: string, total: number): GroupedResult =>
+    ({ ...result, reportId: id, reportName: name, grandTotal: { [AMT]: total } });
+  const NAMES: Record<string, string> = { [RID]: info.name, [RID2]: 'Pipeline', [RID3]: 'Wins', [RID4]: 'Losses' };
+  function multi(turns: LlmTurn[], lookup?: ToolOutput) {
+    const h = harness(turns);
+    h.dispatch.mockImplementation(async (_c, _x, name, input) => {
+      const id = String((input as { report_id?: string })?.report_id ?? '').slice(0, 15);
+      if (name === 'list_reports') return { ok: true, data: Object.entries(NAMES).map(([i, n]) => ({ id: i, name: n })) };
+      if (name === 'describe_report') return { ok: true, data: infoFor(id, NAMES[id]) };
+      if (name === 'run_report') return { ok: true, data: resultFor(id, NAMES[id], id === RID ? 2e9 : 3e9) };
+      if (name === 'lookup_records' && lookup) return lookup;
+      return { ok: false, code: 'INVALID_TOOL_INPUT', message: 'x' };
+    });
+    return h;
+  }
+  const toolMsgs = (h: ReturnType<typeof harness>) =>
+    (vi.mocked(h.llm.complete).mock.calls.at(-1)![0] as { role: string; content: string }[]).filter((m) => m.role === 'tool').map((m) => m.content);
+
+  it('two runs then report_ids [a,b] gives an answer with two sources and both refs filled', async () => {
+    const h = multi([
+      turn(tc('list_reports')),
+      turn(tc('run_report', { report_id: RID }), tc('run_report', { report_id: RID2 })),
+      turn(tc('final_answer', final({ report_ids: [RID, RID2], text: 'A {{total@r1:s!CDF1}} B {{total@r2:s!CDF1}}.' }))),
+    ]);
+    const ev = await h.run();
+    expect(ev.filter((e) => e.type === 'step' && e.step === 'running')).toEqual([
+      { type: 'step', step: 'running', reportName: info.name, ref: 'r1' },
+      { type: 'step', step: 'running', reportName: 'Pipeline', ref: 'r2' },
+    ]);
+    const last = ev.at(-1)!;
+    expect(last.type).toBe('answer');
+    if (last.type !== 'answer') return;
+    expect(last.answer.sources.map((s) => s.reportId)).toEqual([RID, RID2]);
+    expect(last.answer.text).toBe('A Rp 2B B Rp 3B.');
+    expect(h.lines[0]).toContain(`"reportIds":["${RID}","${RID2}"]`);
+  });
+
+  it('only the Reports listed in report_ids become sources, keeping their refs', async () => {
+    const h = multi([
+      turn(tc('run_report', { report_id: RID }), tc('run_report', { report_id: RID2 })),
+      turn(tc('final_answer', final({ report_ids: [RID2], text: 'B {{total@r2:s!CDF1}}.', headline_ref: 'r2', chart: null }))),
+    ]);
+    const last = (await h.run()).at(-1)!;
+    expect(last.type === 'answer' && last.answer.sources.map((s) => s.reportId)).toEqual([RID2]);
+    expect(last.type === 'answer' && last.answer.text).toBe('B Rp 3B.');
+  });
+
+  it('a 4th run is refused without calling Salesforce; a re-run with the same inputs reuses its ref', async () => {
+    const h = multi([
+      turn(tc('run_report', { report_id: RID }), tc('run_report', { report_id: RID2 }), tc('run_report', { report_id: RID3 })),
+      turn(tc('run_report', { report_id: RID2 }), tc('run_report', { report_id: RID4 })),
+      turn(tc('final_answer', final())),
+    ]);
+    const ev = await h.run();
+    const running = ev.filter((e) => e.type === 'step' && e.step === 'running');
+    expect(running.map((e) => 'ref' in e && e.ref)).toEqual(['r1', 'r2', 'r3', 'r2']);
+    const runCalls = h.dispatch.mock.calls.filter((c) => c[2] === 'run_report').map((c) => (c[3] as { report_id: string }).report_id);
+    expect(runCalls).not.toContain(RID4);
+    expect(toolMsgs(h).some((c) => c.includes('At most 3 Reports per answer') && c.includes('INVALID_TOOL_INPUT'))).toBe(true);
+    expect(ev.at(-1)?.type).toBe('answer');
+  });
+
+  it('a run rejected before running (invalid input) does not use up a ref', async () => {
+    const h = multi([turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final()))]);
+    let first = true;
+    const base = h.dispatch.getMockImplementation()!;
+    h.dispatch.mockImplementation(async (c, x, name, input) => {
+      if (name === 'run_report' && first) { first = false; return { ok: false, code: 'INVALID_TOOL_INPUT', message: 'bad field' }; }
+      return base(c, x, name, input);
+    });
+    h.llm.complete = vi.fn()
+      .mockResolvedValueOnce(turn(tc('run_report', { report_id: RID, filters: [{ field: 'X', operator: 'equals', value: 'v' }] })))
+      .mockResolvedValueOnce(turn(tc('run_report', { report_id: RID })))
+      .mockResolvedValueOnce(turn(tc('final_answer', final())));
+    const ev = await h.run();
+    expect(ev.filter((e) => e.type === 'step' && e.step === 'running').map((e) => 'ref' in e && e.ref)).toEqual(['r1', 'r1']);
+    expect(ev.at(-1)?.type).toBe('answer');
+  });
+
+  const lookupData = {
+    object: 'Opportunity', objectLabel: 'Opportunity',
+    columns: [{ field: 'Name', label: 'Name', type: 'string' }], rows: [['Deal SecretCo'], ['Deal Other']], droppedFields: [], total: 2,
+  };
+  const withObjects = () => vi.mocked(readCatalog).mockResolvedValueOnce({
+    version: 1, reports: {}, skills: {}, records: { objects: { Opportunity: { fields: ['Name'] } } },
+  });
+
+  it('lookup_records emits a lookup step, its records reach the answer, and the log has only object and count', async () => {
+    withObjects();
+    const h = multi([
+      turn(tc('run_report', { report_id: RID }), tc('lookup_records', { object: 'Opportunity', fields: ['Name'], filters: [{ field: 'Name', operator: 'contains', value: 'FilterSecret' }] })),
+      turn(tc('final_answer', final({ text: 'Found {{count@q1}} deals.', records: ['q1'] }))),
+    ], { ok: true, data: lookupData });
+    const ev = await h.run();
+    expect(ev).toContainEqual({ type: 'step', step: 'lookup', object: 'Opportunity' });
+    const last = ev.at(-1)!;
+    expect(last.type).toBe('answer');
+    if (last.type !== 'answer') return;
+    expect(last.answer.records).toEqual([{ ref: 'q1', title: 'Opportunity', columns: ['Name'], rows: [['Deal SecretCo'], ['Deal Other']] }]);
+    expect(last.answer.text).toBe('Found 2 deals.');
+    expect(h.lines[0]).toContain('"lookups":[{"object":"Opportunity","count":2}]');
+    expect(h.lines[0]).not.toContain('SecretCo');
+    expect(h.lines[0]).not.toContain('FilterSecret');
+  });
+
+  it('a lookup on an object not in the catalog emits no step with model text', async () => {
+    withObjects();
+    const h = multi([
+      turn(tc('lookup_records', { object: 'PT Private Name', fields: ['Name'] })),
+      turn(tc('final_answer', final({ report_ids: ['NONE'] }))),
+    ]);
+    const ev = await h.run();
+    expect(JSON.stringify(ev)).not.toContain('Private');
+    expect(h.lines[0]).toContain('"lookups":[]');
+  });
+
+  it('a 4th lookup is refused; rejected lookups (NO_ACCESS, INVALID_TOOL_INPUT) do not count', async () => {
+    withObjects();
+    const lk = () => tc('lookup_records', { object: 'Opportunity', fields: ['Name'] });
+    const h = multi([
+      turn(lk(), lk(), lk()),
+      turn(lk(), lk(), lk()),
+      turn(tc('final_answer', final({ report_ids: ['NONE'] }))),
+    ]);
+    let i = 0;
+    const base = h.dispatch.getMockImplementation()!;
+    h.dispatch.mockImplementation(async (c, x, name, input) => {
+      if (name !== 'lookup_records') return base(c, x, name, input);
+      i++;
+      if (i === 1) return { ok: false, code: 'NO_ACCESS', message: 'No readable fields' };
+      if (i === 2) return { ok: false, code: 'INVALID_TOOL_INPUT', message: 'bad' };
+      return { ok: true, data: lookupData };
+    });
+    await h.run();
+    expect(h.dispatch.mock.calls.filter((c) => c[2] === 'lookup_records')).toHaveLength(5);
+    const msgs = toolMsgs(h);
+    expect(msgs.filter((c) => c.includes('At most 3 lookups per answer'))).toHaveLength(1);
+    expect(msgs.filter((c) => c.includes('"ref":"q'))).toHaveLength(3);
+    expect(msgs.some((c) => c.includes('"code":"NO_ACCESS"'))).toBe(true);
+  });
+
+  it('context turns go as one user message before the question, at most 5, newest last', async () => {
+    const turns: ContextTurn[] = Array.from({ length: 6 }, (_, i) => ({
+      question: `Q${i}`, answerText: `A${i}`, reports: [`Rep${i}`], periods: ['This Fiscal Quarter'], filters: ['Segment equals Cloud'], lookups: ['Opportunity'],
+      ...(i === 5 ? { failed: true, answerText: undefined } : {}),
+    }));
+    const h = harness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('now?', { context: turns });
+    const msgs = vi.mocked(h.llm.complete).mock.calls[0][0] as { role: string; content: string }[];
+    // The array is shared with later turns: [system, context, question, ...].
+    expect(msgs.slice(0, 3).map((m) => m.role)).toEqual(['system', 'user', 'user']);
+    const c = msgs[1].content;
+    expect(c.startsWith('Earlier in this chat:')).toBe(true);
+    expect(c).not.toContain('Q0');
+    for (const s of ['Q1', 'A1', 'Rep1', 'This Fiscal Quarter', 'Segment equals Cloud', 'Opportunity', 'Q5']) expect(c).toContain(s);
+    expect(c.indexOf('Q1')).toBeLessThan(c.indexOf('Q5'));
+    expect(c).toMatch(/1\. /);
+    expect(c).toMatch(/5\. /);
+    expect(msgs[2]).toEqual({ role: 'user', content: 'now?' });
+    expect(h.lines[0]).toContain('"contextTurns":5');
+    expect(h.lines[0]).not.toContain('Q1');
+  });
+
+  it('without context there is no context message', async () => {
+    const h = harness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('q', { context: [] });
+    const msgs = vi.mocked(h.llm.complete).mock.calls[0][0] as { role: string; content: string }[];
+    expect(msgs[1]).toEqual({ role: 'user', content: 'q' });
+    expect(h.lines[0]).toContain('"contextTurns":0');
+  });
+
+  it('logs the last get_skill slug', async () => {
+    const h = harness([turn(tc('get_skill', { skill_id: 'win-rate' })), turn(tc('final_answer', final({ report_ids: ['NONE'] })))],
+      { get_skill: { ok: true, data: { slug: 'win-rate', name: 'n', instructions: 'i', reportIds: [] } } });
+    await h.run();
+    expect(h.lines[0]).toContain('"skill":"win-rate"');
+  });
+
+  it('deadline exceeded (fake now) gives LLM_ERROR and logs TIMEOUT', async () => {
+    let t = 0;
+    const now = () => t;
+    const h = harness([turn(tc('list_reports')), turn(tc('list_reports')), turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    h.dispatch.mockImplementation(async () => { t += 130_000; return list; });
+    const ev = await h.run('q', { now });
+    expect(ev.at(-1)).toEqual({ type: 'error', code: 'LLM_ERROR' });
+    expect(h.llm.complete).toHaveBeenCalledTimes(1);
+    expect(h.lines[0]).toContain('"code":"TIMEOUT"');
+  });
+
+  describe('with fake timers', () => {
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('emits a thinking heartbeat when an LLM call takes over 15 s, and leaks no timer', async () => {
+      vi.useFakeTimers();
+      const h = harness([]);
+      const replies = [turn(tc('final_answer', final({ report_ids: ['NONE'] })))];
+      h.llm.complete = vi.fn(() => new Promise<LlmTurn>((res) => setTimeout(() => res(replies.shift()!), 20_000)));
+      const p = h.run();
+      await vi.advanceTimersByTimeAsync(20_000);
+      const ev = await p;
+      expect(ev.map((e) => (e.type === 'step' ? e.step : e.type))).toEqual(['finding', 'thinking', 'error']);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('a hung LLM call ends with LLM_ERROR at the deadline, ignoring its late result', async () => {
+      vi.useFakeTimers();
+      const h = harness([]);
+      h.llm.complete = vi.fn(() => new Promise<LlmTurn>(() => {}));
+      const p = h.run('q', { deadlineMs: 40_000 });
+      await vi.advanceTimersByTimeAsync(40_000);
+      const ev = await p;
+      expect(ev.at(-1)).toEqual({ type: 'error', code: 'LLM_ERROR' });
+      expect(ev.filter((e) => e.type === 'step' && e.step === 'thinking')).toHaveLength(2);
+      expect(h.lines[0]).toContain('"code":"TIMEOUT"');
+      expect(vi.getTimerCount()).toBe(0);
+    });
   });
 });
 
