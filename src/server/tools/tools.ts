@@ -242,6 +242,15 @@ export function checkToolInput(name: string, input: unknown): ToolOutput | null 
   return p.ok ? null : p.out;
 }
 
+// A report_id that is not in the user's list (often an id the model made up). Answered as NO_MATCH,
+// which uses no run slot, and with the real ids so the model can correct itself on the next turn.
+async function unknownReport(cfg: Config, c: UserCtx, id: string): Promise<AppError> {
+  const reports = await listReports(cfg, c);
+  const list = reports.slice(0, 40).map((r) => `${r.id} = ${r.name}`).join('; ');
+  const shown = id.replace(/[^A-Za-z0-9]/g, '').slice(0, 30);
+  return new AppError('NO_MATCH', `report_id "${shown}" is not an available Report. Use one of these ids exactly as written: ${list || '(none)'}`);
+}
+
 async function authed<T>(cfg: Config, ctx: UserCtx, fn: (c: UserCtx) => Promise<T>): Promise<T> {
   const tokens = await getTokens(cfg, ctx.userId);
   if (!tokens) throw new AppError('SESSION_EXPIRED', 'No stored tokens');
@@ -266,8 +275,11 @@ export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, inpu
       case 'describe_report': {
         const p = parse(reportIdInput, input);
         if (!p.ok) return p.out;
-        const info = await authed(cfg, ctx, (c) => resolveAllowedReport(cfg, c, p.value.report_id));
-        if (!info) return { ok: false, code: 'NO_ACCESS', message: 'Report not available' };
+        const info = await authed(cfg, ctx, async (c) => {
+          const found = await resolveAllowedReport(cfg, c, p.value.report_id);
+          if (!found) throw await unknownReport(cfg, c, p.value.report_id);
+          return found;
+        });
         return { ok: true, data: info };
       }
       case 'run_report': {
@@ -276,7 +288,7 @@ export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, inpu
         const { report_id, date_range, filters } = p.value;
         const data = await authed(cfg, ctx, async (c) => {
           const info = await resolveAllowedReport(cfg, c, report_id);
-          if (!info) throw new AppError('NO_ACCESS', 'Report not available');
+          if (!info) throw await unknownReport(cfg, c, report_id);
           if (!info.supported) {
             throw new AppError('NO_MATCH', `This ${info.format} Report is not supported yet (only SUMMARY and MATRIX Reports can be run); tell the user it cannot be answered from this Report`);
           }

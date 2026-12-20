@@ -44,8 +44,11 @@ describe('dispatchTool run_report', () => {
     expect(out.ok === false && out.message).toMatch(/not supported/i);
     expect(runReport).not.toHaveBeenCalled();
   });
-  it('rejects an unknown report id without running', async () => {
-    expect(await run({ report_id: '00OMS000000Zzzz2AS' })).toMatchObject({ ok: false, code: 'NO_ACCESS' });
+  it('rejects an unknown report id without running, as NO_MATCH listing the real ids', async () => {
+    const out = await run({ report_id: '00OMS000000Zzzz2AS' });
+    expect(out).toMatchObject({ ok: false, code: 'NO_MATCH' });
+    expect(out.ok === false && out.message).toContain(`${report.id} = ${report.name}`);
+    expect(out.ok === false && out.message).toContain('00OMS000000Zzzz2AS');
     expect(runReport).not.toHaveBeenCalled();
   });
   it('rejects an invalid date literal', async () => {
@@ -109,9 +112,9 @@ describe('dispatchTool other tools', () => {
     expect(first.notes).toBe('n1');
     expect(Object.keys(first).sort()).toEqual(['aggregates', 'dateFilter', 'description', 'groupings', 'id', 'name', 'notes', 'supported']);
   });
-  it('describe_report returns canonical info, NO_ACCESS when unknown, validates input', async () => {
+  it('describe_report returns canonical info, NO_MATCH with the real ids when unknown, validates input', async () => {
     expect(await dispatchTool(cfg, ctx, 'describe_report', { report_id: ID })).toEqual({ ok: true, data: report });
-    expect(await dispatchTool(cfg, ctx, 'describe_report', { report_id: 'nope' })).toMatchObject({ code: 'NO_ACCESS' });
+    expect(await dispatchTool(cfg, ctx, 'describe_report', { report_id: 'nope' })).toMatchObject({ code: 'NO_MATCH', message: expect.stringContaining(report.id) });
     expect(await dispatchTool(cfg, ctx, 'describe_report', {})).toMatchObject({ code: 'INVALID_TOOL_INPUT' });
     expect(await dispatchTool(cfg, ctx, 'describe_report', null)).toMatchObject({ code: 'INVALID_TOOL_INPUT' });
   });
