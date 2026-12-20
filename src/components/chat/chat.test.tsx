@@ -16,8 +16,8 @@ import { ErrorNotice } from './ErrorNotice';
 import { ProgressSteps } from './ProgressSteps';
 import { buildCsv } from './csv';
 
-vi.mock('@/lib/chatClient', () => ({ askQuestion: vi.fn(), pushRecent: vi.fn(), getRecent: vi.fn(() => []) }));
-vi.mock('@/i18n/navigation', () => ({ Link: () => null, usePathname: () => '/', useRouter: () => ({ replace: vi.fn() }) }));
+vi.mock('@/lib/chatClient', () => ({ askQuestion: vi.fn() }));
+vi.mock('@/i18n/navigation', () => ({ Link: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>, usePathname: () => '/', useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock('./ChartView', () => ({ ChartView: vi.fn(() => <div data-testid="chart" />) }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -315,5 +315,62 @@ describe('ChatScreen scrolling', () => {
     cleanup();
     render(wrap(<ErrorNotice code="CHAT_FULL" folder="f" onAsk={vi.fn()} />, 'id'));
     expect(screen.getByRole('alert').textContent).toBe('Obrolan ini sudah penuh. Mulai pertanyaan baru.');
+  });
+});
+
+describe('ChatScreen history', () => {
+  const stored = { summary: { id: 'abc', title: 'T', createdAt: 1, updatedAt: 2 }, turns: [
+    { question: 'What was revenue?', answer: answer(), model: undefined, at: 1766138400000 },
+    { question: 'And now?', error: { code: 'NO_DATA' }, at: 1766138500000 },
+  ] };
+  const stubFetch = (status: number, body?: unknown) =>
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body ? JSON.stringify(body) : null, { status })));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('reopens a chat: stored question, answer with an as-of label, and a stored error', async () => {
+    stubFetch(200, stored);
+    render(wrap(<ChatScreen folder="f" currency="IDR" chatId="abc" />));
+    expect(await screen.findByText('What was revenue?')).toBeTruthy();
+    expect(screen.getByText('Revenue is led by Cloud.')).toBeTruthy();
+    expect(screen.getByText(/^As of .*2026/)).toBeTruthy();
+    expect(screen.getByText('And now?')).toBeTruthy();
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/conversations/abc');
+  });
+
+  it('a follow-up in a reopened chat sends its conversationId', async () => {
+    stubFetch(200, stored);
+    vi.mocked(askQuestion).mockImplementation(async (_q, _l, onEvent) => { onEvent({ type: 'error', code: 'NO_DATA' }); });
+    render(wrap(<ChatScreen folder="f" currency="IDR" chatId="abc" />));
+    await screen.findByText('What was revenue?');
+    await userEvent.type(screen.getByRole('textbox'), 'more{Enter}');
+    expect(vi.mocked(askQuestion).mock.calls[0][3]).toEqual({ conversationId: 'abc' });
+  });
+
+  it('a new chat: the conversation event updates the URL without navigating and is reused for follow-ups', async () => {
+    stubFetch(200, { chats: [] });
+    const replace = vi.spyOn(window.history, 'replaceState');
+    vi.mocked(askQuestion).mockImplementation(async (_q, _l, onEvent) => {
+      onEvent({ type: 'conversation', id: 'newid', title: 'hello' });
+      onEvent({ type: 'error', code: 'NO_DATA' });
+    });
+    render(wrap(<ChatScreen folder="f" currency="IDR" />));
+    await userEvent.type(screen.getByRole('textbox'), 'hello{Enter}');
+    await screen.findByRole('alert');
+    expect(replace).toHaveBeenCalledWith(null, '', '/en/c/newid');
+    expect(vi.mocked(askQuestion).mock.calls[0][3]).toEqual({ conversationId: undefined });
+    await userEvent.type(screen.getByRole('textbox'), 'again{Enter}');
+    await vi.waitFor(() => expect(vi.mocked(askQuestion).mock.calls[1][3]).toEqual({ conversationId: 'newid' }));
+    expect(vi.mocked(fetch).mock.calls.some((c) => c[0] === '/api/conversations')).toBe(true);
+  });
+
+  it('a 404 shows the localized "no longer available" notice with a link to a new chat', async () => {
+    stubFetch(404, { code: 'NOT_FOUND' });
+    render(wrap(<ChatScreen folder="f" currency="IDR" chatId="gone" />));
+    expect((await screen.findByRole('alert')).textContent).toBe('This chat is no longer available.');
+    expect(screen.getByRole('link', { name: 'Start a new chat' }).getAttribute('href')).toBe('/');
+    cleanup();
+    render(wrap(<ChatScreen folder="f" currency="IDR" chatId="gone" />, 'id'));
+    expect((await screen.findByRole('alert')).textContent).toBe('Obrolan ini sudah tidak tersedia.');
   });
 });

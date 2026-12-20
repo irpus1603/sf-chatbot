@@ -28,14 +28,21 @@ const reports = [
   { id: '00O000000000002AAA', name: 'Status Order Count', description: 'Orders by status' },
 ];
 
+const chats = [
+  { id: 'cur', title: 'Top products YTD', createdAt: 2, updatedAt: 2 },
+  { id: 'old', title: 'Orders by status', createdAt: 1, updatedAt: 1 },
+];
+
 function sidebar(over: Partial<React.ComponentProps<typeof Sidebar>> = {}) {
   const onAsk = vi.fn();
   const onNew = vi.fn();
+  const onRename = vi.fn();
+  const onDelete = vi.fn();
   render(wrap(
-    <Sidebar recent={['Top products YTD']} reports={reports} onAsk={onAsk} onNew={onNew}
+    <Sidebar chats={chats} currentChatId="cur" onRename={onRename} onDelete={onDelete} reports={reports} onAsk={onAsk} onNew={onNew}
       user={{ displayName: 'Test User' }} {...over} />,
   ));
-  return { onAsk, onNew };
+  return { onAsk, onNew, onRename, onDelete };
 }
 
 describe('Sidebar', () => {
@@ -61,12 +68,29 @@ describe('Sidebar', () => {
     expect(screen.getByText('Revenue grouped by service line')).toBeTruthy();
   });
 
-  it('recent questions and New question call back', async () => {
-    const { onAsk, onNew } = sidebar();
-    await userEvent.click(screen.getByRole('button', { name: 'Top products YTD' }));
-    expect(onAsk).toHaveBeenCalledWith('Top products YTD');
+  it('lists chats as links to /c/<id>, marks the current one, and New question calls back', async () => {
+    const { onNew } = sidebar();
+    const cur = screen.getByRole('link', { name: 'Top products YTD' });
+    expect(cur.getAttribute('href')).toBe('/c/cur');
+    expect(cur.getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('link', { name: 'Orders by status' }).getAttribute('aria-current')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: /New question/ }));
     expect(onNew).toHaveBeenCalled();
+  });
+
+  it('renames a chat inline and deletes it after a confirmation', async () => {
+    const { onRename, onDelete } = sidebar();
+    await userEvent.click(screen.getByRole('button', { name: 'Options for Orders by status' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    const input = screen.getByRole('textbox', { name: 'Chat name' });
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Status report{Enter}');
+    expect(onRename).toHaveBeenCalledWith('old', 'Status report');
+    await userEvent.click(screen.getByRole('button', { name: 'Options for Top products YTD' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(onDelete).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    expect(onDelete).toHaveBeenCalledWith('cur');
   });
 
   it('shows the signed-in user and a logout link', () => {

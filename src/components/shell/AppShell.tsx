@@ -3,8 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { useTranslations } from 'next-intl';
 import { usePathname, useRouter } from '@/i18n/navigation';
-import { parseRecent, RECENT_KEY } from '@/lib/recent';
-import { readStored, subscribeStored } from '@/lib/storage';
+import { deleteChat, dropLegacyRecent, getChatsSnapshot, getServerChats, refreshChats, renameChat, subscribeChats } from '@/lib/chats';
 import { Ambient } from './Ambient';
 import { Sidebar, type SidebarReport } from './Sidebar';
 import { TopBar } from './TopBar';
@@ -38,17 +37,27 @@ function useReports() {
 export function AppShell({ displayName, isAdmin = false, children }: { displayName: string; isAdmin?: boolean; children: React.ReactNode }) {
   const t = useTranslations('app');
   const { reports, status } = useReports();
-  const rawRecent = useSyncExternalStore(subscribeStored, () => readStored(RECENT_KEY), () => null);
-  const recent = useMemo(() => parseRecent(rawRecent), [rawRecent]);
+  const chats = useSyncExternalStore(subscribeChats, getChatsSnapshot, getServerChats);
+  useEffect(() => { dropLegacyRecent(); void refreshChats(); }, []);
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<ShellState>({ draft: '', draftId: 0, newId: 0 });
   /* The chat lives at '/'. From another page (Settings), the sidebar's actions go back to it;
      the shell keeps its state across that navigation, so the chat opens with the draft. */
   const router = useRouter();
   const pathname = usePathname();
-  const toChat = useCallback(() => { if (pathname !== '/') router.push('/'); }, [pathname, router]);
-  const onAsk = useCallback((q: string) => { setState((s) => ({ ...s, draft: q, draftId: s.draftId + 1 })); toChat(); }, [toChat]);
-  const onNew = useCallback(() => { setState((s) => ({ draft: '', draftId: s.draftId + 1, newId: s.newId + 1 })); toChat(); }, [toChat]);
+  const currentChatId = /^\/c\/([^/]+)$/.exec(pathname)?.[1] ?? null;
+  const onAsk = useCallback((q: string) => {
+    setState((s) => ({ ...s, draft: q, draftId: s.draftId + 1 }));
+    if (pathname !== '/' && !pathname.startsWith('/c/')) router.push('/');
+  }, [pathname, router]);
+  const onNew = useCallback(() => {
+    setState((s) => ({ draft: '', draftId: s.draftId + 1, newId: s.newId + 1 }));
+    if (pathname !== '/') router.push('/');
+  }, [pathname, router]);
+  const onRename = useCallback((id: string, title: string) => { void renameChat(id, title); }, []);
+  const onDelete = useCallback((id: string) => {
+    void deleteChat(id).then((ok) => { if (ok && id === currentChatId) router.replace('/'); });
+  }, [currentChatId, router]);
 
   /* Opens the drawer (mobile) and moves focus to the Reports heading in the sidebar. */
   const openReports = useCallback(() => {
@@ -65,7 +74,7 @@ export function AppShell({ displayName, isAdmin = false, children }: { displayNa
     <div className="app-glass shell">
       <Ambient />
       <div className="g-app">
-        <Sidebar recent={recent} reports={reports} status={status} onAsk={onAsk} onNew={onNew}
+        <Sidebar chats={chats} currentChatId={currentChatId} onRename={onRename} onDelete={onDelete} reports={reports} status={status} onAsk={onAsk} onNew={onNew}
           user={{ displayName }} isAdmin={isAdmin} open={open} onClose={() => setOpen(false)} />
         <section className="g-main">
           <TopBar title={t('title')} menuOpen={open} onMenu={() => setOpen((o) => !o)} />

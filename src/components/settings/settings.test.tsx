@@ -38,7 +38,7 @@ async function mount(v: unknown, fetchImpl?: (url: string, init?: RequestInit) =
 const card = (name: string) => screen.getByRole('group', { name });
 
 describe('Sidebar settings link', () => {
-  const props = { recent: [], reports: [], onAsk: vi.fn(), onNew: vi.fn(), user: { displayName: 'U' } };
+  const props = { chats: [], reports: [], onAsk: vi.fn(), onNew: vi.fn(), user: { displayName: 'U' } };
   it('is hidden for non-admins', () => {
     render(wrap(<Sidebar {...props} />));
     expect(screen.queryByRole('link', { name: 'Settings' })).toBeNull();

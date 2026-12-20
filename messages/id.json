@@ -19,8 +19,6 @@
   },
   "sidebar": {
     "newQuestion": "Pertanyaan baru",
-    "recent": "Terbaru",
-    "noRecent": "Pertanyaan Anda akan tampil di sini.",
     "reports": "Laporan yang bisa saya gunakan",
     "loadingReports": "Memuat laporan…",
     "noReports": "Belum ada laporan yang tersedia untuk Anda.",
@@ -30,7 +28,16 @@
     "signedIn": "Masuk dengan Salesforce",
     "signOut": "Keluar",
     "close": "Tutup menu",
-    "settings": "Pengaturan"
+    "settings": "Pengaturan",
+    "chats": "Obrolan",
+    "noChats": "Obrolan Anda akan muncul di sini.",
+    "chatMenu": "Opsi untuk {title}",
+    "rename": "Ganti nama",
+    "renameLabel": "Nama obrolan",
+    "save": "Simpan nama",
+    "delete": "Hapus",
+    "cancel": "Batal",
+    "deleteConfirm": "Hapus obrolan ini?"
   },
   "topbar": {
     "menu": "Buka menu",
@@ -99,6 +106,13 @@
       "INVALID_TOOL_INPUT": "Saya belum cukup memahami permintaan ini untuk menjalankan laporan. Coba susun ulang pertanyaannya.",
       "CHAT_FULL": "Obrolan ini sudah penuh. Mulai pertanyaan baru.",
       "AUTH_ERROR": "Proses masuk Salesforce belum diatur dengan benar untuk aplikasi ini. Silakan hubungi administrator Anda."
+    },
+    "history": {
+      "loading": "Memuat obrolan…",
+      "gone": "Obrolan ini sudah tidak tersedia.",
+      "loadError": "Obrolan ini tidak dapat dimuat.",
+      "newChat": "Mulai obrolan baru",
+      "asOf": "Per {time}"
     }
   },
   "boundary": {

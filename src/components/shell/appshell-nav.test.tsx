@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { NextIntlClientProvider } from 'next-intl';
 import en from '../../../messages/en.json';
 import { AppShell } from './AppShell';
-import { RECENT_KEY } from '@/lib/recent';
+import { resetChats } from '@/lib/chats';
 
 const nav = vi.hoisted(() => ({ path: '/settings', push: vi.fn(), replace: vi.fn() }));
 vi.mock('@/i18n/navigation', () => ({
@@ -14,10 +14,20 @@ vi.mock('@/i18n/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
 }));
 
+const chatList = [{ id: 'c1', title: 'Top products YTD', createdAt: 1, updatedAt: 1 }, { id: 'c2', title: 'Newer chat', createdAt: 2, updatedAt: 2 }];
+
 beforeEach(() => {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ reports: [] }), { status: 200 })));
-  localStorage.setItem(RECENT_KEY, JSON.stringify(['Top products YTD']));
-  nav.push.mockClear();
+  resetChats();
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/api/conversations') return new Response(JSON.stringify({ chats: chatList }), { status: 200 });
+    if (url.startsWith('/api/conversations/')) {
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+      return new Response(JSON.stringify({ id: 'c1', title: 'Renamed', createdAt: 1, updatedAt: 3 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ reports: [] }), { status: 200 });
+  }));
+  localStorage.setItem('cb_recent', JSON.stringify(['old']));
+  nav.push.mockClear(); nav.replace.mockClear();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
@@ -35,11 +45,35 @@ describe('AppShell navigation back to the chat', () => {
     expect(nav.push).toHaveBeenCalledWith('/');
   });
 
-  it('a recent question on the Settings page goes to the chat', async () => {
-    nav.path = '/settings';
+  it('lists chats newest first from the API and removes the old recent list once', async () => {
+    nav.path = '/c/c1';
     shell();
-    await userEvent.click(await screen.findByRole('button', { name: 'Top products YTD' }));
-    expect(nav.push).toHaveBeenCalledWith('/');
+    const links = await screen.findAllByRole('link', { name: /Top products YTD|Newer chat/ });
+    expect(links.map((l) => l.textContent)).toEqual(['Newer chat', 'Top products YTD']);
+    expect(links[1].getAttribute('aria-current')).toBe('page');
+    expect(links[1].getAttribute('href')).toBe('/c/c1');
+    expect(localStorage.getItem('cb_recent')).toBeNull();
+  });
+
+  it('rename and delete call the API; deleting the open chat returns to /', async () => {
+    nav.path = '/c/c1';
+    shell();
+    await screen.findByRole('link', { name: 'Newer chat' });
+    const fetchMock = vi.mocked(fetch);
+    await userEvent.click(screen.getByRole('button', { name: 'Options for Newer chat' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Rename' }));
+    const input = screen.getByRole('textbox', { name: 'Chat name' });
+    await userEvent.clear(input);
+    await userEvent.type(input, 'Renamed{Enter}');
+    const patch = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'PATCH')!;
+    expect(patch[0]).toBe('/api/conversations/c2');
+    expect(JSON.parse((patch[1] as RequestInit).body as string)).toEqual({ title: 'Renamed' });
+    await userEvent.click(screen.getByRole('button', { name: 'Options for Top products YTD' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const del = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'DELETE')!;
+    expect(del[0]).toBe('/api/conversations/c1');
+    await vi.waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/'));
   });
 
   it('on the chat page itself it does not navigate', async () => {

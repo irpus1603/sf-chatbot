@@ -6,8 +6,6 @@ import type { ProviderId } from '@/lib/providers';
 /* What /api/chat streams: the orchestrator's events, with the model added to the answer. */
 export type ClientEvent = Exclude<ChatEvent, { type: 'answer' }> | { type: 'conversation'; id: string; title: string } | (Extract<ChatEvent, { type: 'answer' }> & { model?: { provider: ProviderId; model: string } });
 
-export { getRecent, pushRecent } from './recent';
-
 const CODES: ReadonlySet<string> = new Set<ErrorCode>([
   'NO_MATCH', 'NO_DATA', 'NO_ACCESS', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'LLM_ERROR', 'LLM_NOT_CONFIGURED', 'INVALID_TOOL_INPUT', 'AUTH_ERROR', 'CHAT_FULL',
 ]);

@@ -19,8 +19,6 @@
   },
   "sidebar": {
     "newQuestion": "New question",
-    "recent": "Recent",
-    "noRecent": "Your questions will appear here.",
     "reports": "Reports I can answer from",
     "loadingReports": "Loading reports…",
     "noReports": "No reports are available to you yet.",
@@ -30,7 +28,16 @@
     "signedIn": "Signed in with Salesforce",
     "signOut": "Sign out",
     "close": "Close menu",
-    "settings": "Settings"
+    "settings": "Settings",
+    "chats": "Chats",
+    "noChats": "Your chats will appear here.",
+    "chatMenu": "Options for {title}",
+    "rename": "Rename",
+    "renameLabel": "Chat name",
+    "save": "Save name",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "deleteConfirm": "Delete this chat?"
   },
   "topbar": {
     "menu": "Open menu",
@@ -99,6 +106,13 @@
       "INVALID_TOOL_INPUT": "I could not understand that request well enough to run a report. Try rephrasing it.",
       "CHAT_FULL": "This chat is full. Start a new question.",
       "AUTH_ERROR": "Salesforce sign-in is not set up correctly for this app. Please contact your administrator."
+    },
+    "history": {
+      "loading": "Loading chat…",
+      "gone": "This chat is no longer available.",
+      "loadError": "This chat could not be loaded.",
+      "newChat": "Start a new chat",
+      "asOf": "As of {time}"
     }
   },
   "boundary": {
