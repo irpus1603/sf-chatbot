@@ -26,12 +26,22 @@ vi.mock('@/server/llm', async (importOriginal) => ({
   getProvider: () => ({ complete: async () => fake.turns.shift() ?? { text: null, toolCalls: [] } }),
 }));
 vi.mock('@/server/log', () => ({ log: { info: vi.fn() } }));
+const settingsMock = vi.hoisted(() => ({ fail: false }));
+vi.mock('@/server/llm/settings', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/server/llm/settings')>();
+  return { ...orig, resolveEffectiveSelection: (cfg: Parameters<typeof orig.resolveEffectiveSelection>[0]) => {
+    if (settingsMock.fail) throw new Error('boom');
+    return orig.resolveEffectiveSelection(cfg);
+  } };
+});
 
 import { loadConfig } from '@/server/config';
 import { saveTokens } from '@/server/auth/tokenStore';
 import { createSessionCookie } from '@/server/auth/session';
 import { clearReportCache } from '@/server/sf/reports';
 import { POST } from './route';
+import { log } from '@/server/log';
+import { updateProvider } from '@/server/llm/settings';
 
 const RID = summary.reportMetadata.id;
 const DENIED = '00OMS000000DluK2AS';
@@ -91,7 +101,7 @@ beforeEach(async () => {
   await saveTokens(cfg, { userId: '005U', instanceUrl: 'https://example.my.salesforce.com', accessToken: 'at', refreshToken: 'rt', displayName: 'U', issuedAt: Date.now() });
   cookie = createSessionCookie(cfg, '005U');
 });
-afterEach(() => { process.env = { ...saved }; fs.rmSync(dir, { recursive: true, force: true }); });
+afterEach(() => { settingsMock.fail = false; process.env = { ...saved }; fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe('POST /api/chat (in process)', () => {
   it('streams finding, running and the answer; the FORBIDDEN report is skipped, not fatal', async () => {
@@ -118,6 +128,29 @@ describe('POST /api/chat (in process)', () => {
     expect(events).toEqual([{ type: 'error', code: 'LLM_NOT_CONFIGURED' }]);
     const noCookie = await post('q', false);
     expect(noCookie.res.status).toBe(401);
+  });
+
+  it('answer events carry the effective model, and the request log has provider and model', async () => {
+    delete process.env.LLM_PROVIDER; delete process.env.LLM_MODEL; delete process.env.LLM_API_KEY;
+    await updateProvider(loadConfig(), '005U', { provider: 'gemini', model: 'm1', apiKey: 'dummy-key-12345', makeActive: true });
+    sfWith(rest(200, runBody([['Service A', 3e9]])));
+    fake.turns = [
+      turn(call('list_reports', {})),
+      turn(call('run_report', { report_id: RID, date_range: { literal: 'THIS_YEAR' } })),
+      turn(call('final_answer', { report_id: RID, text: 'x', headline_aggregate: A3, chart: null })),
+    ];
+    const { events } = await post();
+    expect(events.at(-1).type).toBe('answer');
+    expect(events.at(-1).model).toEqual({ provider: 'gemini', model: 'm1' });
+    expect(vi.mocked(log.info)).toHaveBeenCalledWith(expect.objectContaining({ provider: 'gemini', model: 'm1' }));
+  });
+
+  it('a failure reading the settings streams LLM_ERROR and logs only the event name', async () => {
+    settingsMock.fail = true;
+    const { res, events } = await post();
+    expect(res.status).toBe(200);
+    expect(events).toEqual([{ type: 'error', code: 'LLM_ERROR' }]);
+    expect(vi.mocked(log.info)).toHaveBeenCalledWith({ event: 'llm_settings_read_failed' });
   });
 
   it('NO_DATA reaches the stream, and an invalid model date never appears in a step', async () => {

@@ -66,6 +66,7 @@
       "followUps": "Anda juga dapat bertanya",
       "chartLabel": "Grafik hasil",
       "tableLabel": "Tabel hasil",
+      "answeredBy": "Dijawab oleh {provider} · {model}",
       "showTable": "Tampilkan sebagai tabel",
       "pngFailed": "Gambar grafik tidak dapat dibuat. Coba lagi, atau unduh CSV."
     },
@@ -86,6 +87,7 @@
       "NO_DATA": "Laporan tidak mengembalikan data untuk periode ini. Coba periode yang lebih luas, misalnya tahun ini, bukan bulan ini.",
       "SF_UNAVAILABLE": "Salesforce tidak dapat dihubungi. Silakan coba lagi sebentar lagi.",
       "LLM_ERROR": "Saya belum dapat menyiapkan jawaban saat ini. Silakan coba lagi.",
+      "LLM_NOT_CONFIGURED": "Model AI belum diatur. Hubungi administrator.",
       "INVALID_TOOL_INPUT": "Saya belum cukup memahami permintaan ini untuk menjalankan laporan. Coba susun ulang pertanyaannya.",
       "AUTH_ERROR": "Proses masuk Salesforce belum diatur dengan benar untuk aplikasi ini. Silakan hubungi administrator Anda."
     }
