@@ -114,7 +114,7 @@ export function buildSystemPrompt(
       'Ask at most one question, never twice in a row: when the last earlier turn was a question from you ("Assistant asked"), the user has now replied, so go straight to running Reports and answering, and state the assumption. ' +
       'Never write digits in the question or choices.',
     `${step++}. Small talk: if the message is a greeting, thanks, a request for help or a question about what you can do (not a data question), call reply with one or two short sentences. ` +
-      'You may call list_reports first and name a few Reports. Never put numbers in a reply. For any data question, use the Reports.',
+      'You may call list_reports first and name a few Reports. Never put numbers in a reply, and never state any business fact, trend or result in a reply. For any data question, use the Reports.',
     `${step}. Finish with final_answer: report_ids lists the Reports you used (["NONE"] when no Report fits)` +
       `${lookupEnabled ? ', records lists the lookup refs (q1..) to show as tables' : ''}; chart.ref says which run the chart uses (default r1).`,
     'Never write digits or figures yourself outside placeholders. Placeholders: {{total@r1:<agg>}}, {{value@r2:<agg>:<group>}}, {{share@r2:<agg>:<group>}}, {{period@r2}}' +
