@@ -309,4 +309,11 @@ describe('ChatScreen scrolling', () => {
     expect(scroll).toHaveBeenCalled();
     expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ block: 'end' }));
   });
+  it('ErrorNotice gives the exact copy for CHAT_FULL', () => {
+    render(wrap(<ErrorNotice code="CHAT_FULL" folder="f" onAsk={vi.fn()} />));
+    expect(screen.getByRole('alert').textContent).toBe('This chat is full. Start a new question.');
+    cleanup();
+    render(wrap(<ErrorNotice code="CHAT_FULL" folder="f" onAsk={vi.fn()} />, 'id'));
+    expect(screen.getByRole('alert').textContent).toBe('Obrolan ini sudah penuh. Mulai pertanyaan baru.');
+  });
 });

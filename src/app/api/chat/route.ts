@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
       announce = { type: 'conversation', id: created.id, title: created.title };
     }
   } catch {
-    log.info({ event: 'history_write_failed' });
+    log.info({ event: 'history_read_failed' }); // no contents
   }
   let events: AsyncGenerator<ChatEvent>;
   try {

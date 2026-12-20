@@ -12,7 +12,6 @@
     "errors": {
       "denied": "Proses masuk dibatalkan atau tidak diizinkan. Coba lagi, atau minta admin Salesforce Anda memberi akses ke aplikasi ini.",
       "SESSION_EXPIRED": "Proses masuk terlalu lama atau sudah pernah digunakan. Silakan masuk kembali.",
-      "CHAT_FULL": "Obrolan ini sudah penuh. Mulai pertanyaan baru.",
       "AUTH_ERROR": "Proses masuk Salesforce belum diatur dengan benar untuk aplikasi ini. Silakan hubungi administrator Anda.",
       "SF_UNAVAILABLE": "Salesforce tidak dapat dihubungi. Silakan coba lagi sebentar lagi.",
       "generic": "Proses masuk belum selesai. Silakan coba lagi."
@@ -98,6 +97,7 @@
       "LLM_ERROR": "Saya belum dapat menyiapkan jawaban saat ini. Silakan coba lagi.",
       "LLM_NOT_CONFIGURED": "Model AI belum diatur. Hubungi administrator.",
       "INVALID_TOOL_INPUT": "Saya belum cukup memahami permintaan ini untuk menjalankan laporan. Coba susun ulang pertanyaannya.",
+      "CHAT_FULL": "Obrolan ini sudah penuh. Mulai pertanyaan baru.",
       "AUTH_ERROR": "Proses masuk Salesforce belum diatur dengan benar untuk aplikasi ini. Silakan hubungi administrator Anda."
     }
   },

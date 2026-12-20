@@ -292,7 +292,7 @@ describe('POST /api/chat (in process)', () => {
       expect(await listChats(loadConfig(), '005U')).toEqual([]);
     });
 
-    it('a history write failure is logged by name only and the answer still arrives', async () => {
+    it('a history failure is logged by name only and the answer still arrives', async () => {
       sfWith(rest(200, runBody([['Service A', 3e9]])));
       fake.turns = answerTurns('ok');
       fs.mkdirSync(path.join(dir, 'history'), { recursive: true });
@@ -301,7 +301,7 @@ describe('POST /api/chat (in process)', () => {
       try {
         const { events } = await post('secret words');
         expect(events.at(-1).type).toBe('answer');
-        expect(vi.mocked(log.info)).toHaveBeenCalledWith({ event: 'history_write_failed' });
+        expect(vi.mocked(log.info)).toHaveBeenCalledWith({ event: 'history_read_failed' });
         expect(JSON.stringify(vi.mocked(log.info).mock.calls)).not.toContain('secret words');
       } finally { fs.chmodSync(path.join(dir, 'history'), 0o700); }
     });
