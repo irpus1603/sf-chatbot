@@ -501,3 +501,44 @@ describe('ChatScreen history', () => {
     expect(vi.mocked(askQuestion).mock.calls[0][3]).toEqual({ conversationId: 'b' });
   });
 });
+
+describe('analysis block', () => {
+  const analysis = { insights: ['Cloud leads with **60%** of revenue.', 'Voice is lowest.'], worthChecking: 'Compare Voice with the previous period.' };
+  afterEach(() => vi.unstubAllGlobals());
+  it('renders below the answer text and above the chart, with title, note, bullets and worth checking, en', () => {
+    const { container } = render(wrap(<AnswerCard answer={answer({ analysis })} currency="IDR" onAsk={vi.fn()} />));
+    const block = screen.getByRole('region', { name: 'Analysis' });
+    expect(block.textContent).toContain('Calculated from the Report data above');
+    const items = block.querySelectorAll('li');
+    expect(items).toHaveLength(2);
+    expect(items[0].querySelector('strong')?.textContent).toBe('60%');
+    expect(block.textContent).toContain('Worth checking:');
+    expect(block.textContent).toContain('Compare Voice with the previous period.');
+    const html = container.innerHTML;
+    expect(html.indexOf('Revenue is led by Cloud.')).toBeLessThan(html.indexOf('Calculated from the Report data above'));
+    expect(html.indexOf('Calculated from the Report data above')).toBeLessThan(html.indexOf('data-testid="chart"'));
+  });
+  it('localized in id', () => {
+    render(wrap(<AnswerCard answer={answer({ analysis })} currency="IDR" onAsk={vi.fn()} />, 'id'));
+    const block = screen.getByRole('region', { name: 'Analisis' });
+    expect(block.textContent).toContain('Dihitung dari data Report di atas');
+    expect(block.textContent).toContain('Perlu dicek:');
+  });
+  it('without worth checking shows only the bullets; absent analysis shows no block', () => {
+    render(wrap(<AnswerCard answer={answer({ analysis: { insights: ['Voice is lowest.'] } })} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.getByRole('region', { name: 'Analysis' }).textContent).not.toContain('Worth checking:');
+    cleanup();
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.queryByRole('region', { name: 'Analysis' })).toBeNull();
+    expect(screen.queryByText('Calculated from the Report data above')).toBeNull();
+  });
+  it('a reopened chat shows the stored analysis', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      summary: { id: 'abc', title: 'T', createdAt: 1, updatedAt: 2 },
+      turns: [{ question: 'What was revenue?', answer: answer({ analysis }), at: 1766138400000 }],
+    }), { status: 200 })));
+    render(wrap(<ChatScreen folder="f" currency="IDR" chatId="abc" />));
+    expect(await screen.findByText('Voice is lowest.')).toBeTruthy();
+    expect(screen.getByText('Compare Voice with the previous period.')).toBeTruthy();
+  });
+});

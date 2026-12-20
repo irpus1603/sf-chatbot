@@ -830,3 +830,49 @@ describe('buildSystemPrompt', () => {
     expect(p).not.toContain('Skill1:');
   });
 });
+
+describe('analysis add-on', () => {
+  it('the answer carries the filled analysis; the log has only the dropped count', async () => {
+    const h = harness([
+      turn(tc('list_reports')),
+      turn(tc('run_report', { report_id: RID })),
+      turn(tc('final_answer', final({ analysis: {
+        insights: ['Cloud is the only segment, {{share:s!CDF1:Cloud}} of the total.', 'SECRETINSIGHT {{value:s!CDF1:Nope}}'],
+        worth_checking: 'SECRETWORTH: compare Cloud with the previous period.',
+      } }))),
+    ]);
+    const ev = await h.run();
+    const a = ev.at(-1);
+    expect(a?.type === 'answer' && a.answer.analysis).toEqual({
+      insights: ['Cloud is the only segment, 100% of the total.'],
+      worthChecking: 'SECRETWORTH: compare Cloud with the previous period.',
+    });
+    expect(a?.type === 'answer' && a.answer.text).toBe('Total is Rp 2B.');
+    const line = h.lines.find((l) => l.includes('"event":"chat"'))!;
+    expect(JSON.parse(line).analysisDropped).toBe(1);
+    expect(line).not.toContain('SECRET');
+  });
+  it('no analysis in final_answer: no analysis field and no count in the log', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final()))]);
+    const ev = await h.run();
+    const a = ev.at(-1);
+    expect(a?.type === 'answer' && 'analysis' in a.answer).toBe(false);
+    expect(JSON.parse(h.lines.find((l) => l.includes('"event":"chat"'))!).analysisDropped).toBeUndefined();
+  });
+});
+
+describe('buildSystemPrompt analysis rule', () => {
+  it('asks for short data-only insights with server-computed placeholders, both locales', () => {
+    for (const locale of ['en', 'id'] as const) {
+      const p = buildSystemPrompt(locale, { skills: [], lookupEnabled: false });
+      expect(p).toMatch(/analysis/);
+      expect(p).toMatch(/2-4 short insights/);
+      expect(p).toMatch(/never claim causes/i);
+      expect(p).toMatch(/worth_checking/);
+      expect(p).toMatch(/Skip analysis for single-value answers/);
+      expect(p).toMatch(/same Report for both periods/);
+      for (const ph of ['{{diff@r1,r2:<agg>}}', '{{change@r1,r2:<agg>:<group>}}', '{{gap@r1:<agg>:<groupA>|<groupB>}}',
+        '{{avg@r1:<agg>}}', '{{rank@r1:<agg>:<group>}}', '{{topshare@r1:<agg>:<K>}}', '{{groups@r1}}']) expect(p).toContain(ph);
+    }
+  });
+});

@@ -111,7 +111,7 @@ describe('text hardening', () => {
     expect(compose(base({ text: 'Revenue is \u00019 billion\u0001.' })).notes).toContain('text_fallback');
   });
   it('malformed or unknown placeholders fall back', () => {
-    for (const text of ['See {{revenue}} now', 'Is {{avg:s!CDF1}}', 'Total {{total:s!CDF1']) {
+    for (const text of ['See {{revenue}} now', 'Is {{median:s!CDF1}}', 'Total {{total:s!CDF1']) {
       expect(compose(base({ text })).notes).toContain('text_fallback');
     }
   });
@@ -473,5 +473,138 @@ describe('leaksNumbers', () => {
     expect(leaksNumbers(['Use Q3 or H1?'], [])).toBe(false);
     expect(leaksNumbers(['Use Revenue 2025 by Segment?', 'Pipeline 2024'], ['Revenue 2025 by Segment', ' Pipeline 2024 '])).toBe(false);
     expect(leaksNumbers(['Revenue 2026 by Segment'], ['Revenue 2025 by Segment'])).toBe(true);
+  });
+});
+
+describe('analysis add-on', () => {
+  // Same Report run twice: r1 this quarter (the chart run), r2 last quarter.
+  const prevResult: GroupedResult = {
+    ...result, fetchedAt: '2026-12-19T01:05:00Z',
+    rows: [
+      { groups: g('Connectivity', 'Data'), values: { [AMT]: 3.5e9, [UNQ]: 9 } },
+      { groups: g('Connectivity', 'Voice'), values: { [AMT]: 1.5e9, [UNQ]: 6 } },
+      { groups: g('Cloud', 'Hosting'), values: { [AMT]: 3e9, [UNQ]: 4 } },
+    ],
+    subtotals: [
+      { groups: g('Connectivity'), values: { [AMT]: 5e9, [UNQ]: 14 } },
+      { groups: g('Cloud'), values: { [AMT]: 3e9, [UNQ]: 4 } },
+    ],
+    grandTotal: { [AMT]: 8e9, [UNQ]: 18 },
+    effective: { dateRange: 'LAST_FISCAL_QUARTER', filters: [] },
+  };
+  const two = [{ ref: 'r1', result, info }, { ref: 'r2', result: prevResult, info }];
+  const go = (over: Partial<FinalAnswerInput>, locale: 'en' | 'id' = 'en', stats?: { analysisDropped: number }) =>
+    composeAnswer(base(over), two, [], locale, 'IDR', stats);
+  const fill = (s: string, locale: 'en' | 'id' = 'en') => go({ text: s }, locale);
+
+  it('diff: total and per group, signed, in the aggregate unit, en and id', () => {
+    expect(fill('{{diff@r1,r2:s!CDF1}}').text).toBe('+Rp 500M');
+    expect(fill('{{diff@r1,r2:s!CDF1}}', 'id').text).toBe('+Rp 500 jt');
+    expect(fill('{{diff@r1,r2:s!CDF1:Cloud}}').text).toBe('-Rp 400M');
+    expect(fill('{{diff@r1,r2:s!CDF1:Connectivity}}', 'id').text).toBe('+Rp 900 jt');
+    expect(fill('{{diff@r1,r2:u!ACC}}').text).toBe('+2');
+    expect(fill('{{diff@r1,r1:u!ACC}}').text).toBe('0');
+  });
+  it('change: percent with one decimal and sign, en and id', () => {
+    expect(fill('{{change@r1,r2:s!CDF1}}').text).toBe('+6.3%');
+    expect(fill('{{change@r1,r2:s!CDF1:Connectivity}}').text).toBe('+18.0%');
+    expect(fill('{{change@r1,r2:s!CDF1:Cloud}}', 'id').text).toBe('-13,3%');
+    expect(fill('{{change@r1,r2:u!ACC}}', 'id').text).toBe('+11,1%');
+  });
+  it('gap, avg, rank, topshare and groups within one run, en and id', () => {
+    expect(fill('{{gap@r1:s!CDF1:Connectivity|Cloud}}').text).toBe('+Rp 3.3B');
+    expect(fill('{{gap@r1:s!CDF1:Cloud|Connectivity}}', 'id').text).toBe('-Rp 3,3 M');
+    expect(fill('{{avg@r1:s!CDF1}}').text).toBe('Rp 4.3B');
+    expect(fill('{{avg@r1:s!CDF1}}', 'id').text).toBe('Rp 4,3 M');
+    expect(fill('{{avg@r1:u!ACC}}').text).toBe('10');
+    expect(fill('{{rank@r1:s!CDF1:Cloud}}').text).toBe('2 of 2');
+    expect(fill('{{rank@r1:s!CDF1:connectivity}}', 'id').text).toBe('1 dari 2');
+    expect(fill('{{topshare@r1:s!CDF1:1}}').text).toBe('69.4%');
+    expect(fill('{{topshare@r1:s!CDF1:1}}', 'id').text).toBe('69,4%');
+    expect(fill('{{groups@r1}}').text).toBe('2');
+    expect(fill('{{groups}}').text).toBe('2');
+  });
+  it('new placeholders that cannot be computed fall back in text as today', () => {
+    for (const text of [
+      '{{diff@r1,r9:s!CDF1}}', '{{diff@r1,r2:s!NOPE}}', '{{change@r1,r2:s!CDF1:Nope}}', '{{gap@r1:s!CDF1:Cloud|Nope}}',
+      '{{rank@r1:s!CDF1:Nope}}', '{{topshare@r1:u!ACC:1}}', '{{topshare@r1:s!CDF1:11}}', '{{topshare@r1:s!CDF1:0}}', '{{groups@r9}}',
+    ]) expect(fill(text).notes, text).toContain('text_fallback');
+    const zero: GroupedResult = { ...prevResult, grandTotal: { [AMT]: 0, [UNQ]: 0 } };
+    const a = composeAnswer(base({ text: '{{change@r1,r2:s!CDF1}}' }), [two[0], { ref: 'r2', result: zero, info }], [], 'en', 'IDR');
+    expect(a.notes).toContain('text_fallback');
+  });
+
+  it('fills insights and worth_checking from the run results', () => {
+    const a = go({ analysis: {
+      insights: [
+        'Connectivity leads with {{share@r1:s!CDF1:Connectivity}}; Cloud is lowest.',
+        'Cloud moved {{change@r1,r2:s!CDF1:Cloud}} ({{diff@r1,r2:s!CDF1:Cloud}}) against {{period@r2}}.',
+      ],
+      worth_checking: 'Why did Cloud fall while Connectivity grew?',
+    } });
+    expect(a.analysis).toEqual({
+      insights: [
+        'Connectivity leads with 69.4%; Cloud is lowest.',
+        'Cloud moved -13.3% (-Rp 400M) against last fiscal quarter.',
+      ],
+      worthChecking: 'Why did Cloud fall while Connectivity grew?',
+    });
+  });
+  it('a placeholder that cannot be computed drops only that insight (or worth_checking)', () => {
+    const stats = { analysisDropped: 0 };
+    const zero: GroupedResult = { ...prevResult, subtotals: [{ groups: g('Cloud'), values: { [AMT]: 0, [UNQ]: 0 } }, prevResult.subtotals[0]] };
+    const a = composeAnswer(base({ analysis: {
+      insights: ['Cloud changed {{change@r1,r2:s!CDF1:Cloud}}.', 'Unknown {{value@r1:s!CDF1:Nope}}.', 'Connectivity ranks {{rank@r1:s!CDF1:Connectivity}}.'],
+      worth_checking: 'Look at {{value@r3:s!CDF1:Cloud}}.',
+    } }), [two[0], { ref: 'r2', result: zero, info }], [], 'en', 'IDR', stats);
+    expect(a.analysis).toEqual({ insights: ['Connectivity ranks 1 of 2.'] });
+    expect(stats.analysisDropped).toBe(3);
+    expect(a.notes).toEqual([]);
+  });
+  it('a digit or number word typed in an insight drops the whole analysis, text untouched', () => {
+    for (const bad of ['Cloud fell by 3 points.', 'Cloud fell by ten percent.', 'Pendapatan naik lima juta.']) {
+      const stats = { analysisDropped: 0 };
+      const a = go({ analysis: { insights: ['Connectivity leads.', bad] } }, 'en', stats);
+      expect(a.analysis, bad).toBeUndefined();
+      expect(stats.analysisDropped).toBe(2);
+      expect(a.text).toBe('Connectivity leads.');
+      expect(a.notes).toEqual([]);
+    }
+    expect(go({ analysis: { insights: ['Connectivity leads.'], worth_checking: 'Check the 2 regions.' } }).analysis).toBeUndefined();
+    // Allowed like text: Report names, group labels, Q1-Q4/FYxx.
+    expect(go({ analysis: { insights: ['Revenue by Segment shows Connectivity ahead in Q4 FY26.'] } }).analysis?.insights).toHaveLength(1);
+  });
+  it('control characters cannot hide digits in an insight', () => {
+    expect(go({ analysis: { insights: ['Cloud is \u00019\u0001 down.'] } }).analysis).toBeUndefined();
+  });
+  it('an empty or fully dropped analysis is omitted', () => {
+    expect(go({ analysis: { insights: [] } }).analysis).toBeUndefined();
+    expect(go({ analysis: { insights: ['{{value@r1:s!CDF1:Nope}}'] } }).analysis).toBeUndefined();
+    expect('analysis' in go({})).toBe(false);
+  });
+  it('the Report (text, headline, chart, table, sources, records, follow-ups, notes) is identical with and without analysis', () => {
+    const text = 'Total {{total@r1:s!CDF1}} vs {{total@r2:s!CDF1}}.';
+    for (const locale of ['en', 'id'] as const) {
+      const plain = go({ text }, locale);
+      const withAnalysis = go({ text, analysis: { insights: ['Connectivity leads.', 'Bad 7.', '{{value@r1:s!CDF1:Nope}}'], worth_checking: 'Look at Cloud.' } }, locale);
+      const { analysis, ...rest } = withAnalysis;
+      expect(analysis).toBeUndefined(); // the digit drops it all
+      expect(rest).toEqual(plain);
+      const good = go({ text, analysis: { insights: ['Connectivity leads by {{gap@r1:s!CDF1:Connectivity|Cloud}}.'] } }, locale);
+      const { analysis: a2, ...rest2 } = good;
+      expect(a2?.insights).toHaveLength(1);
+      expect(rest2).toEqual(plain);
+    }
+  });
+  it('parseFinalAnswer validates analysis limits', () => {
+    const ok = { report_ids: ['R1'], text: 'x', headline_aggregate: AMT, chart: null };
+    expect(parseFinalAnswer({ ...ok, analysis: { insights: ['a', 'b', 'c', 'd'], worth_checking: 'w' } })).not.toBeNull();
+    expect(parseFinalAnswer({ ...ok, analysis: { insights: [] } })).not.toBeNull();
+    expect(parseFinalAnswer({ ...ok, analysis: { insights: ['x'.repeat(300)], worth_checking: 'y'.repeat(200) } })).not.toBeNull();
+    expect(parseFinalAnswer({ ...ok, analysis: { insights: ['a', 'b', 'c', 'd', 'e'] } })).toBeNull();
+    expect(parseFinalAnswer({ ...ok, analysis: { insights: ['x'.repeat(301)] } })).toBeNull();
+    expect(parseFinalAnswer({ ...ok, analysis: { insights: ['a'], worth_checking: 'y'.repeat(201) } })).toBeNull();
+    expect(parseFinalAnswer({ ...ok, analysis: { insights: ['a'], extra: 1 } })).toBeNull();
+    expect(parseFinalAnswer({ ...ok, analysis: {} })).toBeNull();
   });
 });

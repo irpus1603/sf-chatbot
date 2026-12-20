@@ -51,6 +51,13 @@ describe('history store', () => {
     expect(await getChat(cfg, 'u1', c.id)).toBeNull();
   });
 
+  it('keeps the analysis add-on with the answer', async () => {
+    const c = await createChat(cfg, 'u1', 'q', 1000);
+    const withAnalysis = { ...answer, analysis: { insights: ['Cloud leads.'], worthChecking: 'Check Voice.' } } as Answer;
+    await appendTurn(cfg, 'u1', c.id, turn('q1', 2000, withAnalysis));
+    expect((await getChat(cfg, 'u1', c.id))?.turns[0].answer?.analysis).toEqual({ insights: ['Cloud leads.'], worthChecking: 'Check Voice.' });
+  });
+
   it('files are sealed', async () => {
     const c = await createChat(cfg, 'u1', 'SECRETQUESTION');
     await appendTurn(cfg, 'u1', c.id, turn('SECRETQUESTION', 5, answer));

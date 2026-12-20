@@ -7,8 +7,12 @@ import type { LookupResult } from '@/server/sf/records';
 export type FinalAnswerInput = {
   report_ids: string[];
   // may contain {{total[@rN]:<aggKey>}}, {{value[@rN]:<aggKey>:<groupValue>}}, {{share[@rN]:<aggKey>:<groupValue>}},
-  // {{period[@rN]}} and {{count@qN}}; no @rN means the first run
+  // {{period[@rN]}} and {{count@qN}}; no @rN means the first run. Analysis placeholders (also allowed here):
+  // {{diff@rA,rB:<agg>[:<group>]}}, {{change@rA,rB:<agg>[:<group>]}}, {{gap[@rN]:<agg>:<groupA>|<groupB>}},
+  // {{avg[@rN]:<agg>}}, {{rank[@rN]:<agg>:<group>}}, {{topshare[@rN]:<agg>:<K>}}, {{groups[@rN]}}
   text: string;
+  // Optional add-on under the answer; same placeholder and digit rules as text.
+  analysis?: { insights: string[]; worth_checking?: string };
   headline_aggregate: string;
   headline_ref?: string;
   chart: { type: 'bar' | 'line' | 'pie' | 'table'; group_level: number; aggregates: string[]; sort: 'desc' | 'asc' | 'report'; top_n?: number; ref?: string } | null;
@@ -32,7 +36,11 @@ export type Answer = {
   records: { ref: string; title: string; columns: string[]; rows: (string | number | null)[][] }[];
   followUps: { label: string; question: string }[];
   notes: Note[];
+  /** Add-on insights, every figure filled by code from the same runs; absent when none survive. */
+  analysis?: { insights: string[]; worthChecking?: string };
 };
+/** Filled in by composeAnswer for the log (counts only, never text). */
+export type ComposeStats = { analysisDropped: number };
 
 const finalAnswerSchema = z.strictObject({
   report_ids: z.array(z.string()).min(1).max(3),
@@ -48,6 +56,10 @@ const finalAnswerSchema = z.strictObject({
     ref: z.string().optional(),
   }).nullable(),
   records: z.array(z.string()).max(3).optional(),
+  analysis: z.strictObject({
+    insights: z.array(z.string().max(300)).max(4),
+    worth_checking: z.string().max(200).optional(),
+  }).optional(),
 });
 
 export function parseFinalAnswer(input: unknown): FinalAnswerInput | null {
@@ -121,7 +133,7 @@ function poolOf(result: GroupedResult, info: ReportInfo, level: number, deepest:
 }
 const deepestOf = (info: ReportInfo) => Math.max(info.groupings.filter((g) => g.axis === 'down').length - 1, 0);
 
-export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Lookup[], locale: Locale, currency: string): Answer {
+export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Lookup[], locale: Locale, currency: string, stats?: ComposeStats): Answer {
   if (runs.length === 0) throw new Error('composeAnswer needs at least one run');
   const notes: Note[] = [];
   const findRun = (ref: string | undefined) => (ref === undefined ? runs[0] : runs.find((r) => norm(r.ref) === norm(ref)));
@@ -198,44 +210,126 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
   };
 
   // ---- text: fill placeholders, then number-leak check ----
-  let unknown = !headRunFound;
-  const rawText = input.text.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '');
-  const numFmt = new Intl.NumberFormat(locale === 'id' ? 'id-ID' : 'en-US', { maximumFractionDigits: 1 });
+  const headUnknown = !headRunFound;
+  const clean = (s: string) => s.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '');
+  const intlLocale = locale === 'id' ? 'id-ID' : 'en-US';
+  const numFmt = new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 });
+  const pctFmt = new Intl.NumberFormat(intlLocale, { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
   // The chart run reads at the chart's level; other runs at their deepest level.
   const poolFor = (run: Run) => (run === chartRun ? pool : poolOf(run.result, run.info, deepestOf(run.info), deepestOf(run.info)));
   const levelFor = (run: Run) => (run === chartRun ? level : deepestOf(run.info));
-  const fill = (s: string) => s
-    .replace(/\{\{\s*period\s*(?:@\s*([A-Za-z0-9_]+)\s*)?\}\}/gi, (_m, ref?: string) => {
-      const run = findRun(ref);
-      if (!run) { unknown = true; return ''; }
-      return SENTINEL + periodLabel(run.result.effective.dateRange, locale) + SENTINEL;
-    })
-    .replace(/\{\{\s*count\s*@\s*([A-Za-z0-9_]+)\s*\}\}/gi, (_m, ref: string) => {
-      const lk = lookups.find((l) => norm(l.ref) === norm(ref));
-      if (!lk) { unknown = true; return ''; }
-      const shown = lk.result.rows.length;
-      const capped = shown >= (lk.result.limit ?? Number.POSITIVE_INFINITY) || lk.result.total > shown;
-      return SENTINEL + (capped ? (locale === 'id' ? 'setidaknya ' : 'at least ') : '') + numFmt.format(shown) + SENTINEL;
-    })
-    .replace(/\{\{\s*(total|value|share)\s*(?:@\s*([A-Za-z0-9_]+)\s*)?:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, ref: string | undefined, key: string, group?: string) => {
-      const run = findRun(ref);
-      const agg = run?.info.aggregates.find((a) => a.key === key);
-      if (!run || !agg) { unknown = true; return ''; }
-      const fmt = (v: number | null) => formatValue(v, agg.dataType ?? 'number', locale, currency);
-      if (kind === 'total') return SENTINEL + fmt(run.result.grandTotal[key] ?? null) + SENTINEL;
-      if (group === undefined) { unknown = true; return ''; }
-      const row = poolFor(run).find((r) => norm(r.groups[levelFor(run)]?.value ?? '') === norm(group));
-      if (!row) { unknown = true; return ''; }
-      const v = row.values[key] ?? null;
-      if (kind === 'value') return SENTINEL + fmt(v) + SENTINEL;
-      const grand = run.result.grandTotal[key] ?? null;
-      if (agg.uniqueCount || !shareable(key) || v === null || grand === null || grand === 0) { unknown = true; return ''; }
-      const pct = Math.round((v / grand) * 1000) / 10;
-      return SENTINEL + numFmt.format(pct) + '%' + SENTINEL;
-    });
-  const filled = fill(rawText);
+  // Analysis placeholders: a rerun of the chart's Report (another period) reads the chart's level too, so groups line up.
+  const sameAsChart = (run: Run) => run !== chartRun && run.info.id === chartRun.info.id && level <= deepestOf(run.info);
+  const aPoolFor = (run: Run) => (sameAsChart(run) ? poolOf(run.result, run.info, level, deepestOf(run.info)) : poolFor(run));
+  const aLevelFor = (run: Run) => (sameAsChart(run) ? level : levelFor(run));
+  const findGroup = (rows: GroupedRow[], lvl: number, group: string) => rows.find((r) => norm(r.groups[lvl]?.value ?? '') === norm(group));
+  const REF = '([A-Za-z0-9_]+)';
+  const OPT_REF = `(?:@\\s*${REF}\\s*)?`;
+  const KEY = '([^:}|]+?)';
+  const re = (body: string) => new RegExp(`\\{\\{\\s*${body}\\s*\\}\\}`, 'gi');
 
-  if (/\{\{|\}\}/.test(filled)) unknown = true;
+  // Fills every placeholder in one string; `unknown` when any cannot be computed.
+  const fillOne = (src: string): { out: string; unknown: boolean } => {
+    let unknown = false;
+    const miss = () => { unknown = true; return ''; };
+    const wrap = (v: string) => SENTINEL + v + SENTINEL;
+    const signed = (d: number, dataType: string) => (d > 0 ? '+' : d < 0 ? '-' : '') + formatValue(Math.abs(d), dataType, locale, currency);
+    // A run's value: the grand total, or one group's value at the analysis level.
+    const valueOf = (run: Run, key: string, group: string | undefined): number | null => {
+      if (group === undefined) return run.result.grandTotal[key] ?? null;
+      const row = findGroup(aPoolFor(run), aLevelFor(run), group);
+      return row ? (row.values[key] ?? null) : null;
+    };
+    const ranked = (run: Run, key: string) => aPoolFor(run).map((r) => r.values[key] ?? null).filter((v): v is number => v !== null && Number.isFinite(v));
+    const out = src
+      .replace(/\{\{\s*period\s*(?:@\s*([A-Za-z0-9_]+)\s*)?\}\}/gi, (_m, ref?: string) => {
+        const run = findRun(ref);
+        if (!run) return miss();
+        return wrap(periodLabel(run.result.effective.dateRange, locale));
+      })
+      .replace(/\{\{\s*count\s*@\s*([A-Za-z0-9_]+)\s*\}\}/gi, (_m, ref: string) => {
+        const lk = lookups.find((l) => norm(l.ref) === norm(ref));
+        if (!lk) return miss();
+        const shown = lk.result.rows.length;
+        const capped = shown >= (lk.result.limit ?? Number.POSITIVE_INFINITY) || lk.result.total > shown;
+        return wrap((capped ? (locale === 'id' ? 'setidaknya ' : 'at least ') : '') + numFmt.format(shown));
+      })
+      .replace(re(`(diff|change)\\s*@\\s*${REF}\\s*,\\s*${REF}\\s*:\\s*${KEY}\\s*(?::([^}]*))?`), (_m, kind: string, refA: string, refB: string, key: string, group?: string) => {
+        const a = findRun(refA);
+        const b = findRun(refB);
+        const agg = a?.info.aggregates.find((x) => x.key === key);
+        if (!a || !b || !agg || !b.info.aggregates.some((x) => x.key === key)) return miss();
+        const g = group?.trim() ? group : undefined;
+        const va = valueOf(a, key, g);
+        const vb = valueOf(b, key, g);
+        if (va === null || vb === null) return miss();
+        if (kind.toLowerCase() === 'diff') return wrap(signed(va - vb, agg.dataType ?? 'number'));
+        if (vb === 0) return miss();
+        return wrap(pctFmt.format(((va - vb) / Math.abs(vb)) * 100) + '%');
+      })
+      .replace(re(`gap\\s*${OPT_REF}:\\s*${KEY}\\s*:\\s*([^|}]+?)\\s*\\|\\s*([^}]+?)`), (_m, ref: string | undefined, key: string, ga: string, gb: string) => {
+        const run = findRun(ref);
+        const agg = run?.info.aggregates.find((x) => x.key === key);
+        if (!run || !agg) return miss();
+        const va = valueOf(run, key, ga);
+        const vb = valueOf(run, key, gb);
+        if (va === null || vb === null) return miss();
+        return wrap(signed(va - vb, agg.dataType ?? 'number'));
+      })
+      .replace(re(`avg\\s*${OPT_REF}:\\s*${KEY}`), (_m, ref: string | undefined, key: string) => {
+        const run = findRun(ref);
+        const agg = run?.info.aggregates.find((x) => x.key === key);
+        if (!run || !agg) return miss();
+        const vals = ranked(run, key);
+        if (vals.length === 0) return miss();
+        return wrap(formatValue(vals.reduce((x, y) => x + y, 0) / vals.length, agg.dataType ?? 'number', locale, currency));
+      })
+      .replace(re(`rank\\s*${OPT_REF}:\\s*${KEY}\\s*:\\s*([^}]+?)`), (_m, ref: string | undefined, key: string, group: string) => {
+        const run = findRun(ref);
+        if (!run || !run.info.aggregates.some((x) => x.key === key)) return miss();
+        const v = valueOf(run, key, group);
+        if (v === null) return miss();
+        const vals = ranked(run, key);
+        const pos = 1 + vals.filter((x) => x > v).length;
+        return wrap(`${numFmt.format(pos)} ${locale === 'id' ? 'dari' : 'of'} ${numFmt.format(vals.length)}`);
+      })
+      .replace(re(`topshare\\s*${OPT_REF}:\\s*${KEY}\\s*:\\s*(\\d+)`), (_m, ref: string | undefined, key: string, k: string) => {
+        const run = findRun(ref);
+        const agg = run?.info.aggregates.find((x) => x.key === key);
+        const n = Number(k);
+        if (!run || !agg || agg.uniqueCount || !shareable(key) || !Number.isInteger(n) || n < 1 || n > 10) return miss();
+        const grand = run.result.grandTotal[key] ?? null;
+        const vals = ranked(run, key).sort((x, y) => y - x);
+        if (grand === null || grand === 0 || vals.length === 0) return miss();
+        const top = vals.slice(0, n).reduce((x, y) => x + y, 0);
+        return wrap(numFmt.format(Math.round((top / grand) * 1000) / 10) + '%');
+      })
+      .replace(re(`groups\\s*${OPT_REF}`), (_m, ref: string | undefined) => {
+        const run = findRun(ref);
+        if (!run) return miss();
+        const n = aPoolFor(run).filter((r) => Object.values(r.values).some((v) => v !== null && v !== undefined)).length;
+        return wrap(numFmt.format(n));
+      })
+      .replace(/\{\{\s*(total|value|share)\s*(?:@\s*([A-Za-z0-9_]+)\s*)?:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, ref: string | undefined, key: string, group?: string) => {
+        const run = findRun(ref);
+        const agg = run?.info.aggregates.find((a) => a.key === key);
+        if (!run || !agg) return miss();
+        const fmt = (v: number | null) => formatValue(v, agg.dataType ?? 'number', locale, currency);
+        if (kind === 'total') return wrap(fmt(run.result.grandTotal[key] ?? null));
+        if (group === undefined) return miss();
+        const row = findGroup(poolFor(run), levelFor(run), group);
+        if (!row) return miss();
+        const v = row.values[key] ?? null;
+        if (kind === 'value') return wrap(fmt(v));
+        const grand = run.result.grandTotal[key] ?? null;
+        if (agg.uniqueCount || !shareable(key) || v === null || grand === null || grand === 0) return miss();
+        const pct = Math.round((v / grand) * 1000) / 10;
+        return wrap(numFmt.format(pct) + '%');
+      });
+    if (/\{\{|\}\}/.test(out)) unknown = true;
+    return { out, unknown };
+  };
+
   const groupValues = new Set<string>();
   for (const run of runs) for (const r of [...run.result.rows, ...run.result.subtotals]) for (const gr of r.groups) if (gr.value.trim()) groupValues.add(gr.value);
   // Only the object label and the Name column may be quoted in text; other cells (descriptions, datetimes) never excuse digits.
@@ -249,18 +343,49 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
   // Group values are Salesforce labels ("5G", "Tier 1"); only ones with a letter, whole-token, so a label "9" cannot excuse a stray 9.
   const labels = [...new Set([...groupValues, ...recordTexts])].filter((v) => /\p{L}/u.test(v)).sort((x, y) => y.length - x.length)
     .map((v) => `(?<![\\p{L}\\p{Nd}])${escapeRe(v)}(?![\\p{L}\\p{Nd}])`);
-  let stripped = filled.replace(new RegExp(`${SENTINEL}[^${SENTINEL}]*${SENTINEL}`, 'g'), ' ');
   const stripWith = [...new Set(names), ...labels];
-  if (stripWith.length) stripped = stripped.replace(new RegExp(stripWith.join('|'), 'giu'), ' ');
-  stripped = stripped
-    .replace(/\bFY(?:\d{2}|20\d{2})\b/gi, ' ')
-    .replace(/\b(?:Q[1-4]|H[12])\b/gi, ' ');
-  let text = filled.split(SENTINEL).join('');
-  if (unknown || /\p{N}/u.test(stripped) || NUMBER_WORDS.test(stripped)) {
+  const stripRe = stripWith.length ? new RegExp(stripWith.join('|'), 'giu') : null;
+  // True when the filled string has a digit or number word the model wrote itself.
+  const leaks = (filled: string) => {
+    let stripped = filled.replace(new RegExp(`${SENTINEL}[^${SENTINEL}]*${SENTINEL}`, 'g'), ' ');
+    if (stripRe) stripped = stripped.replace(stripRe, ' ');
+    stripped = stripped
+      .replace(/\bFY(?:\d{2}|20\d{2})\b/gi, ' ')
+      .replace(/\b(?:Q[1-4]|H[12])\b/gi, ' ');
+    return /\p{N}/u.test(stripped) || NUMBER_WORDS.test(stripped);
+  };
+  const unwrap = (s: string) => s.split(SENTINEL).join('');
+
+  const filledText = fillOne(clean(input.text));
+  let text = unwrap(filledText.out);
+  if (headUnknown || filledText.unknown || leaks(filledText.out)) {
     const reportNames = [...new Set(runs.map((r) => r.result.reportName || r.info.name))].join(', ');
     const periods = [...new Set(runs.map((r) => periodLabel(r.result.effective.dateRange, locale)))].join(', ');
     text = STRINGS[locale].fallback(reportNames, periods);
     notes.push('text_fallback');
+  }
+
+  // ---- analysis add-on: never changes the Report above ----
+  // An uncomputable placeholder drops only its item; a figure typed by the model drops the whole block.
+  let analysis: Answer['analysis'];
+  if (input.analysis) {
+    const items = [...input.analysis.insights.map((s) => ({ s, worth: false })),
+      ...(input.analysis.worth_checking !== undefined ? [{ s: input.analysis.worth_checking, worth: true }] : [])]
+      .map((x) => ({ ...x, s: clean(x.s) })).filter((x) => x.s.trim() !== '');
+    const filled = items.map((x) => ({ ...x, f: fillOne(x.s) }));
+    let dropped = 0;
+    if (filled.some((x) => leaks(x.f.out))) {
+      dropped = filled.length;
+    } else {
+      const kept = filled.filter((x) => !x.f.unknown);
+      dropped = filled.length - kept.length;
+      const insights = kept.filter((x) => !x.worth).map((x) => unwrap(x.f.out).trim());
+      const worth = kept.find((x) => x.worth);
+      if (insights.length > 0 || worth) {
+        analysis = { insights, ...(worth ? { worthChecking: unwrap(worth.f.out).trim() } : {}) };
+      }
+    }
+    if (stats) stats.analysisDropped = dropped;
   }
 
   // ---- records tables ----
@@ -299,5 +424,6 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
     records,
     followUps: followUps.slice(0, 3),
     notes,
+    ...(analysis ? { analysis } : {}),
   };
 }

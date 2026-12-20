@@ -80,7 +80,10 @@
       "tableLabel": "Tabel hasil",
       "answeredBy": "Dijawab oleh {provider} · {model}",
       "showTable": "Tampilkan sebagai tabel",
-      "pngFailed": "Gambar grafik tidak dapat dibuat. Coba lagi, atau unduh CSV."
+      "pngFailed": "Gambar grafik tidak dapat dibuat. Coba lagi, atau unduh CSV.",
+      "analysisTitle": "Analisis",
+      "analysisNote": "Dihitung dari data Report di atas",
+      "worthChecking": "Perlu dicek:"
     },
     "records": {
       "yes": "Ya",

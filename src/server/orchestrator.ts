@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Config } from '@/server/config';
 import type { LlmMessage, LlmProvider } from '@/server/llm';
 import { checkToolInput, toolDefs, type dispatchTool, type ToolOutput } from '@/server/tools/tools';
-import { composeAnswer, leaksNumbers, parseFinalAnswer, type Answer, type Lookup, type Run } from '@/server/answer/compose';
+import { composeAnswer, leaksNumbers, parseFinalAnswer, type Answer, type ComposeStats, type Lookup, type Run } from '@/server/answer/compose';
 import { readCatalog, type Catalog } from '@/server/catalog/store';
 import { log as defaultLog, type Logger } from '@/server/log';
 import { isReportId } from '@/server/sf/reports';
@@ -121,6 +121,14 @@ export function buildSystemPrompt(
       `${lookupEnabled ? ', {{count@q1}}' : ''}.`,
     'Format the text of final_answer in simple Markdown: short paragraphs, \'- \' bullet lists when naming several items, and **bold** around the key result placeholder. No tables (the app shows tables and charts itself). Placeholders still replace every number, also inside lists and bold.',
     'The @rN part picks the run; without it a placeholder means r1.',
+    'After the answer text, add an analysis (final_answer.analysis) when a run has two or more groups or two runs are compared: 2-4 short insights, each one sentence, about the leader and the lowest group, ' +
+      'concentration ({{topshare@r1:<agg>:<K>}}, K from 1 to 10), notable gaps between groups, changes between periods or Reports, and zero or missing values. ' +
+      'Only facts visible in the data: never claim causes, reasons or outside business facts. worth_checking is one neutral question or suggestion to look into, based only on the data. ' +
+      'Skip analysis for single-value answers. To compare periods, run the same Report for both periods (two runs). ' +
+      'You may name the top and bottom group by its name (you see the rows). The analysis follows the same placeholder and digit rules as the text, and may also use: ' +
+      '{{diff@r1,r2:<agg>}} or {{diff@r1,r2:<agg>:<group>}} (r1 minus r2), {{change@r1,r2:<agg>}} or {{change@r1,r2:<agg>:<group>}} (percent change from r2 to r1), ' +
+      '{{gap@r1:<agg>:<groupA>|<groupB>}} (groupA minus groupB), {{avg@r1:<agg>}} (mean per group), {{rank@r1:<agg>:<group>}} (position, highest first), ' +
+      '{{topshare@r1:<agg>:<K>}} (share of the top K groups) and {{groups@r1}} (number of groups). These work in the text too. The digit K is the only digit allowed inside a placeholder besides rN.',
     'Write periods only as {{period}} or {{period@rN}}. Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx.',
     'Never reuse a number from earlier turns of the conversation, even if it appears there: re-run the Report and use placeholders.',
     `Reply in the requested locale: ${lang} (${locale}).`,
@@ -216,6 +224,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   const filters: { field: string; operator?: string }[] = [];
   let completed = false;
   let timedOut = false;
+  let analysisDropped: number | undefined;
   let llmTurns = 0;
   let outcome: ChatEvent | null = null;
   let found = false; // the 'finding' step was sent
@@ -419,7 +428,9 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
         runs.push({ ref: s.ref, result: s.result!, info: infos.get(s.reportKey)! });
       }
       if (outcome) break;
-      outcome = { type: 'answer', answer: composeAnswer(parsed, runs, lookups, locale, cfg.currency) };
+      const stats: ComposeStats = { analysisDropped: 0 };
+      outcome = { type: 'answer', answer: composeAnswer(parsed, runs, lookups, locale, cfg.currency, stats) };
+      if (parsed.analysis) analysisDropped = stats.analysisDropped;
     }
     if (!outcome) {
       outcome = lastFailure && PASSTHROUGH.includes(lastFailure)
@@ -447,6 +458,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       reply: outcome?.type === 'reply' ? true : undefined,
       code: !completed ? 'ABORTED' : timedOut ? 'TIMEOUT' : outcome?.type === 'error' ? outcome.code : undefined,
       llmTurns,
+      analysisDropped,
     });
   }
 }
