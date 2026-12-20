@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { PROVIDER_IDS } from '@/lib/providers';
-import { isCompleteSelection, type LlmSelection } from './llm';
+import { PROVIDER_IDS, isCompleteSelection, type LlmSelection } from '@/lib/providers';
 
 export type Config = {
   sfLoginUrl: string;
@@ -45,7 +44,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   let envLlm: LlmSelection | null = null;
   if (e.LLM_PROVIDER && e.LLM_MODEL) {
     const sel: LlmSelection = { provider: e.LLM_PROVIDER, model: e.LLM_MODEL, apiKey: e.LLM_API_KEY ?? '' };
-    if (e.LLM_BASE_URL) sel.baseUrl = e.LLM_BASE_URL;
+    if (e.LLM_PROVIDER === 'custom' && e.LLM_BASE_URL) sel.baseUrl = e.LLM_BASE_URL;
     if (isCompleteSelection(sel)) envLlm = sel;
   }
   // Salesforce user ids (15 or 18 alphanumeric) are case-sensitive; usernames are not.

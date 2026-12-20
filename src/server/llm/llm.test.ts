@@ -135,6 +135,13 @@ describe('isCompleteSelection', () => {
     expect(isCompleteSelection({ provider: 'custom', model: 'm', baseUrl: 'http://h/v1', apiKey: '' })).toBe(true);
     expect(isCompleteSelection({ provider: 'custom', model: 'm', apiKey: '' })).toBe(false);
   });
+
+  it('custom base URL must be a valid http(s) URL', () => {
+    for (const baseUrl of ['not a url', 'ftp://h/v1', 'h/v1']) {
+      expect(isCompleteSelection({ provider: 'custom', model: 'm', apiKey: '', baseUrl })).toBe(false);
+    }
+    expect(isCompleteSelection({ provider: 'custom', model: 'm', apiKey: '', baseUrl: 'https://h/v1' })).toBe(true);
+  });
   it('other providers need a key', () => {
     expect(isCompleteSelection({ provider: 'openai', model: 'm', apiKey: '' })).toBe(false);
     expect(isCompleteSelection({ provider: 'openai', model: 'm', apiKey: 'k' })).toBe(true);

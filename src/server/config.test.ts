@@ -47,6 +47,15 @@ describe('loadConfig', () => {
     expect(load({ ...base(), LLM_PROVIDER: 'gemini', LLM_MODEL: 'm', LLM_API_KEY: 'k' }).envLlm).toEqual({ provider: 'gemini', model: 'm', apiKey: 'k' });
   });
 
+  it('drops LLM_BASE_URL for non-custom providers', () => {
+    const c = load({ ...base(), LLM_PROVIDER: 'openai', LLM_MODEL: 'm', LLM_API_KEY: 'k', LLM_BASE_URL: 'http://x/v1' });
+    expect(c.envLlm).toEqual({ provider: 'openai', model: 'm', apiKey: 'k' });
+  });
+
+  it('ignores a custom env selection whose base URL is not http(s)', () => {
+    expect(load({ ...base(), LLM_PROVIDER: 'custom', LLM_MODEL: 'm', LLM_BASE_URL: 'ftp://x' }).envLlm).toBeNull();
+  });
+
   it('custom provider needs no key and keeps the base URL', () => {
     const c = load({ ...base(), LLM_PROVIDER: 'custom', LLM_MODEL: 'm', LLM_BASE_URL: 'http://10.0.0.5:8000/v1' });
     expect(c.envLlm).toEqual({ provider: 'custom', model: 'm', apiKey: '', baseUrl: 'http://10.0.0.5:8000/v1' });
