@@ -115,4 +115,46 @@ describe('llm settings store', () => {
     await updateProvider(c, 'u1', { provider: 'openai', model: 'm', apiKey: KEY, baseUrl: 'http://x' });
     expect((await readSettingsView(c)).providers.openai.baseUrl).toBeUndefined();
   });
+  it('F1: an unreadable settings path counts as no settings; reads log without details; save fails and destroys nothing', async () => {
+    await fs.mkdir(file(), { recursive: true });
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const c = mk({ envLlm: ENV });
+    expect(await readSettingsView(c)).toMatchObject({ active: null, source: 'env', activeProblem: null });
+    expect(await readSettingsView(mk())).toMatchObject({ source: 'none' });
+    expect(await resolveEffectiveSelection(c)).toEqual(ENV);
+    expect(await getSavedSelection(c, 'openai')).toBeNull();
+    const logged = out.mock.calls.map((x) => String(x[0])).join('');
+    expect(logged).toContain('llm_settings_unreadable');
+    expect(logged).not.toContain('EISDIR');
+    await expect(updateProvider(c, 'u1', { provider: 'openai', model: 'm', apiKey: KEY })).rejects.toThrow();
+    expect((await fs.stat(file())).isDirectory()).toBe(true);
+  });
+
+  it('F2: a corrupt file is moved aside (mode 600) before the next save writes a fresh one', async () => {
+    await fs.mkdir(path.dirname(file()), { recursive: true });
+    await fs.writeFile(file(), '{not json', { mode: 0o644 });
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    await updateProvider(mk(), 'u1', { provider: 'openai', model: 'm', apiKey: KEY });
+    const names = (await fs.readdir(path.dirname(file()))).filter((n) => n.startsWith('llm.json.corrupt-'));
+    expect(names).toHaveLength(1);
+    const moved = path.join(path.dirname(file()), names[0]);
+    expect(await fs.readFile(moved, 'utf8')).toBe('{not json');
+    expect((await fs.stat(moved)).mode & 0o777).toBe(0o600);
+    expect((await readSettingsView(mk())).providers.openai.hasKey).toBe(true);
+    expect(out.mock.calls.map((x) => String(x[0])).join('')).toContain('llm_settings_corrupt_moved');
+  });
+
+  it('F3: changing the custom base URL without a new key clears the saved key; same URL or new key keeps it', async () => {
+    const c = mk();
+    await updateProvider(c, 'u1', { provider: 'custom', model: 'm', baseUrl: 'http://a.local/v1', apiKey: KEY });
+    await updateProvider(c, 'u1', { provider: 'custom', baseUrl: 'http://a.local/v1' });
+    expect((await readSettingsView(c)).providers.custom.hasKey).toBe(true);
+    const r = await updateProvider(c, 'u1', { provider: 'custom', baseUrl: 'http://b.local/v1' });
+    expect(r.changed.sort()).toEqual(['baseUrl', 'key']);
+    expect((await readSettingsView(c)).providers.custom).toMatchObject({ baseUrl: 'http://b.local/v1', hasKey: false });
+    expect(await fs.readFile(file(), 'utf8')).not.toContain('keySealed');
+    await updateProvider(c, 'u1', { provider: 'custom', apiKey: KEY });
+    await updateProvider(c, 'u1', { provider: 'custom', baseUrl: 'http://c.local/v1', apiKey: KEY });
+    expect((await getSavedSelection(c, 'custom'))).toMatchObject({ baseUrl: 'http://c.local/v1', apiKey: KEY });
+  });
 });

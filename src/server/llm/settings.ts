@@ -36,24 +36,29 @@ export type UpdateInput = {
 const fileFor = (cfg: Config) => path.join(cfg.dataDir, 'settings', 'llm.json');
 const empty = (): StoredFile => ({ version: 1, active: null, providers: {} });
 
-/** Reads the file fresh. A missing or corrupt file is the same as no settings. */
-async function readFile(cfg: Config): Promise<StoredFile> {
+type ReadState = 'ok' | 'missing' | 'corrupt';
+
+/** Reads the file fresh. Corrupt JSON reads as no settings. With strict, any other read error throws. */
+async function readState(cfg: Config, strict: boolean): Promise<{ data: StoredFile; state: ReadState }> {
   let raw: string;
   try {
     raw = await fs.readFile(fileFor(cfg), 'utf8');
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return empty();
-    throw e;
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { data: empty(), state: 'missing' };
+    if (strict) throw e;
+    log.info({ event: 'llm_settings_unreadable' });
+    return { data: empty(), state: 'missing' };
   }
   try {
     const j = JSON.parse(raw) as Partial<StoredFile>;
-    if (!j || typeof j !== 'object' || j.version !== 1 || typeof j.providers !== 'object' || !j.providers) return empty();
+    if (!j || typeof j !== 'object' || j.version !== 1 || typeof j.providers !== 'object' || !j.providers) return { data: empty(), state: 'corrupt' };
     const active = PROVIDER_IDS.includes(j.active as ProviderId) ? (j.active as ProviderId) : null;
-    return { version: 1, active, providers: j.providers };
+    return { data: { version: 1, active, providers: j.providers }, state: 'ok' };
   } catch {
-    return empty();
+    return { data: empty(), state: 'corrupt' };
   }
 }
+const readFile = async (cfg: Config) => (await readState(cfg, false)).data;
 
 async function writeFile(cfg: Config, data: StoredFile): Promise<void> {
   const file = fileFor(cfg);
@@ -141,7 +146,7 @@ export function updateProvider(cfg: Config, userId: string, input: UpdateInput):
 
 async function doUpdate(cfg: Config, userId: string, input: UpdateInput) {
   const id = input.provider;
-  const f = await readFile(cfg);
+  const { data: f, state } = await readState(cfg, true);
   const prev = f.providers[id];
   const next: StoredProvider = { model: prev?.model ?? '', updatedAt: Date.now(), updatedBy: userId };
   if (prev?.baseUrl) next.baseUrl = prev.baseUrl;
@@ -155,6 +160,12 @@ async function doUpdate(cfg: Config, userId: string, input: UpdateInput) {
     if (nb !== next.baseUrl) {
       if (nb) next.baseUrl = nb; else delete next.baseUrl;
       changed.push('baseUrl');
+      // The key was entered for the old endpoint; do not send it to another host.
+      if (!input.apiKey && next.keySealed) {
+        delete next.keySealed;
+        delete next.keyLast4;
+        changed.push('key');
+      }
     }
   }
   let plainKey: string | undefined;
@@ -182,6 +193,13 @@ async function doUpdate(cfg: Config, userId: string, input: UpdateInput) {
 
   if (changed.length === 0) return { changed };
   f.providers[id] = next;
+  if (state === 'corrupt') {
+    const file = fileFor(cfg);
+    const aside = `${file}.corrupt-${Date.now()}`;
+    await fs.rename(file, aside);
+    await fs.chmod(aside, 0o600);
+    log.info({ event: 'llm_settings_corrupt_moved' });
+  }
   await writeFile(cfg, f);
   return { changed };
 }
