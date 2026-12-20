@@ -5,6 +5,8 @@ import { getTokens } from '@/server/auth/tokenStore';
 import { withRefresh } from '@/server/sf/cli';
 import { listReports, resolveAllowedReport } from '@/server/sf/reports';
 import { runReport } from '@/server/sf/runReport';
+import { lookupRecords } from '@/server/sf/records';
+import type { Catalog } from '@/server/catalog/store';
 
 export type ToolDef = { name: string; description: string; inputSchema: Record<string, unknown> };
 export type ToolOutput = { ok: true; data: unknown } | { ok: false; code: ErrorCode; message: string };
@@ -39,6 +41,19 @@ const runInput = z.strictObject({
   report_id: z.string().min(1).max(30),
   date_range: dateRange.optional(),
   filters: z.array(filter).max(MAX_FILTERS).optional(),
+});
+
+const LOOKUP_OPS = ['equals', 'notEqual', 'contains', 'greaterThan', 'lessThan', 'in'] as const;
+const lookupInput = z.strictObject({
+  object: z.string().min(1).max(80),
+  fields: z.array(z.string().min(1).max(80)).min(1).max(30),
+  filters: z.array(z.strictObject({
+    field: z.string().min(1).max(80),
+    operator: z.enum(LOOKUP_OPS),
+    value: z.union([z.string().max(MAX_VALUE), z.array(z.string().max(MAX_VALUE)).max(20)]),
+  })).max(MAX_FILTERS).optional(),
+  order_by: z.strictObject({ field: z.string().min(1).max(80), direction: z.enum(['asc', 'desc']) }).optional(),
+  limit: z.number().int().min(1).max(1000).optional(),
 });
 
 const reportIdProp = { type: 'string', description: 'Salesforce Report ID taken from list_reports' };
@@ -134,6 +149,49 @@ export const TOOL_DEFS: ToolDef[] = [
   },
 ];
 
+const LOOKUP_DEF: ToolDef = {
+  name: 'lookup_records',
+  description:
+    'Look up individual Salesforce records (read-only) on an object the admin has allowed. Use only when the question is about specific records, ' +
+    'not totals. Only the allowed fields can be selected, filtered or sorted. Returns at most 25 rows; fields the user cannot read are listed in droppedFields.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      object: { type: 'string', description: 'API name of an allowed object' },
+      fields: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 30, description: 'Allowed field API names to return' },
+      filters: {
+        type: 'array', maxItems: MAX_FILTERS,
+        items: {
+          type: 'object',
+          properties: {
+            field: { type: 'string' },
+            operator: { type: 'string', enum: [...LOOKUP_OPS] },
+            value: {
+              description: 'A string; for operator "in" an array of up to 20 strings. Numbers, dates (YYYY-MM-DD) and booleans as text.',
+              oneOf: [{ type: 'string', maxLength: MAX_VALUE }, { type: 'array', items: { type: 'string', maxLength: MAX_VALUE }, maxItems: 20 }],
+            },
+          },
+          required: ['field', 'operator', 'value'], additionalProperties: false,
+        },
+      },
+      order_by: {
+        type: 'object',
+        properties: { field: { type: 'string' }, direction: { type: 'string', enum: ['asc', 'desc'] } },
+        required: ['field', 'direction'], additionalProperties: false,
+      },
+      limit: { type: 'integer', minimum: 1, maximum: 25, description: 'Rows to return (default 10, max 25)' },
+    },
+    required: ['object', 'fields'], additionalProperties: false,
+  },
+};
+
+/** TOOL_DEFS plus lookup_records (before final_answer) when an admin has allowed at least one object. */
+export function toolDefs(catalog: Pick<Catalog, 'records'>): ToolDef[] {
+  if (Object.keys(catalog.records.objects).length === 0) return TOOL_DEFS;
+  const i = TOOL_DEFS.findIndex((t) => t.name === 'final_answer');
+  return [...TOOL_DEFS.slice(0, i), LOOKUP_DEF, ...TOOL_DEFS.slice(i)];
+}
+
 const invalid = (message: string): ToolOutput => ({ ok: false, code: 'INVALID_TOOL_INPUT', message });
 
 function parse<T extends z.ZodType>(schema: T, input: unknown): { ok: true; value: z.infer<T> } | { ok: false; out: ToolOutput } {
@@ -186,6 +244,12 @@ export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, inpu
           if (bad) throw new AppError('INVALID_TOOL_INPUT', `Field "${bad.field}" cannot be used as a filter on this Report`);
           return runReport(cfg, c, report_id, date_range, filters);
         });
+        return { ok: true, data };
+      }
+      case 'lookup_records': {
+        const p = parse(lookupInput, input);
+        if (!p.ok) return p.out;
+        const data = await authed(cfg, ctx, (c) => lookupRecords(cfg, c, p.value));
         return { ok: true, data };
       }
       default:

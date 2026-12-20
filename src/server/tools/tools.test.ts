@@ -3,6 +3,7 @@ import type { Config } from '@/server/config';
 import { AppError, type ReportInfo, type UserCtx } from '@/server/types';
 
 vi.mock('@/server/sf/reports', () => ({ listReports: vi.fn(), resolveAllowedReport: vi.fn() }));
+vi.mock('@/server/sf/records', () => ({ lookupRecords: vi.fn() }));
 vi.mock('@/server/sf/runReport', () => ({ runReport: vi.fn() }));
 vi.mock('@/server/auth/tokenStore', () => ({ getTokens: vi.fn() }));
 vi.mock('@/server/sf/cli', () => ({ withRefresh: vi.fn() }));
@@ -10,7 +11,8 @@ import { listReports, resolveAllowedReport } from '@/server/sf/reports';
 import { runReport } from '@/server/sf/runReport';
 import { getTokens } from '@/server/auth/tokenStore';
 import { withRefresh } from '@/server/sf/cli';
-import { TOOL_DEFS, dispatchTool } from './tools';
+import { lookupRecords } from '@/server/sf/records';
+import { TOOL_DEFS, dispatchTool, toolDefs } from './tools';
 
 const cfg = {} as Config;
 const ctx: UserCtx = { userId: 'u1', instanceUrl: 'https://x.my.salesforce.com', accessToken: 't' };
@@ -133,5 +135,28 @@ describe('TOOL_DEFS', () => {
     expect(d).toMatch(/never write numbers/i);
     expect(d).toContain('"NONE"');
     expect(d).toContain('{{period}}');
+  });
+});
+
+describe('lookup_records tool', () => {
+  const empty = { records: { objects: {} } };
+  const some = { records: { objects: { Opportunity: { fields: ['Name'] } } } };
+  it('is offered only when the allowlist is not empty', () => {
+    expect(toolDefs(empty).map((t) => t.name)).not.toContain('lookup_records');
+    expect(toolDefs(empty)).toBe(TOOL_DEFS);
+    const names = toolDefs(some).map((t) => t.name);
+    expect(names).toContain('lookup_records');
+    expect(names[names.length - 1]).toBe('final_answer');
+  });
+  it('dispatches valid input and returns the result', async () => {
+    const res = { object: 'Opportunity', objectLabel: 'O', columns: [], rows: [], droppedFields: [], total: 0 };
+    vi.mocked(lookupRecords).mockResolvedValue(res);
+    expect(await dispatchTool(cfg, ctx, 'lookup_records', { object: 'Opportunity', fields: ['Name'] })).toEqual({ ok: true, data: res });
+  });
+  it('rejects bad input without calling lookup and maps AppError', async () => {
+    expect(await dispatchTool(cfg, ctx, 'lookup_records', { object: 'Opportunity', fields: [] })).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+    expect(lookupRecords).not.toHaveBeenCalled();
+    vi.mocked(lookupRecords).mockRejectedValue(new AppError('NO_ACCESS', 'x'));
+    expect(await dispatchTool(cfg, ctx, 'lookup_records', { object: 'Opportunity', fields: ['Name'] })).toMatchObject({ ok: false, code: 'NO_ACCESS' });
   });
 });
