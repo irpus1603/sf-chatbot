@@ -231,6 +231,17 @@ function parse<T extends z.ZodType>(schema: T, input: unknown): { ok: true; valu
   return { ok: false, out: invalid(`Invalid input: ${msg}`) };
 }
 
+/**
+ * Schema check only, no Salesforce call: lets the orchestrator reject a malformed run_report or
+ * lookup_records before it counts toward the per-answer caps. null = the input is well formed.
+ */
+export function checkToolInput(name: string, input: unknown): ToolOutput | null {
+  const schema = name === 'run_report' ? runInput : name === 'lookup_records' ? lookupInput : null;
+  if (!schema) return null;
+  const p = parse(schema, input);
+  return p.ok ? null : p.out;
+}
+
 async function authed<T>(cfg: Config, ctx: UserCtx, fn: (c: UserCtx) => Promise<T>): Promise<T> {
   const tokens = await getTokens(cfg, ctx.userId);
   if (!tokens) throw new AppError('SESSION_EXPIRED', 'No stored tokens');

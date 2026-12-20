@@ -210,5 +210,6 @@ describe('POST /api/chat (in process)', () => {
     expect(vi.mocked(log.info)).toHaveBeenCalledWith(expect.objectContaining({ event: 'chat', contextTurns: 0 }));
     expect((await post('q', true, { conversationId: 'c'.repeat(41) })).res.status).toBe(400);
     expect((await post('q', true, { conversationId: 7 })).res.status).toBe(400);
+    expect((await post('q', true, { conversationId: '' })).res.status).toBe(400);
   });
 });
