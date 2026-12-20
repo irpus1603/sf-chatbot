@@ -373,4 +373,18 @@ describe('ChatScreen history', () => {
     render(wrap(<ChatScreen folder="f" currency="IDR" chatId="gone" />, 'id'));
     expect((await screen.findByRole('alert')).textContent).toBe('Obrolan ini sudah tidak tersedia.');
   });
+
+  it('switching from chat A to chat B shows only B and follow-ups use B', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.endsWith('/a') ? { ...stored, turns: [{ question: 'Question A', at: 1 }] } : { ...stored, turns: [{ question: 'Question B', at: 1 }] }), { status: 200 })));
+    vi.mocked(askQuestion).mockImplementation(async (_q, _l, onEvent) => { onEvent({ type: 'error', code: 'NO_DATA' }); });
+    const ui = (cid: string) => wrap(<ChatScreen folder="f" currency="IDR" chatId={cid} />);
+    const { rerender } = render(ui('a'));
+    await screen.findByText('Question A');
+    rerender(ui('b'));
+    await screen.findByText('Question B');
+    expect(screen.queryByText('Question A')).toBeNull();
+    await userEvent.type(screen.getByRole('textbox'), 'next{Enter}');
+    expect(vi.mocked(askQuestion).mock.calls[0][3]).toEqual({ conversationId: 'b' });
+  });
 });

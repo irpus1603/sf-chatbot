@@ -76,7 +76,7 @@ export function Sidebar({ chats, currentChatId = null, onRename, onDelete, repor
               );
             }
             return (
-              <div key={c.id}>
+              <div key={c.id} onKeyDown={(e) => { if (e.key === 'Escape' && menu === c.id) setMenu(null); }}>
                 <div className="g-nav-row">
                   <Link href={`/c/${c.id}`} className={`g-nav-item${current ? ' active' : ''}`} aria-current={current ? 'page' : undefined} onClick={() => onClose?.()}>
                     <span className="g-dot" aria-hidden="true" />

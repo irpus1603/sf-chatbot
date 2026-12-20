@@ -29,7 +29,7 @@ const asOfOf = (a: Answer, at: number) =>
    `newId`, which remounts it empty. */
 export function ChatScreen({ folder, currency, chatId }: { folder: string; currency: string; chatId?: string }) {
   const { newId } = useShell();
-  return <Conversation key={newId} folder={folder} currency={currency} chatId={chatId} />;
+  return <Conversation key={`${newId}:${chatId ?? ''}`} folder={folder} currency={currency} chatId={chatId} />;
 }
 
 function Conversation({ folder, currency, chatId }: { folder: string; currency: string; chatId?: string }) {
@@ -123,7 +123,7 @@ function Conversation({ folder, currency, chatId }: { folder: string; currency: 
         <div ref={endRef} />
       </div>
       </div>
-      <AskBox key={draftId} initial={draft} busy={busy} onAsk={ask} />
+      <AskBox key={draftId} initial={draft} busy={busy || load === 'loading'} onAsk={ask} />
     </div>
   );
 }

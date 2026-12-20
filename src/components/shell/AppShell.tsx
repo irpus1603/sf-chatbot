@@ -56,7 +56,11 @@ export function AppShell({ displayName, isAdmin = false, children }: { displayNa
   }, [pathname, router]);
   const onRename = useCallback((id: string, title: string) => { void renameChat(id, title); }, []);
   const onDelete = useCallback((id: string) => {
-    void deleteChat(id).then((ok) => { if (ok && id === currentChatId) router.replace('/'); });
+    void deleteChat(id).then((ok) => { if (ok && id === currentChatId) {
+        setState((s) => ({ draft: '', draftId: s.draftId + 1, newId: s.newId + 1 }));
+        router.replace('/');
+      }
+    });
   }, [currentChatId, router]);
 
   /* Opens the drawer (mobile) and moves focus to the Reports heading in the sidebar. */

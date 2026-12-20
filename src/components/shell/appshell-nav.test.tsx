@@ -4,7 +4,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NextIntlClientProvider } from 'next-intl';
 import en from '../../../messages/en.json';
-import { AppShell } from './AppShell';
+import { AppShell, useShell } from './AppShell';
 import { resetChats } from '@/lib/chats';
 
 const nav = vi.hoisted(() => ({ path: '/settings', push: vi.fn(), replace: vi.fn() }));
@@ -31,9 +31,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
+function NewId() { return <p data-testid="newid">{useShell().newId}</p>; }
+
 const shell = () => render(
   <NextIntlClientProvider locale="en" messages={en}>
-    <AppShell displayName="Test User" isAdmin><p>page</p></AppShell>
+    <AppShell displayName="Test User" isAdmin><NewId /></AppShell>
   </NextIntlClientProvider>,
 );
 
@@ -81,5 +83,27 @@ describe('AppShell navigation back to the chat', () => {
     shell();
     await userEvent.click(screen.getByRole('button', { name: /New question/i }));
     expect(nav.push).not.toHaveBeenCalled();
+  });
+
+  it('Escape closes the chat options menu', async () => {
+    nav.path = '/';
+    shell();
+    await screen.findByRole('link', { name: 'Newer chat' });
+    await userEvent.click(screen.getByRole('button', { name: 'Options for Newer chat' }));
+    expect(screen.getByRole('button', { name: 'Rename' })).toBeTruthy();
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('button', { name: 'Rename' })).toBeNull();
+  });
+
+  it('deleting the open chat resets the chat screen', async () => {
+    nav.path = '/c/c1';
+    shell();
+    await screen.findByRole('link', { name: 'Newer chat' });
+    expect(screen.getByTestId('newid').textContent).toBe('0');
+    await userEvent.click(screen.getByRole('button', { name: 'Options for Top products YTD' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await vi.waitFor(() => expect(screen.getByTestId('newid').textContent).toBe('1'));
+    expect(nav.replace).toHaveBeenCalledWith('/');
   });
 });
