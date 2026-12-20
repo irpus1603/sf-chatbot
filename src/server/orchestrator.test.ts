@@ -282,6 +282,21 @@ describe('answerQuestion runs, lookups, deadline, context', () => {
   const toolMsgs = (h: ReturnType<typeof harness>) =>
     (vi.mocked(h.llm.complete).mock.calls.at(-1)![0] as { role: string; content: string }[]).filter((m) => m.role === 'tool').map((m) => m.content);
 
+  it('the last two LLM turns get a final-step nudge and refuse more runs, so the model still answers', async () => {
+    const h = multi([
+      turn(tc('run_report', { report_id: RID })),
+      ...Array.from({ length: 7 }, () => turn(tc('list_reports'))),
+      turn(tc('run_report', { report_id: RID2 })),
+      turn(tc('final_answer', final({ report_ids: [RID] }))),
+    ]);
+    const ev = await h.run();
+    expect(h.dispatch.mock.calls.filter((c) => c[2] === 'run_report')).toHaveLength(1);
+    const sent = vi.mocked(h.llm.complete).mock.calls.at(-1)![0] as { role: string; content: string }[];
+    expect(sent.filter((m) => m.role === 'user' && m.content.startsWith('Final step')).length).toBe(1);
+    expect(toolMsgs(h).some((m) => m.includes('Final step'))).toBe(true);
+    expect(ev.at(-1)?.type).toBe('answer');
+  });
+
   it('two runs then report_ids [a,b] gives an answer with two sources and both refs filled', async () => {
     const h = multi([
       turn(tc('list_reports')),

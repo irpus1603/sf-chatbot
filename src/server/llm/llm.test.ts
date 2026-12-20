@@ -132,6 +132,20 @@ describe('Anthropic adapter', () => {
     expect(turn).toEqual({ text: 'ab', toolCalls: [{ id: 'tu1', name: 'get_report', input: { report_id: 'x' } }] });
   });
 
+  it('a user message right after tool results joins the same user turn', async () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    await getProvider(cfg('anthropic'), { anthropic: fakeAnthropic({ content: [] }, rec) }).complete([
+      { role: 'user', content: 'q' },
+      { role: 'assistant', toolCalls: [{ id: 'a', name: 'get_report', input: {} }] },
+      { role: 'tool', toolCallId: 'a', name: 'get_report', content: '{}' },
+      { role: 'user', content: 'Final step' },
+    ], tools);
+    expect(rec.reqs[0].messages.at(-1)).toEqual({ role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'a', content: '{}' },
+      { type: 'text', text: 'Final step' },
+    ] });
+  });
+
   it('returns null text when there are no text blocks; errors map to LLM_ERROR', async () => {
     const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
     const t = await getProvider(cfg('anthropic'), { anthropic: fakeAnthropic({ content: [] }, rec) }).complete([{ role: 'user', content: 'q' }], tools);

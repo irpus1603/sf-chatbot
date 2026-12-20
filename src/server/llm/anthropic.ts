@@ -25,7 +25,14 @@ function mapMessages(messages: LlmMessage[]): { system: string | undefined; msgs
         content: m.toolCalls.map((c) => ({ type: 'tool_use', id: c.id, name: c.name, input: c.input })),
       });
     } else {
-      msgs.push({ role: m.role, content: m.content });
+      const last = msgs[msgs.length - 1];
+      // Two user messages in a row (tool results, then a nudge) go into one user turn.
+      if (m.role === 'user' && last && last.role === 'user') {
+        const blocks = typeof last.content === 'string' ? [{ type: 'text', text: last.content }] : last.content;
+        last.content = [...blocks, { type: 'text', text: m.content }];
+      } else {
+        msgs.push({ role: m.role, content: m.content });
+      }
     }
   }
   return { system: system.length ? system.join('\n\n') : undefined, msgs };

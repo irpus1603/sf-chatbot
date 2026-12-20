@@ -54,6 +54,9 @@ export type ContextTurn = {
   clarify?: { question: string; choices: string[] };
 };
 const NUDGE = 'Use the tools and finish with final_answer.';
+// Sent once before the last two LLM turns, so a model that keeps calling tools still answers.
+const FINAL_NUDGE = 'Final step: do not call any more Reports or lookups. Call final_answer now, using only the Reports you already ran (report_ids ["NONE"] if none fit).';
+const FINAL_TURNS = 2;
 const ID_PREFIX = 15; // canonical Salesforce report id length
 const PASSTHROUGH: ErrorCode[] = ['NO_ACCESS', 'NO_DATA', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'AUTH_ERROR'];
 const FILTER_OPS = new Set(['equals', 'notEqual', 'contains', 'greaterThan', 'lessThan']);
@@ -260,6 +263,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     );
 
     for (let turn = 0; turn < MAX_LLM_TURNS && !outcome; turn++) {
+      const finalPhase = turn >= MAX_LLM_TURNS - FINAL_TURNS;
+      if (turn === MAX_LLM_TURNS - FINAL_TURNS) messages.push({ role: 'user', content: FINAL_NUDGE });
       llmTurns++;
       let reply;
       try {
@@ -282,6 +287,10 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
 
       for (const c of others) {
         const input = rec(c.input);
+        if (finalPhase && (c.name === 'run_report' || c.name === 'lookup_records')) {
+          messages.push(tool(c.id, c.name, refused(FINAL_NUDGE)));
+          continue;
+        }
         if (c.name === 'run_report') {
           const bad = checkToolInput(c.name, c.input);
           if (bad) { reject(c.id, c.name, bad); continue; }
