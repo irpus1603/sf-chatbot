@@ -2,17 +2,26 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
-import { catalogCall, type CatalogView, type ReportRow } from './catalogApi';
+import { catalogCall, type CatalogResult, type CatalogView, type ReportRow } from './catalogApi';
 
+const MAX_OBJECTS = 10;
+const MAX_FIELDS = 30;
 const ERRORS = ['BAD_LINK', 'NOT_FOUND', 'LIMIT', 'BAD_REQUEST'];
 type Msg = { text: string; ok: boolean } | null;
 type Obj = { name: string; label: string };
 type Fld = { name: string; label: string; type: string };
 
-function ReportItem({ r, onChange }: { r: ReportRow; onChange: (call: Promise<Awaited<ReturnType<typeof catalogCall>>>) => void }) {
+function ReportItem({ r, onChange }: { r: ReportRow; onChange: (call: Promise<CatalogResult>) => Promise<CatalogResult> }) {
   const t = useTranslations('settings.reports');
   const [notes, setNotes] = useState(r.notes);
-  const put = (report: Record<string, unknown>) => onChange(catalogCall('/api/admin/catalog', 'PUT', { report: { id: r.id, ...report } }));
+  const [rowMsg, setRowMsg] = useState<Msg>(null);
+  const finish = async (call: Promise<CatalogResult>, showOk: boolean) => {
+    const res = await onChange(call);
+    if ('view' in res) setRowMsg(showOk ? { text: t('saved'), ok: true } : null);
+    else setRowMsg({ text: t(ERRORS.includes(res.code) ? `error_${res.code}` : 'error_other'), ok: false });
+  };
+  const put = (report: Record<string, unknown>, showOk = false) =>
+    finish(catalogCall('/api/admin/catalog', 'PUT', { report: { id: r.id, ...report } }), showOk);
   return (
     <li className="g-glass s-card">
       <div className="s-card__head">
@@ -23,7 +32,7 @@ function ReportItem({ r, onChange }: { r: ReportRow; onChange: (call: Promise<Aw
         {r.supported ? (
           <label className="s-saved">
             <input type="checkbox" role="switch" checked={r.enabled} aria-label={t('enabledFor', { name: r.name })}
-              onChange={(e) => put({ enabled: e.target.checked })} />
+              onChange={(e) => void put({ enabled: e.target.checked })} />
             {r.enabled ? t('on') : t('off')}
           </label>
         ) : <span className="g-bo-tag">{t('unsupported')}</span>}
@@ -34,17 +43,18 @@ function ReportItem({ r, onChange }: { r: ReportRow; onChange: (call: Promise<Aw
       </div>
       <div className="s-actions">
         <button type="button" className="g-btn" disabled={notes === r.notes} aria-label={t('saveNotesFor', { name: r.name })}
-          onClick={() => put({ notes })}>{t('saveNotes')}</button>
+          onClick={() => void put({ notes }, true)}>{t('saveNotes')}</button>
         {r.added && (
           <button type="button" className="g-btn" aria-label={t('removeFor', { name: r.name })}
-            onClick={() => onChange(catalogCall(`/api/admin/catalog/reports?id=${encodeURIComponent(r.id)}`, 'DELETE'))}>{t('remove')}</button>
+            onClick={() => void finish(catalogCall(`/api/admin/catalog/reports?id=${encodeURIComponent(r.id)}`, 'DELETE'), false)}>{t('remove')}</button>
         )}
       </div>
+      {rowMsg && <p className={rowMsg.ok ? 's-msg' : 's-msg s-msg--bad'} role={rowMsg.ok ? 'status' : 'alert'}>{rowMsg.text}</p>}
     </li>
   );
 }
 
-function RecordsBlock({ view, apply }: { view: CatalogView; apply: (r: Awaited<ReturnType<typeof catalogCall>>) => void }) {
+function RecordsBlock({ view, apply }: { view: CatalogView; apply: (r: CatalogResult) => void }) {
   const t = useTranslations('settings.reports');
   const [chosen, setChosen] = useState<Record<string, string[]>>(() =>
     Object.fromEntries(Object.entries(view.records.objects).map(([k, v]) => [k, v.fields])));
@@ -81,9 +91,10 @@ function RecordsBlock({ view, apply }: { view: CatalogView; apply: (r: Awaited<R
       {names.map((n) => (
         <fieldset key={n} className="s-field">
           <legend><strong>{objects.find((o) => o.name === n)?.label ?? n}</strong></legend>
+          {chosen[n].length >= MAX_FIELDS && <span className="s-hint">{t('maxFields')}</span>}
           {(fields[n] ?? []).map((f) => (
             <label key={f.name} className="s-saved">
-              <input type="checkbox" checked={chosen[n].includes(f.name)} onChange={(e) => toggle(n, f.name, e.target.checked)} />
+              <input type="checkbox" checked={chosen[n].includes(f.name)} disabled={!chosen[n].includes(f.name) && chosen[n].length >= MAX_FIELDS} onChange={(e) => toggle(n, f.name, e.target.checked)} />
               {f.label} <span className="s-hint">{f.name}</span>
             </label>
           ))}
@@ -93,12 +104,13 @@ function RecordsBlock({ view, apply }: { view: CatalogView; apply: (r: Awaited<R
           </div>
         </fieldset>
       ))}
+      {names.length >= MAX_OBJECTS && <p className="s-hint">{t('maxObjects')}</p>}
       <div className="s-actions">
         <select className="s-input" aria-label={t('objectPick')} value={pick} onChange={(e) => setPick(e.target.value)}>
           <option value="">{t('objectPlaceholder')}</option>
           {objects.filter((o) => !(o.name in chosen)).map((o) => <option key={o.name} value={o.name}>{o.label} ({o.name})</option>)}
         </select>
-        <button type="button" className="g-btn" disabled={!pick} onClick={() => { setChosen((c) => ({ ...c, [pick]: [] })); setPick(''); }}>{t('addObject')}</button>
+        <button type="button" className="g-btn" disabled={!pick || names.length >= MAX_OBJECTS} onClick={() => { setChosen((c) => ({ ...c, [pick]: [] })); setPick(''); }}>{t('addObject')}</button>
         <button type="button" className="g-btn g-btn--primary" onClick={() => void save()}>{t('saveRecords')}</button>
       </div>
       {msg && <p className={msg.ok ? 's-msg' : 's-msg s-msg--bad'} role="status">{msg.text}</p>}
@@ -122,11 +134,11 @@ export function ReportsSettings() {
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const apply = (res: Awaited<ReturnType<typeof catalogCall>>) => { if ('view' in res) setView(res.view); };
-  const run = async (call: Promise<Awaited<ReturnType<typeof catalogCall>>>) => {
+  const apply = (res: CatalogResult) => { if ('view' in res) setView(res.view); };
+  const run = async (call: Promise<CatalogResult>) => {
     const res = await call;
-    setMsg('view' in res ? null : { text: t(ERRORS.includes(res.code) ? `error_${res.code}` : 'error_other'), ok: false });
     apply(res);
+    return res;
   };
   const add = async () => {
     const res = await catalogCall('/api/admin/catalog/reports', 'POST', { link });
@@ -144,7 +156,7 @@ export function ReportsSettings() {
       <p className="s-hint">{t('intro')}</p>
       {view.reports.length === 0 ? <p className="g-empty">{t('empty')}</p> : (
         <ul className="s-grid" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
-          {view.reports.map((r) => <ReportItem key={`${r.id}-${r.enabled}-${r.notes}`} r={r} onChange={(c) => void run(c)} />)}
+          {view.reports.map((r) => <ReportItem key={r.id} r={r} onChange={run} />)}
         </ul>
       )}
       <p className="s-hint">{t('accessNote')}</p>

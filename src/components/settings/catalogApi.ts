@@ -4,8 +4,10 @@ export type CatalogView = { reports: ReportRow[]; skills: SkillRow[]; records: {
 
 export const id15 = (id: string) => id.slice(0, 15);
 
+export type CatalogResult = { view: CatalogView } | { code: string };
+
 /** Sends a request; returns the new catalog view, or the error code from the reply. */
-export async function catalogCall(url: string, method: string, body?: unknown): Promise<{ view: CatalogView } | { code: string }> {
+export async function catalogCall(url: string, method: string, body?: unknown): Promise<CatalogResult> {
   try {
     const res = await fetch(url, {
       method, ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),

@@ -194,7 +194,9 @@
       "addObject": "Tambah objek",
       "removeObject": "Hapus objek",
       "removeObjectFor": "Hapus objek {name}",
-      "saveRecords": "Simpan pencarian data"
+      "saveRecords": "Simpan pencarian data",
+      "maxObjects": "Anda dapat memilih paling banyak 10 objek.",
+      "maxFields": "Anda dapat memilih paling banyak 30 kolom per objek."
     },
     "skills": {
       "title": "Skill",

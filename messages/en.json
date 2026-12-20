@@ -194,7 +194,9 @@
       "addObject": "Add object",
       "removeObject": "Remove object",
       "removeObjectFor": "Remove object {name}",
-      "saveRecords": "Save record lookups"
+      "saveRecords": "Save record lookups",
+      "maxObjects": "You can pick at most 10 objects.",
+      "maxFields": "You can pick at most 30 fields per object."
     },
     "skills": {
       "title": "Skills",

@@ -103,7 +103,7 @@ export function SkillsSettings() {
           {usable.length === 0 && <span className="s-hint">{t('noReports')}</span>}
           {usable.map((r) => (
             <label key={r.id} className="s-saved">
-              <input type="checkbox" checked={form.reportIds.includes(id15(r.id))} onChange={(e) => toggleReport(id15(r.id), e.target.checked)} />
+              <input type="checkbox" checked={form.reportIds.includes(id15(r.id))} disabled={!form.reportIds.includes(id15(r.id)) && form.reportIds.length >= 5} onChange={(e) => toggleReport(id15(r.id), e.target.checked)} />
               {r.name}
             </label>
           ))}

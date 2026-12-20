@@ -106,7 +106,67 @@ describe('ReportsSettings', () => {
   });
 });
 
+describe('Reports feedback and limits', () => {
+  it('shows a toggle error on the row and a saved message after notes save', async () => {
+    let fail = true;
+    mockApi((url, init) => {
+      if (init?.method !== 'PUT') return null;
+      if (fail) return json({ code: 'BAD_REQUEST' }, 400);
+      return json(VIEW());
+    });
+    render(wrap(<ReportsSettings />));
+    await userEvent.click(await screen.findByLabelText('Use Pipeline'));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Check the values and try again.');
+    expect(alert.closest('li')?.textContent).toContain('Pipeline');
+    fail = false;
+    await userEvent.type(screen.getAllByLabelText('Notes')[0], 'x');
+    await userEvent.click(screen.getByLabelText('Save notes for Pipeline'));
+    expect((await screen.findByRole('status')).textContent).toBe('Saved.');
+  });
+
+  it('stops at 10 objects and disables unchecked fields at 30', async () => {
+    const objects = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`Obj${i}`, { fields: [] }]));
+    mockApi(() => null, VIEW({ records: { objects } }));
+    render(wrap(<ReportsSettings />));
+    await screen.findByText('Pipeline');
+    await userEvent.selectOptions(await screen.findByLabelText('Object'), 'Account');
+    expect((screen.getByRole('button', { name: 'Add object' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText('You can pick at most 10 objects.')).toBeTruthy();
+  });
+
+  it('disables unchecked fields once 30 are chosen', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => `F${i}`);
+    mockApi((url) => (url.startsWith('/api/admin/catalog/objects?name=')
+      ? json({ fields: [...many, 'Extra'].map((n) => ({ name: n, label: n, type: 'string' })) }) : null),
+    VIEW({ records: { objects: { Account: { fields: many } } } }));
+    render(wrap(<ReportsSettings />));
+    const extra = await screen.findByLabelText(/^Extra/);
+    expect((extra as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText(/^F0/) as HTMLInputElement).disabled).toBe(false);
+  });
+});
+
 describe('SkillsSettings', () => {
+  it('disables unchecked Reports once 5 are picked', async () => {
+    const reports = Array.from({ length: 6 }, (_, i) => rep(`00O00000000010${i}AAA`, `R${i}`));
+    mockApi(() => null, VIEW({ reports }));
+    render(wrap(<SkillsSettings />));
+    for (let i = 0; i < 5; i++) await userEvent.click(await screen.findByLabelText(`R${i}`));
+    expect((screen.getByLabelText('R5') as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText('R0') as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('edits an existing skill under its own slug', async () => {
+    const skill = { slug: 'one', name: 'One', whenToUse: 'w', instructions: 'i', reportIds: [ID_A.slice(0, 15)], enabled: true };
+    const fn = mockApi(() => null, VIEW({ skills: [skill] }));
+    render(wrap(<SkillsSettings />));
+    await userEvent.click(await screen.findByLabelText('Edit One'));
+    await userEvent.type(screen.getByLabelText('Name'), '2');
+    await userEvent.click(screen.getByRole('button', { name: 'Save skill' }));
+    await waitFor(() => expect(bodyOf(fn, 'PUT')?.body.skill).toMatchObject({ slug: 'one', name: 'One2', reportIds: [ID_A.slice(0, 15)] }));
+  });
+
   it('creates a skill with 15-char report ids', async () => {
     const fn = mockApi(() => null);
     render(wrap(<SkillsSettings />));
