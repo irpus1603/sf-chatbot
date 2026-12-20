@@ -255,8 +255,10 @@
 .c-card__bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
 .c-card__bar .g-btn { white-space: nowrap; min-height: 34px; font-size: 13px; padding: 0 12px; }
 .c-card__note { margin: 0; font-size: 13px; color: var(--g-muted); }
-.c-chart { min-height: 340px; }
-.c-chart--loading { display: grid; place-items: center; color: var(--g-muted); font-size: 13px; }
+.c-chart { position: relative; height: 340px; }
+.c-chart__canvas { position: absolute; inset: 0; }
+.c-chart__status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--g-muted); font-size: 13px; }
+@media (max-width: 600px) { .c-chart { height: 280px; } }
 .c-table-wrap { overflow: auto; max-height: 420px; border: 1px solid var(--g-hair); border-radius: 14px; }
 .c-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .c-table th, .c-table td { padding: 9px 14px; text-align: left; border-bottom: 1px solid var(--g-hair); }

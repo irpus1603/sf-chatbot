@@ -77,6 +77,7 @@
       "chartLoading": "Loading chart…",
       "followUps": "You could also ask",
       "chartLabel": "Chart of the results",
+      "chartOther": "Other",
       "tableLabel": "Results table",
       "answeredBy": "Answered by {provider} · {model}",
       "showTable": "Show as table",

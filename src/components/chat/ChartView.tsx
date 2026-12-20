@@ -1,24 +1,18 @@
 'use client';
 
-import dynamic from 'next/dynamic';
 import { useLocale, useTranslations } from 'next-intl';
-import { useMemo, useSyncExternalStore } from 'react';
-import type { ApexOptions } from 'apexcharts';
-import type { Answer } from '@/server/answer/compose';
-import { formatValue } from '@/lib/format';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { buildChartOption, type ChartData, type ChartTheme } from './chartOptions';
 
-const ReactApexChart = dynamic(() => import('react-apexcharts'), {
-  ssr: false,
-  loading: () => <ChartLoading />,
-});
-
-function ChartLoading() {
-  const t = useTranslations('chat.answer');
-  return <div className="c-chart c-chart--loading" role="status">{t('chartLoading')}</div>;
-}
-
-/* The subset of the ApexCharts instance we use. */
+/* What AnswerCard needs from the chart: a PNG for the download button. */
 export type ChartHandle = { dataURI: () => Promise<{ imgURI?: string } | { blob: Blob }> };
+
+type ECharts = {
+  setOption: (option: object, opts?: { notMerge?: boolean }) => void;
+  resize: () => void;
+  dispose: () => void;
+  getDataURL: (opts: { type: 'png'; pixelRatio: number; backgroundColor: string }) => string;
+};
 
 /* Colours come from the design tokens at render time, so light and dark both work. */
 const SERIES_VARS = ['--soca-chart-s1', '--soca-chart-s2', '--soca-chart-s3', '--soca-chart-s4', '--soca-chart-s5'];
@@ -28,63 +22,87 @@ function readTheme(): string {
   const el = document.querySelector('.app-glass') ?? document.documentElement;
   const cs = getComputedStyle(el);
   const get = (v: string) => cs.getPropertyValue(v).trim();
-  return JSON.stringify({
-    palette: SERIES_VARS.map(get),
-    ink: get('--g-muted'),
-    grid: get('--g-hair'),
-    mode: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
-  });
+  const theme: ChartTheme = {
+    palette: SERIES_VARS.map(get).filter(Boolean),
+    ink: get('--g-ink-2'),
+    muted: get('--g-muted'),
+    hair: get('--g-hair'),
+    surface: get('--soca-surface'),
+    tooltipBg: get('--g-glass-strong'),
+  };
+  return JSON.stringify(theme);
 }
 
 function subscribeTheme(cb: () => void): () => void {
   const mo = new MutationObserver(cb);
   mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  return () => mo.disconnect();
+  const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+  mq?.addEventListener('change', cb);
+  return () => { mo.disconnect(); mq?.removeEventListener('change', cb); };
 }
 
-export function ChartView({ chart, currency, onReady }: { chart: NonNullable<Answer['chart']>; currency: string; onReady: (c: ChartHandle) => void }) {
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* When tokens are missing (tests, or a page outside .app-glass) ECharts' own defaults apply. */
+const FALLBACK: ChartTheme = { palette: [], ink: '', muted: '', hair: '', surface: '', tooltipBg: '' };
+
+export function ChartView({ chart, currency, onReady }: { chart: ChartData; currency: string; onReady: (c: ChartHandle) => void }) {
   const locale = useLocale() as 'en' | 'id';
   const t = useTranslations('chat.answer');
   const themeRaw = useSyncExternalStore(subscribeTheme, readTheme, () => '');
-  const dataType = chart.unit === 'currency' ? 'currency' : 'number';
-  const fmt = (v: number | null) => formatValue(v, dataType, locale, currency);
+  const motionOff = useSyncExternalStore(subscribeTheme, reducedMotion, () => false);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [inst, setInst] = useState<ECharts | null>(null);
+  const [failed, setFailed] = useState(false);
 
-  const options = useMemo<ApexOptions>(() => {
-    const th = themeRaw ? (JSON.parse(themeRaw) as { palette: string[]; ink: string; grid: string; mode: 'light' | 'dark' }) : null;
-    const isPie = chart.type === 'pie';
+  const theme = useMemo<ChartTheme>(() => {
+    const th = themeRaw ? (JSON.parse(themeRaw) as ChartTheme) : null;
+    if (!th) return FALLBACK;
     return {
-      chart: {
-        type: chart.type, toolbar: { show: false }, background: 'transparent', fontFamily: 'inherit',
-        foreColor: th?.ink || undefined,
-        animations: { enabled: false },
-        events: { mounted: (ctx: ChartHandle) => onReady(ctx) },
-      },
-      theme: { mode: th?.mode ?? 'light' },
-      colors: th && th.palette.every(Boolean) ? th.palette : undefined,
-      legend: { show: true, position: 'bottom' },
-      dataLabels: { enabled: isPie },
-      stroke: { width: chart.type === 'line' ? 3 : 0, curve: 'straight' },
-      grid: { borderColor: th?.grid || undefined },
-      ...(isPie
-        ? { labels: chart.categories, tooltip: { y: { formatter: (v: number) => fmt(v) } } }
-        : {
-            xaxis: { categories: chart.categories },
-            yaxis: { labels: { formatter: (v: number) => fmt(v) } },
-            tooltip: { y: { formatter: (v: number | null) => fmt(v) } },
-            plotOptions: { bar: { borderRadius: 4, columnWidth: '55%' } },
-          }),
+      palette: th.palette.length === SERIES_VARS.length ? th.palette : FALLBACK.palette,
+      ink: th.ink || FALLBACK.ink, muted: th.muted || FALLBACK.muted, hair: th.hair || FALLBACK.hair,
+      surface: th.surface || FALLBACK.surface, tooltipBg: th.tooltipBg || FALLBACK.tooltipBg,
     };
-    // fmt is derived from locale/currency/unit, all listed.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chart, themeRaw, locale, currency, onReady]);
+  }, [themeRaw]);
 
-  const series = chart.type === 'pie'
-    ? chart.series[0]?.data.map((v) => v ?? 0) ?? []
-    : chart.series.map((s) => ({ name: s.name, data: s.data }));
+  // Init once on the client; ECharts is imported lazily so it never runs on the server.
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    let chartInst: ECharts | null = null;
+    let ro: ResizeObserver | null = null;
+    let cancelled = false;
+    import('./echarts').then(({ init }) => {
+      if (cancelled) return;
+      chartInst = init(el, undefined, { renderer: 'canvas' }) as unknown as ECharts;
+      ro = new ResizeObserver(() => chartInst?.resize());
+      ro.observe(el);
+      setInst(chartInst);
+    }).catch(() => { if (!cancelled) setFailed(true); });
+    return () => {
+      cancelled = true;
+      ro?.disconnect();
+      chartInst?.dispose();
+      setInst(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!inst) return;
+    inst.setOption(buildChartOption(chart, { theme, locale, currency, otherLabel: t('chartOther'), reducedMotion: motionOff }), { notMerge: true });
+  }, [inst, chart, theme, locale, currency, motionOff, t]);
+
+  useEffect(() => {
+    if (!inst) return;
+    onReady({ dataURI: async () => ({ imgURI: inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: theme.surface || 'transparent' }) }) });
+  }, [inst, onReady, theme.surface]);
 
   return (
     <div className="c-chart" role="img" aria-label={t('chartLabel')}>
-      <ReactApexChart type={chart.type} height={340} options={options} series={series as ApexOptions['series']} />
+      <div ref={boxRef} className="c-chart__canvas" />
+      {!inst && (
+        <div className="c-chart__status" role="status">{failed ? t('chartUnavailable') : t('chartLoading')}</div>
+      )}
     </div>
   );
 }

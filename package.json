@@ -15,12 +15,11 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
-    "apexcharts": "4.7.0",
+    "echarts": "6.1.0",
     "next": "16.5.1",
     "next-intl": "4.14.9",
     "openai": "^7.77.0",
     "react": "19.3.0",
-    "react-apexcharts": "1.7.0",
     "react-dom": "19.3.0",
     "zod": "^4.6.7"
   },
