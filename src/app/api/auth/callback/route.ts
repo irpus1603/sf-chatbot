@@ -4,6 +4,7 @@ import { exchangeCode } from '@/server/auth/oauth';
 import { saveTokens } from '@/server/auth/tokenStore';
 import { SESSION_COOKIE, SESSION_TTL_MS, createSessionCookie } from '@/server/auth/session';
 import { PKCE_COOKIE, STATE_COOKIE, baseCookie, localeOf, appUrl } from '@/server/auth/cookies';
+import { recordSignIn } from '@/server/auth/users';
 import { AppError } from '@/server/types';
 import { log } from '@/server/log';
 
@@ -31,6 +32,7 @@ export async function GET(req: NextRequest) {
   try {
     const tokens = await exchangeCode(cfg, code, verifier);
     await saveTokens(cfg, tokens);
+    await recordSignIn(cfg, tokens).catch(() => log.info({ event: 'users_record_failed' }));
     const res = NextResponse.redirect(appUrl(cfg.sfCallbackUrl, `/${locale}`));
     res.cookies.set(SESSION_COOKIE, createSessionCookie(cfg, tokens.userId), {
       ...baseCookie, path: '/', maxAge: SESSION_TTL_MS / 1000,

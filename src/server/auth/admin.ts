@@ -2,6 +2,7 @@ import type { Config } from '@/server/config';
 import { AppError } from '@/server/types';
 import { getUserCtx } from '@/server/auth/userContext';
 import type { StoredTokens } from '@/server/auth/tokenStore';
+import { getStoredRole } from '@/server/auth/users';
 
 /** True when the user's username (case-insensitive) or Salesforce id is in ADMIN_USERS.
  *  Ids are case-sensitive; a listed 15-char id matches the first 15 chars of an 18-char id. */
@@ -14,7 +15,13 @@ export function isAdmin(cfg: Config, tokens: Pick<StoredTokens, 'userId' | 'user
   });
 }
 
-/** 401 when signed out, 403 when signed in but not an admin. Other errors from getUserCtx
+/** ADMIN_USERS match (always superadmin), else the role stored in users.json. */
+export async function isSuperadmin(cfg: Config, tokens: Pick<StoredTokens, 'userId' | 'username'>): Promise<boolean> {
+  if (isAdmin(cfg, tokens)) return true;
+  return (await getStoredRole(cfg, tokens.userId)) === 'superadmin';
+}
+
+/** 401 when signed out, 403 when signed in but not a superadmin. Other errors from getUserCtx
  *  (SF_UNAVAILABLE, AUTH_ERROR) are rethrown for the caller to map as it does today. */
 export async function requireAdmin(
   cfg: Config, cookieValue: string | undefined, fetchFn: typeof fetch = fetch,
@@ -26,5 +33,5 @@ export async function requireAdmin(
     if (e instanceof AppError && e.code === 'SESSION_EXPIRED') return { status: 401 };
     throw e;
   }
-  return isAdmin(cfg, tokens) ? { tokens } : { status: 403 };
+  return (await isSuperadmin(cfg, tokens)) ? { tokens } : { status: 403 };
 }

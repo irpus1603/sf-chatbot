@@ -13,6 +13,7 @@ import { log } from '@/server/log';
 import { loadConfig } from '@/server/config';
 import { saveTokens, getTokens } from '@/server/auth/tokenStore';
 import { createSessionCookie } from '@/server/auth/session';
+import { listUsers } from '@/server/auth/users';
 import { AppError } from '@/server/types';
 import { GET as callback } from './callback/route';
 import { POST as logout } from './logout/route';
@@ -40,6 +41,24 @@ describe('auth callback', () => {
     expect(res.headers.get('location')).toBe('https://app.example/en/login?error=AUTH_ERROR');
     expect(log.info).toHaveBeenCalledWith({ event: 'auth_callback_failed', code: 'AUTH_ERROR' });
     expect(JSON.stringify(vi.mocked(log.info).mock.calls)).not.toMatch(/SECRET/);
+  });
+
+  const okTokens = { userId: '005OK', username: 'ok@x.test', instanceUrl: 'https://i', accessToken: 'a', refreshToken: 'r', displayName: 'Ok', issuedAt: Date.now() };
+  const okReq = () => new NextRequest('https://app.example/api/auth/callback?code=C&state=st', { headers: { cookie: 'cb_pkce=V; cb_state=st' } });
+
+  it('records the user on a successful sign-in', async () => {
+    vi.mocked(exchangeCode).mockResolvedValue(okTokens);
+    const res = await callback(okReq());
+    expect(res.headers.get('location')).toBe('https://app.example/en');
+    expect(await listUsers(loadConfig())).toMatchObject([{ userId: '005OK', role: 'user' }]);
+  });
+
+  it('still signs in when recording the user fails', async () => {
+    vi.mocked(exchangeCode).mockResolvedValue(okTokens);
+    fs.writeFileSync(path.join(dir, 'settings'), 'not a directory');
+    const res = await callback(okReq());
+    expect(res.headers.get('location')).toBe('https://app.example/en');
+    expect(log.info).toHaveBeenCalledWith({ event: 'users_record_failed' });
   });
 });
 

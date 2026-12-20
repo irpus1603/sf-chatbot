@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { isAdmin, requireAdmin } from '@/server/auth/admin';
+import { isAdmin, isSuperadmin, requireAdmin } from '@/server/auth/admin';
 import { saveTokens, type StoredTokens } from '@/server/auth/tokenStore';
 import { createSessionCookie } from '@/server/auth/session';
+import { recordSignIn, setRole } from '@/server/auth/users';
 import type { Config } from '@/server/config';
 
 const ID18 = '005000000000001AAA';
@@ -45,6 +46,36 @@ describe('requireAdmin', () => {
       await saveTokens(cfg, { ...t, username: 'Boss@Example.com' });
       const r = await requireAdmin(cfg, cookie);
       expect('tokens' in r && r.tokens.userId).toBe(ID18);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('isSuperadmin / requireAdmin with users.json', () => {
+  it('a file superadmin passes requireAdmin without ADMIN_USERS; a plain user gets 403', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-super-'));
+    try {
+      const cfg = { adminUsers: [] as string[], dataDir: dir, sessionSecret: 's'.repeat(40), tokenKey: crypto.randomBytes(32) } as Config;
+      const t: StoredTokens = { userId: ID18, instanceUrl: 'https://i.example', accessToken: 'at', refreshToken: 'rt', displayName: 'X', username: 'x@y.z', issuedAt: Date.now() };
+      await saveTokens(cfg, t);
+      await recordSignIn(cfg, t);
+      const cookie = createSessionCookie(cfg, ID18);
+      expect(await isSuperadmin(cfg, t)).toBe(false);
+      expect(await requireAdmin(cfg, cookie)).toEqual({ status: 403 });
+      await setRole(cfg, 'actor', ID18, 'superadmin');
+      expect(await isSuperadmin(cfg, t)).toBe(true);
+      const r = await requireAdmin(cfg, cookie);
+      expect('tokens' in r && r.tokens.userId).toBe(ID18);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('ADMIN_USERS match is superadmin even with no users.json', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-super-'));
+    try {
+      const cfg = { adminUsers: ['a@b.c'], dataDir: dir } as Config;
+      expect(await isSuperadmin(cfg, { userId: ID18, username: 'A@B.C' })).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
