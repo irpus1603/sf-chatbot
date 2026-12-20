@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Config } from '@/server/config';
 import { AppError } from '@/server/types';
+import { log } from '@/server/log';
 import type { StoredTokens } from '@/server/auth/tokenStore';
 
 type FetchFn = typeof fetch;
@@ -43,6 +44,28 @@ async function postToken(cfg: Config, form: Record<string, string>, fetchFn: Fet
   return (await res.json()) as Record<string, string>;
 }
 
+/** Best-effort: the username is only used for the ADMIN_USERS check, so a failure is logged
+ *  (user id only, never the username) and sign-in continues without it. */
+async function lookupUsername(
+  cfg: Config, instanceUrl: string, accessToken: string, userId: string, fetchFn: FetchFn,
+): Promise<string | undefined> {
+  if (!/^[A-Za-z0-9]{15,18}$/.test(userId)) return undefined;
+  try {
+    const q = encodeURIComponent(`SELECT Username FROM User WHERE Id = '${userId}'`);
+    const r = await fetchFn(`${instanceUrl}/services/data/${cfg.sfApiVersion}/query?q=${q}`, {
+      headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' },
+    });
+    if (r.ok) {
+      const u = ((await r.json()) as { records?: Array<{ Username?: unknown }> }).records?.[0]?.Username;
+      if (typeof u === 'string' && u) return u;
+    }
+  } catch {
+    // fall through to the log below
+  }
+  log.info({ event: 'admin_username_lookup_failed', userId });
+  return undefined;
+}
+
 export async function exchangeCode(
   cfg: Config, code: string, verifier: string, fetchFn: FetchFn = fetch,
 ): Promise<StoredTokens> {
@@ -66,9 +89,11 @@ export async function exchangeCode(
   } catch {
     // display name is cosmetic; fall back to the user id
   }
+  const username = await lookupUsername(cfg, body.instance_url, body.access_token, userId, fetchFn);
   return {
     userId, instanceUrl: body.instance_url, accessToken: body.access_token,
     refreshToken: body.refresh_token, displayName, issuedAt: Date.now(),
+    ...(username ? { username } : {}),
   };
 }
 

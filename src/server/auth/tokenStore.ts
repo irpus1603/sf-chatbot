@@ -11,6 +11,8 @@ export type StoredTokens = {
   accessToken: string;
   refreshToken: string;
   displayName: string;
+  /** Salesforce username, captured at sign-in; absent on tokens saved by older versions. */
+  username?: string;
   issuedAt: number;
 };
 
