@@ -24,8 +24,8 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 const chart: ChartData = { type: 'bar', categories: ['Cloud', 'Voice'], series: [{ key: 's', name: 'Revenue', data: [900, 600] }], unit: 'currency' };
-const view = (onReady: (h: ChartHandle) => void) => (
-  <NextIntlClientProvider locale="en" messages={en}><ChartView chart={chart} currency="IDR" onReady={onReady} /></NextIntlClientProvider>
+const view = (onReady: (h: ChartHandle) => void, onFail: () => void = () => {}) => (
+  <NextIntlClientProvider locale="en" messages={en}><ChartView chart={chart} currency="IDR" onReady={onReady} onFail={onFail} /></NextIntlClientProvider>
 );
 
 describe('ChartView', () => {
@@ -51,5 +51,12 @@ describe('ChartView', () => {
     await waitFor(() => expect(init).toHaveBeenCalled());
     unmount();
     expect(inst.dispose).toHaveBeenCalled();
+  });
+
+  it('reports a failure when ECharts cannot draw the option', async () => {
+    inst.setOption.mockImplementationOnce(() => { throw new Error('bad option'); });
+    const onFail = vi.fn();
+    render(view(() => {}, onFail));
+    await waitFor(() => expect(onFail).toHaveBeenCalled());
   });
 });

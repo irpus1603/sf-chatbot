@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import type { Answer } from '@/server/answer/compose';
 import { ChartView, type ChartHandle } from './ChartView';
@@ -27,7 +27,12 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
   const chartRef = useRef<ChartHandle | null>(null);
   const onReady = useCallback((c: ChartHandle) => { chartRef.current = c; }, []);
   const [pngFailed, setPngFailed] = useState(false);
-  const showChart = view === 'chart' && answer.chart !== null;
+  const [chartFailed, setChartFailed] = useState(false);
+  const onFail = useCallback(() => setChartFailed(true), []);
+  const hasChart = answer.chart !== null && !chartFailed;
+  const showChart = view === 'chart' && hasChart;
+  // The chart instance is disposed when its view unmounts: never export from a stale handle.
+  useEffect(() => { if (!showChart) chartRef.current = null; }, [showChart]);
 
   const downloadPng = async () => {
     setPngFailed(false);
@@ -53,7 +58,7 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
       <div className="c-card__text"><RichText text={answer.text} /></div>
 
       <div className="c-card__bar">
-        {answer.chart && (
+        {hasChart && (
           <div className="g-pill" role="group" aria-label={t('view')}>
             <button type="button" aria-pressed={view === 'chart'} onClick={() => setView('chart')}>{t('viewChart')}</button>
             <button type="button" aria-pressed={view === 'table'} onClick={() => setView('table')}>{t('viewTable')}</button>
@@ -65,9 +70,9 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
       </div>
 
       {pngFailed && <p className="c-card__note" role="status">{t('pngFailed')}</p>}
-      {answer.notes.includes('chart_fallback') && !answer.chart && <p className="c-card__note">{t('chartUnavailable')}</p>}
+      {((answer.notes.includes('chart_fallback') && !answer.chart) || chartFailed) && <p className="c-card__note">{t('chartUnavailable')}</p>}
       {showChart && answer.chart
-        ? <ChartView chart={answer.chart} currency={currency} onReady={onReady} />
+        ? <ChartView chart={answer.chart} currency={currency} onReady={onReady} onFail={onFail} />
         : <ResultTable table={answer.table} label={t('tableLabel')} />}
 
       {answer.records.map((r) => <RecordsTable key={r.ref} records={r} />)}

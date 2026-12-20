@@ -46,7 +46,7 @@ const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(pre
 /* When tokens are missing (tests, or a page outside .app-glass) ECharts' own defaults apply. */
 const FALLBACK: ChartTheme = { palette: [], ink: '', muted: '', hair: '', surface: '', tooltipBg: '' };
 
-export function ChartView({ chart, currency, onReady }: { chart: ChartData; currency: string; onReady: (c: ChartHandle) => void }) {
+export function ChartView({ chart, currency, onReady, onFail }: { chart: ChartData; currency: string; onReady: (c: ChartHandle) => void; onFail?: () => void }) {
   const locale = useLocale() as 'en' | 'id';
   const t = useTranslations('chat.answer');
   const themeRaw = useSyncExternalStore(subscribeTheme, readTheme, () => '');
@@ -54,6 +54,9 @@ export function ChartView({ chart, currency, onReady }: { chart: ChartData; curr
   const boxRef = useRef<HTMLDivElement>(null);
   const [inst, setInst] = useState<ECharts | null>(null);
   const [failed, setFailed] = useState(false);
+  // Latest onFail without re-running the effects that call it.
+  const onFailRef = useRef(onFail);
+  useEffect(() => { onFailRef.current = onFail; }, [onFail]);
 
   const theme = useMemo<ChartTheme>(() => {
     const th = themeRaw ? (JSON.parse(themeRaw) as ChartTheme) : null;
@@ -78,7 +81,11 @@ export function ChartView({ chart, currency, onReady }: { chart: ChartData; curr
       ro = new ResizeObserver(() => chartInst?.resize());
       ro.observe(el);
       setInst(chartInst);
-    }).catch(() => { if (!cancelled) setFailed(true); });
+    }).catch(() => {
+      if (cancelled) return;
+      setFailed(true);
+      onFailRef.current?.();
+    });
     return () => {
       cancelled = true;
       ro?.disconnect();
@@ -89,7 +96,11 @@ export function ChartView({ chart, currency, onReady }: { chart: ChartData; curr
 
   useEffect(() => {
     if (!inst) return;
-    inst.setOption(buildChartOption(chart, { theme, locale, currency, otherLabel: t('chartOther'), reducedMotion: motionOff }), { notMerge: true });
+    try {
+      inst.setOption(buildChartOption(chart, { theme, locale, currency, otherLabel: t('chartOther'), reducedMotion: motionOff }), { notMerge: true });
+    } catch {
+      onFailRef.current?.();
+    }
   }, [inst, chart, theme, locale, currency, motionOff, t]);
 
   useEffect(() => {

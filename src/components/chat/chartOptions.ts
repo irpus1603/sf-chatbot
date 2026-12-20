@@ -41,16 +41,24 @@ export function isHorizontalBars(chart: ChartData): boolean {
     && (chart.categories.length > MAX_VERTICAL_CATEGORIES || chart.categories.some((c) => c.length > MAX_LABEL_CHARS));
 }
 
-/* Largest slices first; past the limit the tail becomes one "Other" slice. */
+/* Largest slices first; past the limit the tail becomes one "Other" slice. Null values are
+   left out (never shown as 0). Callers make sure no value is negative (see hasNegative). */
 export function foldPie(categories: string[], values: (number | null)[], otherLabel: string, limit = MAX_SLICES): { name: string; value: number }[] {
   const items = categories
-    .map((name, i) => ({ name, value: Math.max(0, values[i] ?? 0) }))
+    .flatMap((name, i) => {
+      const v = values[i];
+      return v === null || v === undefined || !Number.isFinite(v) ? [] : [{ name, value: v }];
+    })
     .sort((a, b) => b.value - a.value);
   if (items.length <= limit) return items;
   const head = items.slice(0, limit - 1);
-  const rest = items.slice(limit - 1).reduce((s, x) => s + x.value, 0);
-  return [...head, { name: otherLabel, value: rest }];
+  const tail = items.slice(limit - 1);
+  const name = categories.includes(otherLabel) ? `${otherLabel} (${tail.length})` : otherLabel;
+  return [...head, { name, value: tail.reduce((s, x) => s + x.value, 0) }];
 }
+
+/* A pie cannot show a negative share, so such data is drawn as bars instead of being clamped. */
+const hasNegative = (chart: ChartData) => chart.series.some((s) => s.data.some((v) => v !== null && v < 0));
 
 function withAlpha(color: string, alpha: number): string {
   const m = /^#([0-9a-f]{6})$/i.exec(color.trim());
@@ -62,7 +70,8 @@ function withAlpha(color: string, alpha: number): string {
 const dot = (color: string) =>
   `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:${escapeHtml(color)}"></span>`;
 
-export function buildChartOption(chart: ChartData, ctx: ChartContext): Option {
+export function buildChartOption(input: ChartData, ctx: ChartContext): Option {
+  const chart: ChartData = input.type === 'pie' && hasNegative(input) ? { ...input, type: 'bar' } : input;
   const { theme, locale, currency, reducedMotion } = ctx;
   const fmt = (v: number | null) => formatValue(v, chart.unit === 'currency' ? 'currency' : 'number', locale, currency);
   const textStyle = { fontFamily: 'inherit', fontSize: 12, color: theme.ink };
@@ -140,7 +149,7 @@ export function buildChartOption(chart: ChartData, ctx: ChartContext): Option {
     data: chart.categories,
     axisTick: { show: false },
     axisLine: { show: true, lineStyle: { color: theme.hair } },
-    axisLabel: { color: theme.muted, fontSize: 12, hideOverlap: true, ...(horizontal ? { width: 140, overflow: 'truncate' } : {}) },
+    axisLabel: { color: theme.muted, fontSize: 12, hideOverlap: true, ...(horizontal ? { width: 180, overflow: 'truncate' } : {}) },
     ...(horizontal ? { inverse: true } : {}),
     boundaryGap: chart.type === 'bar',
   };
@@ -173,13 +182,18 @@ export function buildChartOption(chart: ChartData, ctx: ChartContext): Option {
       return {
         type: 'line',
         name: s.name,
-        data: s.data,
+        data: s.data.map((v, j) =>
+          v !== null && (s.data[j - 1] ?? null) === null && (s.data[j + 1] ?? null) === null && s.data.length > 1
+            ? { value: v, symbolSize: 8 }
+            : v),
         smooth: false,
         lineStyle: { width: 2 },
         symbol: 'circle',
-        symbolSize: 8,
-        showSymbol: n < 2,
-        emphasis: { focus: multi ? 'series' : 'none', scale: 1.25 },
+        // Small dots everywhere (so a point between nulls is never invisible), 8px on hover;
+        // isolated points get the full size right away.
+        symbolSize: 4,
+        showSymbol: true,
+        emphasis: { focus: multi ? 'series' : 'none', scale: 2 },
         ...(multi ? {} : {
           areaStyle: {
             color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: withAlpha(color, 0.22) }, { offset: 1, color: withAlpha(color, 0) }] },
@@ -190,7 +204,9 @@ export function buildChartOption(chart: ChartData, ctx: ChartContext): Option {
     return {
       type: 'bar',
       name: s.name,
-      data: s.data,
+      // Round the data end: a negative bar ends at the bottom (or the left when horizontal).
+      data: s.data.map((v) =>
+        v !== null && v < 0 ? { value: v, itemStyle: { borderRadius: horizontal ? [4, 0, 0, 4] : [0, 0, 4, 4] } } : v),
       barMaxWidth: 32,
       barGap: '8%',
       barCategoryGap: '35%',
@@ -201,7 +217,7 @@ export function buildChartOption(chart: ChartData, ctx: ChartContext): Option {
 
   return {
     ...common,
-    grid: { left: 8, right: horizontal && zoom ? 30 : 16, top: multi ? 40 : 16, bottom: !horizontal && zoom ? 34 : 8 },
+    grid: { containLabel: true, left: 8, right: horizontal && zoom ? 30 : 16, top: multi ? 40 : 16, bottom: !horizontal && zoom ? 34 : 8 },
     legend: { ...legendBase, show: multi, top: 0, left: 'center' },
     tooltip: {
       ...tooltipBase,

@@ -144,8 +144,8 @@ describe('buildChartOption: line and motion', () => {
   it('draws 2px lines with hover markers and an area fill for one series', () => {
     const o = opt({ ...bar(['Jan', 'Feb', 'Mar']), type: 'line' });
     expect(o.series[0].lineStyle.width).toBe(2);
-    expect(o.series[0].symbolSize).toBeGreaterThanOrEqual(8);
-    expect(o.series[0].showSymbol).toBe(false);
+    // small dots, 8px on hover
+    expect(o.series[0].symbolSize * o.series[0].emphasis.scale).toBeGreaterThanOrEqual(8);
     expect(o.series[0].areaStyle).toBeDefined();
     expect(o.tooltip.axisPointer.type).toBe('cross');
   });
@@ -162,5 +162,60 @@ describe('buildChartOption: line and motion', () => {
 
   it('enables aria', () => {
     expect(opt(bar(['A'])).aria.enabled).toBe(true);
+  });
+});
+
+describe('buildChartOption: nulls, negatives and labels', () => {
+  const pieOf = (categories: string[], data: (number | null)[]): ChartData => ({ type: 'pie', categories, series: [{ key: 's', name: 'Rev', data }], unit: 'number' });
+
+  it('drops null pie slices instead of turning them into 0', () => {
+    expect(foldPie(['A', 'B', 'C'], [5, null, 0], 'Other')).toEqual([{ name: 'A', value: 5 }, { name: 'C', value: 0 }]);
+  });
+
+  it('omits Other when every folded item is null, sums only non-null otherwise', () => {
+    const cats = ['A', 'B', 'C', 'D', 'E', 'F'];
+    expect(foldPie(cats, [6, 5, 4, 3, null, null], 'Other', 4)).toEqual([
+      { name: 'A', value: 6 }, { name: 'B', value: 5 }, { name: 'C', value: 4 }, { name: 'D', value: 3 },
+    ]);
+    expect(foldPie(cats, [6, 5, 4, 3, 2, null], 'Other', 4)).toEqual([
+      { name: 'A', value: 6 }, { name: 'B', value: 5 }, { name: 'C', value: 4 }, { name: 'Other', value: 5 },
+    ]);
+  });
+
+  it('names the fold "Other (n)" when a real category is already called Other', () => {
+    const out = foldPie(['Other', 'B', 'C', 'D', 'E', 'F'], [9, 8, 7, 3, 2, 1], 'Other', 4);
+    expect(out.map((d) => d.name)).toEqual(['Other', 'B', 'C', 'Other (3)']);
+    expect(out[3].value).toBe(6);
+  });
+
+  it('renders a pie with a negative value as bars, without changing any value', () => {
+    const o = opt(pieOf(['A', 'B', 'C'], [10, -4, 6]));
+    expect(o.series[0].type).toBe('bar');
+    const values = o.series[0].data.map((d: Any) => (d !== null && typeof d === 'object' ? d.value : d));
+    expect(values).toEqual([10, -4, 6]);
+  });
+
+  it('rounds negative bars at their data end (bottom, or left when horizontal)', () => {
+    const v = opt(bar(['A', 'B'], [{ key: 's', name: 'P&L', data: [5, -3] }]));
+    expect(v.series[0].data[0]).toBe(5);
+    expect(v.series[0].data[1]).toEqual({ value: -3, itemStyle: { borderRadius: [0, 0, 4, 4] } });
+    const h = opt(bar(['A very long category name', 'B'], [{ key: 's', name: 'P&L', data: [5, -3] }]));
+    expect(h.series[0].data[1].itemStyle.borderRadius).toEqual([4, 0, 0, 4]);
+  });
+
+  it('marks isolated line points that sit between nulls', () => {
+    const o = opt({ type: 'line', categories: ['a', 'b', 'c', 'd', 'e'], series: [{ key: 's', name: 'S', data: [1, null, 3, null, 5] }], unit: 'number' });
+    const d = o.series[0].data;
+    expect(o.series[0].showSymbol).toBe(true);
+    expect(d[0]).toEqual({ value: 1, symbolSize: 8 });
+    expect(d[1]).toBeNull();
+    expect(d[2]).toEqual({ value: 3, symbolSize: 8 });
+    const joined = opt({ type: 'line', categories: ['a', 'b', 'c'], series: [{ key: 's', name: 'S', data: [1, 2, 3] }], unit: 'number' });
+    expect(joined.series[0].data).toEqual([1, 2, 3]);
+  });
+
+  it('keeps axis labels inside the chart area', () => {
+    expect(opt(bar(['A', 'B'])).grid.containLabel).toBe(true);
+    expect(opt(bar(['A very long category name that goes on', 'B'])).grid.containLabel).toBe(true);
   });
 });

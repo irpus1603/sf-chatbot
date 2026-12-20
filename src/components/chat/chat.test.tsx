@@ -79,6 +79,35 @@ describe('AnswerCard', () => {
     expect(await screen.findByText('The chart image could not be created. Try again, or download the CSV.')).toBeTruthy();
   });
 
+  it('falls back to the table, without a PNG button, when the chart fails', async () => {
+    const { ChartView } = await import('./ChartView');
+    vi.mocked(ChartView).mockImplementation((({ onFail }: { onFail: () => void }) => {
+      queueMicrotask(onFail);
+      return <div data-testid="chart" />;
+    }) as never);
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
+    expect(await screen.findByText('Chart unavailable — showing table')).toBeTruthy();
+    expect(screen.queryByTestId('chart')).toBeNull();
+    expect(screen.getByRole('table')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Download PNG' })).toBeNull();
+  });
+
+  it('forgets the chart handle when the chart view unmounts', async () => {
+    const dataURI = vi.fn(() => Promise.resolve({ imgURI: 'data:x' }));
+    const { ChartView } = await import('./ChartView');
+    vi.mocked(ChartView).mockImplementation((({ onReady }: { onReady: (c: unknown) => void }) => {
+      onReady({ dataURI });
+      return <div data-testid="chart" />;
+    }) as never);
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
+    await userEvent.click(screen.getByRole('button', { name: 'Table' }));
+    vi.mocked(ChartView).mockImplementation((() => <div data-testid="chart" />) as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Chart' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Download PNG' }));
+    expect(dataURI).not.toHaveBeenCalled();
+    expect(await screen.findByText('The chart image could not be created. Try again, or download the CSV.')).toBeTruthy();
+  });
+
   it('toggles between chart and table', async () => {
     render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
     expect(screen.getByTestId('chart')).toBeTruthy();
