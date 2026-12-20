@@ -67,9 +67,34 @@ describe('buildSoql', () => {
   });
 });
 
+describe('buildSoql extras', () => {
+  it('datetime: date-only becomes midnight Z; full ISO kept', () => {
+    const t = { ...types, CreatedDate: 'datetime' };
+    const a = { fields: [...allowed.fields, 'CreatedDate'] };
+    const r = new Set([...readable, 'CreatedDate']);
+    const q = (value: string) => buildSoql({ object: 'Opportunity', fields: ['Name'], filters: [{ field: 'CreatedDate', operator: 'greaterThan', value }] }, a, r, t).soql;
+    expect(q('2026-01-01')).toContain('CreatedDate > 2026-01-01T00:00:00Z');
+    expect(q('2026-01-01T10:00:00+07:00')).toContain('CreatedDate > 2026-01-01T10:00:00+07:00');
+    expect(code(() => q('soon'))).toBe('INVALID_TOOL_INPUT');
+  });
+  it('numeric in, quote in in-values, backslash in contains', () => {
+    expect(build({ filters: [{ field: 'Amount', operator: 'in', value: ['1', '2.5'] }] }).soql).toContain('Amount IN (1, 2.5)');
+    expect(code(() => build({ filters: [{ field: 'Amount', operator: 'in', value: ['1', '2) OR (1=1'] }] }))).toBe('INVALID_TOOL_INPUT');
+    expect(build({ filters: [{ field: 'Name', operator: 'in', value: ["O'B"] }] }).soql).toContain("Name IN ('O\\'B')");
+    expect(build({ filters: [{ field: 'Name', operator: 'contains', value: 'a\\b' }] }).soql).toContain("LIKE '%a\\\\b%'");
+  });
+  it('rejects non-filterable filter and non-sortable order_by when caps are given', () => {
+    const caps = { filterable: new Set(['Name']), sortable: new Set(['Name']) };
+    const b = (i: object) => () => buildSoql({ object: 'Opportunity', fields: ['Name'], ...i } as never, allowed, readable, types, caps);
+    expect(code(b({ filters: [{ field: 'Amount', operator: 'equals', value: '1' }] }))).toBe('INVALID_TOOL_INPUT');
+    expect(code(b({ order_by: { field: 'Amount', direction: 'asc' } }))).toBe('INVALID_TOOL_INPUT');
+    expect(code(b({ order_by: { field: 'Name', direction: 'asc' } }))).toBe('none');
+  });
+});
+
 const describeBody = {
   label: 'Opportunity', queryable: true,
-  fields: [{ name: 'Name', label: 'Name', type: 'string' }, { name: 'Amount', label: 'Amount', type: 'currency' }],
+  fields: [{ name: 'Name', label: 'Name', type: 'string', filterable: true, sortable: true }, { name: 'Amount', label: 'Amount', type: 'currency', filterable: true, sortable: true }],
 };
 function fake(body: unknown = describeBody, records: unknown[] = []) {
   vi.mocked(runSf).mockImplementation(async (_c, _x, args) =>

@@ -2,6 +2,7 @@ import type { Config } from '@/server/config';
 import { AppError, type UserCtx } from '@/server/types';
 import { readCatalog } from '@/server/catalog/store';
 import { runSf } from './cli';
+import { soqlEscape, soqlString as soqlStr } from './soql';
 
 export type LookupOp = 'equals' | 'notEqual' | 'contains' | 'greaterThan' | 'lessThan' | 'in';
 export type LookupInput = {
@@ -32,10 +33,8 @@ const DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d
 
 const bad = (msg: string) => new AppError('INVALID_TOOL_INPUT', msg);
 
-// SOQL escapes with a backslash (\' and \\); LIKE additionally treats % and _ as wildcards.
-const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-const soqlStr = (s: string) => `'${esc(s)}'`;
-const likeStr = (s: string) => `'%${esc(s).replace(/[%_]/g, '\\$&')}%'`;
+// LIKE additionally treats % and _ as wildcards.
+const likeStr = (s: string) => `'%${soqlEscape(s).replace(/[%_]/g, '\\$&')}%'`;
 
 function literal(field: string, type: string, v: string): string {
   if (NUMERIC.has(type)) {
@@ -51,7 +50,8 @@ function literal(field: string, type: string, v: string): string {
     return v;
   }
   if (type === 'datetime') {
-    if (!DATE_RE.test(v) && !DATETIME_RE.test(v)) throw bad(`Value for "${field}" must be an ISO date or datetime`);
+    if (DATE_RE.test(v)) return `${v}T00:00:00Z`;
+    if (!DATETIME_RE.test(v)) throw bad(`Value for "${field}" must be an ISO date or datetime`);
     return v;
   }
   return soqlStr(v);
@@ -64,7 +64,8 @@ export function buildSoql(
   allowed: { fields: string[] },
   readable: Set<string>,
   types: Record<string, string>,
-): { soql: string; dropped: string[] } {
+  caps?: { filterable: Set<string>; sortable: Set<string> },
+): { soql: string; dropped: string[]; select: string[] } {
   if (!API_NAME.test(input.object)) throw bad('Invalid object');
   const allow = new Set(allowed.fields);
   const need = (f: string) => {
@@ -84,6 +85,7 @@ export function buildSoql(
 
   const where = (input.filters ?? []).map((flt) => {
     const f = needReadable(flt.field);
+    if (caps && !caps.filterable.has(f)) throw bad(`Field "${f}" cannot be used as a filter`);
     const type = types[f] ?? 'string';
     if (flt.operator === 'in') {
       if (!Array.isArray(flt.value) || flt.value.length === 0 || flt.value.length > MAX_IN) throw bad(`"in" needs 1 to ${MAX_IN} values`);
@@ -104,14 +106,16 @@ export function buildSoql(
   if (input.order_by) {
     const dir = input.order_by.direction;
     if (dir !== 'asc' && dir !== 'desc') throw bad('Invalid order direction');
-    soql += ` ORDER BY ${needReadable(input.order_by.field)} ${dir.toUpperCase()}`;
+    const of = needReadable(input.order_by.field);
+    if (caps && !caps.sortable.has(of)) throw bad(`Field "${of}" cannot be used for sorting`);
+    soql += ` ORDER BY ${of} ${dir.toUpperCase()}`;
   }
   const n = Number.isFinite(input.limit) ? Math.floor(input.limit as number) : DEFAULT_LIMIT;
   soql += ` LIMIT ${Math.max(1, Math.min(n, MAX_LIMIT))}`;
-  return { soql, dropped };
+  return { soql, dropped, select };
 }
 
-type Described = { label: string; queryable: boolean; fields: Map<string, { label: string; type: string }> };
+type Described = { label: string; queryable: boolean; fields: Map<string, { label: string; type: string }>; filterable: Set<string>; sortable: Set<string> };
 const cache = new Map<string, { at: number; value: Described }>();
 export function clearRecordCache(userId?: string): void {
   if (userId === undefined) cache.clear();
@@ -124,19 +128,24 @@ async function describeObject(cfg: Config, ctx: UserCtx, object: string): Promis
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
   const body = (await runSf(
     cfg, ctx, ['api', 'request', 'rest', `/services/data/${cfg.sfApiVersion}/sobjects/${object}/describe`], { raw: true },
-  )) as { label?: unknown; queryable?: unknown; fields?: { name?: unknown; label?: unknown; type?: unknown }[] } | null;
+  )) as { label?: unknown; queryable?: unknown; fields?: { name?: unknown; label?: unknown; type?: unknown; filterable?: unknown; sortable?: unknown }[] } | null;
   const fields = new Map<string, { label: string; type: string }>();
+  const filterable = new Set<string>();
+  const sortable = new Set<string>();
   for (const f of body?.fields ?? []) {
+    if (typeof f.name === 'string' && f.filterable === true) filterable.add(f.name);
+    if (typeof f.name === 'string' && f.sortable === true) sortable.add(f.name);
     if (typeof f.name === 'string') fields.set(f.name, { label: typeof f.label === 'string' ? f.label : f.name, type: typeof f.type === 'string' ? f.type : 'string' });
   }
   const value: Described = {
-    label: typeof body?.label === 'string' ? body.label : object, queryable: body?.queryable === true, fields,
+    label: typeof body?.label === 'string' ? body.label : object, queryable: body?.queryable === true, fields, filterable, sortable,
   };
   cache.set(key, { at: Date.now(), value });
   return value;
 }
 
 export async function lookupRecords(cfg: Config, ctx: UserCtx, input: LookupInput): Promise<LookupResult> {
+  if (!API_NAME.test(input.object)) throw bad('Invalid object');
   const catalog = await readCatalog(cfg);
   const entry = Object.hasOwn(catalog.records.objects, input.object) ? catalog.records.objects[input.object] : undefined;
   if (!entry) throw bad('Object is not available for lookup');
@@ -145,8 +154,7 @@ export async function lookupRecords(cfg: Config, ctx: UserCtx, input: LookupInpu
   const readable = new Set(desc.fields.keys());
   const types: Record<string, string> = {};
   for (const [name, f] of desc.fields) types[name] = f.type;
-  const { soql, dropped } = buildSoql(input, entry, readable, types);
-  const select = [...new Set(input.fields)].filter((f) => readable.has(f) && entry.fields.includes(f));
+  const { soql, dropped, select } = buildSoql(input, entry, readable, types, { filterable: desc.filterable, sortable: desc.sortable });
   const res = (await runSf(cfg, ctx, ['data', 'query', '-q', soql])) as { records?: Record<string, unknown>[]; totalSize?: number } | null;
   const recs = res?.records ?? [];
   const cell = (v: unknown): string | number | boolean | null =>

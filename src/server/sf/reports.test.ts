@@ -113,7 +113,7 @@ describe('listReports', () => {
     fake({ records: [] });
     await listReports({ ...cfg, chatbotFolders: ["O'Brien", 'a\\b'] } as Config, ctx);
     const q = run.mock.calls[0][2][3];
-    expect(q).toContain("'O''Brien'");
+    expect(q).toContain("'O\\'Brien'");
     expect(q).toContain("'a\\\\b'");
     expect(q).toMatch(/^SELECT Id, Name, Description, FolderName, Format FROM Report WHERE FolderName IN \(.*\) ORDER BY Name$/);
   });

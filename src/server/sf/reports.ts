@@ -2,6 +2,7 @@ import type { Config } from '@/server/config';
 import { AppError, type ReportFormat, type ReportInfo, type UserCtx } from '@/server/types';
 import { readCatalog, toId15 } from '@/server/catalog/store';
 import { runSf } from './cli';
+import { soqlString } from './soql';
 
 const TTL_MS = 300_000;
 const CONCURRENCY = 4;
@@ -23,7 +24,6 @@ function userCache(userId: string): UserCache {
 
 const fresh = <T>(e: Entry<T> | undefined): e is Entry<T> => !!e && Date.now() - e.at < TTL_MS;
 
-const soqlString = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
 
 export const isReportId = (id: string): boolean => /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/.test(id);
 
