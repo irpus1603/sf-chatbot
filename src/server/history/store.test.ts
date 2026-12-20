@@ -2,10 +2,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '@/server/config';
 import type { Answer } from '@/server/answer/compose';
 import { appendTurn, createChat, deleteChat, getChat, listChats, renameChat, toContext, type StoredTurn } from './store';
+
+const { logInfo } = vi.hoisted(() => ({ logInfo: vi.fn() }));
+vi.mock('@/server/log', () => ({ log: { info: logInfo } }));
 
 let dir: string;
 let cfg: Config;
@@ -91,6 +94,47 @@ describe('history store', () => {
     expect(await getChat(cfg, 'userB', c.id)).toBeNull();
     expect(await getChat(cfg, 'userA', '../x')).toBeNull();
     await expect(renameChat(cfg, 'userB', c.id, 'z')).rejects.toThrow('NOT_FOUND');
+  });
+
+  it('user B with their own chat still cannot read, rename or append to user A', async () => {
+    const a = await createChat(cfg, 'userA', 'secret');
+    const b = await createChat(cfg, 'userB', 'mine');
+    expect(await getChat(cfg, 'userB', a.id)).toBeNull();
+    expect(await getChat(cfg, 'userB', b.id)).not.toBeNull();
+    await expect(appendTurn(cfg, 'userB', a.id, turn('x'))).rejects.toThrow('NOT_FOUND');
+    expect((await getChat(cfg, 'userA', a.id))?.turns).toEqual([]);
+  });
+
+  it('an append racing a delete does not recreate the chat file', async () => {
+    const c = await createChat(cfg, 'u1', 'q');
+    // The delete lands right after the append's index check passed.
+    const orig = fs.readFile.bind(fs);
+    const spy = vi.spyOn(fs, 'readFile').mockImplementation(async (...args: Parameters<typeof fs.readFile>) => {
+      const out = await orig(...args);
+      if (String(args[0]).endsWith('index.json')) {
+        spy.mockRestore();
+        await deleteChat(cfg, 'u1', c.id);
+      }
+      return out;
+    });
+    await expect(appendTurn(cfg, 'u1', c.id, turn('late'))).rejects.toThrow('NOT_FOUND');
+    expect(await allFiles()).toEqual([expect.stringMatching(/index\.json$/)]);
+  });
+
+  it('logs history_unseal_failed (event only) when a file cannot be opened', async () => {
+    const c = await createChat(cfg, 'u1', 'secret title');
+    logInfo.mockClear();
+    const other = { dataDir: dir, tokenKey: randomBytes(32) } as Config;
+    expect(await listChats(other, 'u1')).toEqual([]);
+    expect(logInfo).toHaveBeenCalledWith({ event: 'history_unseal_failed' });
+    void c;
+  });
+
+  it('createChat leaves no orphan file when the index update fails', async () => {
+    await createChat(cfg, 'u1', 'first');
+    const other = { dataDir: dir, tokenKey: randomBytes(32) } as Config; // cannot open the existing index
+    await expect(createChat(other, 'u1', 'second')).rejects.toThrow();
+    expect(await allFiles()).toHaveLength(2); // index + the first chat only
   });
 
   it('rename trims to 80', async () => {

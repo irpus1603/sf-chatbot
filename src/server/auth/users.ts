@@ -44,7 +44,7 @@ export function recordSignIn(
 /** The role stored in users.json, ignoring ADMIN_USERS. */
 export async function getStoredRole(cfg: Config, userId: string): Promise<Role> {
   const f = await readFile(cfg);
-  return f.users[userId]?.role === 'superadmin' ? 'superadmin' : 'user';
+  return (Object.hasOwn(f.users, userId) ? f.users[userId] : undefined)?.role === 'superadmin' ? 'superadmin' : 'user';
 }
 
 export async function listUsers(cfg: Config): Promise<(UserRecord & { lockedBySetting: boolean; effectiveRole: Role })[]> {
@@ -57,9 +57,12 @@ export async function listUsers(cfg: Config): Promise<(UserRecord & { lockedBySe
     .sort((a, b) => b.lastSeen - a.lastSeen);
 }
 
+// Salesforce user ids are 15 or 18 alphanumerics; the pattern is lenient on length only for short test ids.
+const USER_ID = /^[A-Za-z0-9]{1,18}$/;
+
 export function setRole(cfg: Config, actorId: string, userId: string, role: Role): Promise<void> {
   return updateJson(fileFor(cfg), store, (f) => {
-    const target = f.users[userId];
+    const target = USER_ID.test(userId) && Object.hasOwn(f.users, userId) ? f.users[userId] : undefined;
     if (!target) throw new Error('NOT_FOUND');
     if (isAdmin(cfg, target)) throw new Error('LOCKED');
     if (role === 'user' && target.role === 'superadmin') {

@@ -181,7 +181,7 @@ const LOOKUP_DEF: ToolDef = {
   name: 'lookup_records',
   description:
     'Look up individual Salesforce records (read-only) on an object the admin has allowed. Use only when the question is about specific records, ' +
-    'not totals. Only the allowed fields can be selected, filtered or sorted. Returns at most 25 rows; fields the user cannot read are listed in droppedFields.',
+    'not totals. Only the allowed fields can be selected, filtered or sorted. Returns at most 25 rows (default 10), so a row count is the rows shown, not a total; fields the user cannot read are listed in droppedFields.',
   inputSchema: {
     type: 'object',
     properties: {

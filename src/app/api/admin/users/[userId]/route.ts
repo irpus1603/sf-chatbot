@@ -25,6 +25,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ user
     const code = e instanceof Error ? e.message : '';
     if (code === 'NOT_FOUND') return json({ code }, 404);
     if (code === 'LOCKED' || code === 'LAST_SUPERADMIN') return json({ code }, 400);
+    log.info({ event: 'user_role_failed' });
     return json({ code: 'INTERNAL' }, 500);
   }
   log.info({ event: 'user_role', actorHash: hash(g.tokens.userId), targetHash: hash(userId), role: parsed.data.role });

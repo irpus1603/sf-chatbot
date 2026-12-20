@@ -416,6 +416,13 @@ describe('multi-report composition', () => {
     expect(a.text).toBe('Found 2 deals: Deal Alpha.');
     expect(go({ text: '{{count@q2}}' }).notes).toContain('text_fallback');
   });
+  it('count@qN says "at least" when the lookup limit was reached', () => {
+    const capped = { ref: 'q1', result: { ...lookup.result, limit: 2 } };
+    expect(go({ records: ['q1'], text: 'Found {{count@q1}} deals.' }, runs, [capped]).text).toBe('Found at least 2 deals.');
+    expect(composeAnswer({ ...base(), records: ['q1'], text: 'Ada {{count@q1}} deal.' }, runs, [capped], 'id', 'IDR').text).toBe('Ada setidaknya 2 deal.');
+    const roomy = { ref: 'q1', result: { ...lookup.result, limit: 10 } };
+    expect(go({ records: ['q1'], text: 'Found {{count@q1}} deals.' }, runs, [roomy]).text).toBe('Found 2 deals.');
+  });
   it('a digit typed in text still falls back', () => {
     expect(go({ text: 'About 3 deals.' }).notes).toContain('text_fallback');
     expect(go({ text: 'Two million deals.' }).notes).toContain('text_fallback');

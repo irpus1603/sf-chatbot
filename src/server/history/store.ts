@@ -7,6 +7,7 @@ import type { ContextTurn } from '@/server/orchestrator';
 import type { ErrorCode } from '@/server/types';
 import type { ProviderId } from '@/lib/providers';
 import { open, seal } from '@/server/crypto';
+import { log } from '@/server/log';
 import { readJson, updateJson, type JsonStoreOpts } from '@/server/store/jsonFile';
 
 export type StoredTurn = {
@@ -48,7 +49,7 @@ const chatFile = (cfg: Config, userId: string, id: string) => path.join(userDir(
 
 const unseal = <T>(env: Envelope | null, cfg: Config, empty: () => T): T => {
   if (!env) return empty();
-  try { return JSON.parse(open(env.data, cfg.tokenKey)) as T; } catch { return empty(); }
+  try { return JSON.parse(open(env.data, cfg.tokenKey)) as T; } catch { log.info({ event: 'history_unseal_failed' }); return empty(); }
 };
 const unsealForUpdate = <T>(env: Envelope | null, cfg: Config, empty: () => T): T => {
   if (!env) return empty();
@@ -81,7 +82,7 @@ const makeTitle = (text: string) => {
 
 export async function createChat(cfg: Config, userId: string, firstQuestion: string, now: number = Date.now()): Promise<ChatSummary> {
   const summary: ChatSummary = { id: randomBytes(16).toString('base64url'), title: makeTitle(firstQuestion), createdAt: now, updatedAt: now };
-  await updateJson(chatFile(cfg, userId, summary.id), chatOpts, () => sealDoc(emptyChat(), cfg));
+  // Index first: if it fails, no chat file exists; if the file write fails, the entry is rolled back.
   let dropped: string[] = [];
   await updateIndex(cfg, userId, (idx) => {
     idx.chats.push(summary);
@@ -90,6 +91,12 @@ export async function createChat(cfg: Config, userId: string, firstQuestion: str
       dropped = idx.chats.splice(MAX_CHATS).map((c) => c.id);
     }
   });
+  try {
+    await updateJson(chatFile(cfg, userId, summary.id), chatOpts, () => sealDoc(emptyChat(), cfg));
+  } catch (e) {
+    await updateIndex(cfg, userId, (idx) => { idx.chats = idx.chats.filter((c) => c.id !== summary.id); }).catch(() => undefined);
+    throw e;
+  }
   await removeFiles(cfg, userId, dropped);
   return summary;
 }
@@ -99,6 +106,9 @@ export async function appendTurn(cfg: Config, userId: string, id: string, turn: 
   const idx = await readIndex(cfg, userId);
   if (!idx.chats.some((c) => c.id === id)) throw new Error('NOT_FOUND');
   await updateJson(chatFile(cfg, userId, id), chatOpts, (env) => {
+    // Never recreate the file of a chat deleted while this append was queued.
+    // createChat always writes the file, so a missing one means the chat was deleted.
+    if (env === null) throw new Error('NOT_FOUND');
     const doc = unsealForUpdate(env, cfg, emptyChat);
     if (!Array.isArray(doc.turns)) doc.turns = [];
     if (doc.turns.length >= MAX_TURNS) throw new Error('FULL');

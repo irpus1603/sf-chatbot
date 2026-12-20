@@ -121,6 +121,23 @@ describe('/api/admin/users', () => {
     }
   });
 
+  it('inherited keys like constructor are rejected and nothing is saved', async () => {
+    const file = path.join(dir, 'settings', 'users.json');
+    const before = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    for (const id of ['constructor', '__proto__', 'toString']) expect([400, 404]).toContain((await put(id, { role: 'superadmin' })).status);
+    expect(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null).toBe(before);
+  });
+
+  it('an unexpected failure gives 500 and logs user_role_failed (event only)', async () => {
+    const file = path.join(dir, 'settings', 'users.json');
+    fs.chmodSync(file, 0o000);
+    try {
+      logInfo.mockClear();
+      expect((await put('005OTHER', { role: 'superadmin' })).status).toBe(500);
+    } finally { fs.chmodSync(file, 0o600); }
+    expect(logInfo).toHaveBeenCalledWith({ event: 'user_role_failed' });
+  });
+
   it('a cross-origin PUT gives 403', async () => {
     expect((await put('005OTHER', { role: 'superadmin' }, { origin: 'https://evil.example' })).status).toBe(403);
   });

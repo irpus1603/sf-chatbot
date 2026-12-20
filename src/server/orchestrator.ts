@@ -94,7 +94,7 @@ export function buildSystemPrompt(
   if (lookupEnabled) {
     lines.push(
       `${step++}. Records: use lookup_records only for detail about specific records (names, owners, dates), never for totals; at most 3 per answer, numbered q1, q2, q3 in order. ` +
-        'You may mention record names in text, but never write figures taken from records; use {{count@qN}} for a row count.',
+        'You may mention record names in text, but never write figures taken from records; use {{count@qN}} for the number of rows shown (it reads "at least N" when the limit was reached; it is not a total).',
     );
   }
   lines.push(

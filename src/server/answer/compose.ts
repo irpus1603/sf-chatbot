@@ -213,7 +213,9 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
     .replace(/\{\{\s*count\s*@\s*([A-Za-z0-9_]+)\s*\}\}/gi, (_m, ref: string) => {
       const lk = lookups.find((l) => norm(l.ref) === norm(ref));
       if (!lk) { unknown = true; return ''; }
-      return SENTINEL + numFmt.format(lk.result.rows.length) + SENTINEL;
+      const shown = lk.result.rows.length;
+      const capped = shown >= (lk.result.limit ?? Number.POSITIVE_INFINITY) || lk.result.total > shown;
+      return SENTINEL + (capped ? (locale === 'id' ? 'setidaknya ' : 'at least ') : '') + numFmt.format(shown) + SENTINEL;
     })
     .replace(/\{\{\s*(total|value|share)\s*(?:@\s*([A-Za-z0-9_]+)\s*)?:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, ref: string | undefined, key: string, group?: string) => {
       const run = findRun(ref);

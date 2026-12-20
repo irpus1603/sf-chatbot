@@ -130,7 +130,9 @@ describe('Reports feedback and limits', () => {
     mockApi(() => null, VIEW({ records: { objects } }));
     render(wrap(<ReportsSettings />));
     await screen.findByText('Pipeline');
-    await userEvent.selectOptions(await screen.findByLabelText('Object'), 'Account');
+    // The option list arrives with its own fetch: wait for it, or selectOptions can run before 'Account' exists.
+    await screen.findByRole('option', { name: /Account/ });
+    await userEvent.selectOptions(screen.getByLabelText('Object'), 'Account');
     expect((screen.getByRole('button', { name: 'Add object' }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('You can pick at most 10 objects.')).toBeTruthy();
   });

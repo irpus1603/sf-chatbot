@@ -5,6 +5,7 @@ import { getUserCtx } from '@/server/auth/userContext';
 import { SESSION_COOKIE } from '@/server/auth/session';
 import { getProvider } from '@/server/llm';
 import { resolveEffectiveSelection } from '@/server/llm/settings';
+import { originOk } from '@/app/api/admin/guard';
 import { log } from '@/server/log';
 import type { LlmSelection } from '@/lib/providers';
 import { dispatchTool } from '@/server/tools/tools';
@@ -25,10 +26,11 @@ const HEADERS = { 'content-type': 'application/x-ndjson', 'cache-control': 'no-s
 const ndjson = (events: ChatEvent[]) => new Response(events.map((e) => `${JSON.stringify(e)}\n`).join(''), { headers: HEADERS });
 
 export async function POST(req: NextRequest) {
+  const cfg = loadConfig();
+  if (!originOk(cfg, req)) return NextResponse.json({ code: 'FORBIDDEN' }, { status: 403 });
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ code: 'INVALID_TOOL_INPUT' }, { status: 400 });
 
-  const cfg = loadConfig();
   let ctx;
   try {
     ({ ctx } = await getUserCtx(cfg, req.cookies.get(SESSION_COOKIE)?.value));

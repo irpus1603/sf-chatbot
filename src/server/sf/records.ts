@@ -19,6 +19,8 @@ export type LookupResult = {
   rows: (string | number | boolean | null)[][];
   droppedFields: string[];
   total: number;
+  /** The row limit the query used; rows.length reaching it means there may be more. */
+  limit?: number;
 };
 
 const TTL_MS = 300_000;
@@ -65,7 +67,7 @@ export function buildSoql(
   readable: Set<string>,
   types: Record<string, string>,
   caps?: { filterable: Set<string>; sortable: Set<string> },
-): { soql: string; dropped: string[]; select: string[] } {
+): { soql: string; dropped: string[]; select: string[]; limit: number } {
   if (!API_NAME.test(input.object)) throw bad('Invalid object');
   const allow = new Set(allowed.fields);
   const need = (f: string) => {
@@ -111,8 +113,9 @@ export function buildSoql(
     soql += ` ORDER BY ${of} ${dir.toUpperCase()}`;
   }
   const n = Number.isFinite(input.limit) ? Math.floor(input.limit as number) : DEFAULT_LIMIT;
-  soql += ` LIMIT ${Math.max(1, Math.min(n, MAX_LIMIT))}`;
-  return { soql, dropped, select };
+  const limit = Math.max(1, Math.min(n, MAX_LIMIT));
+  soql += ` LIMIT ${limit}`;
+  return { soql, dropped, select, limit };
 }
 
 type Described = { label: string; queryable: boolean; fields: Map<string, { label: string; type: string }>; filterable: Set<string>; sortable: Set<string> };
@@ -154,7 +157,7 @@ export async function lookupRecords(cfg: Config, ctx: UserCtx, input: LookupInpu
   const readable = new Set(desc.fields.keys());
   const types: Record<string, string> = {};
   for (const [name, f] of desc.fields) types[name] = f.type;
-  const { soql, dropped, select } = buildSoql(input, entry, readable, types, { filterable: desc.filterable, sortable: desc.sortable });
+  const { soql, dropped, select, limit } = buildSoql(input, entry, readable, types, { filterable: desc.filterable, sortable: desc.sortable });
   const res = (await runSf(cfg, ctx, ['data', 'query', '-q', soql])) as { records?: Record<string, unknown>[]; totalSize?: number } | null;
   const recs = res?.records ?? [];
   const cell = (v: unknown): string | number | boolean | null =>
@@ -165,6 +168,7 @@ export async function lookupRecords(cfg: Config, ctx: UserCtx, input: LookupInpu
     columns: select.map((f) => ({ field: f, label: desc.fields.get(f)?.label ?? f, type: types[f] ?? 'string' })),
     rows: recs.map((r) => select.map((f) => cell(r[f]))),
     droppedFields: dropped,
+    limit,
     total: typeof res?.totalSize === 'number' ? res.totalSize : recs.length,
   };
 }

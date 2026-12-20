@@ -127,6 +127,15 @@ describe('POST /api/chat (in process)', () => {
     expect(events[3].answer.followUps[0].question).toMatch(/^Show Revenue per Detail Service for /);
   });
 
+  it('a cross-origin POST gives 403 and answers nothing', async () => {
+    const req = new NextRequest('https://app.example/api/chat', {
+      method: 'POST', body: JSON.stringify({ question: 'q', locale: 'en' }),
+      headers: { 'content-type': 'application/json', origin: 'https://evil.example', cookie: `cb_session=${cookie}` },
+    });
+    expect((await POST(req)).status).toBe(403);
+    expect(await listChats(loadConfig(), '005U')).toEqual([]);
+  });
+
   it('without any LLM configured, streams one LLM_NOT_CONFIGURED error after the session check', async () => {
     delete process.env.LLM_PROVIDER; delete process.env.LLM_MODEL; delete process.env.LLM_API_KEY;
     const { res, events } = await post();

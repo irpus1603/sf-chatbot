@@ -114,7 +114,7 @@ describe('lookupRecords', () => {
     expect(r).toEqual({
       object: 'Opportunity', objectLabel: 'Opportunity',
       columns: [{ field: 'Name', label: 'Name', type: 'string' }, { field: 'Amount', label: 'Amount', type: 'currency' }],
-      rows: [['Acme', 5], ['Beta', null]], droppedFields: ['Secret__c'], total: 2,
+      rows: [['Acme', 5], ['Beta', null]], droppedFields: ['Secret__c'], total: 2, limit: 10,
     });
   });
   it('caches the describe per user', async () => {
