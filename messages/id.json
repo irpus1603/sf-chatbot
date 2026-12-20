@@ -134,6 +134,30 @@
     "test_not_saved": "Simpan pengaturan terlebih dahulu.",
     "test_other": "Pengujian gagal.",
     "test_session": "Sesi Anda telah berakhir. Silakan masuk lagi.",
-    "baseUrlChangeHint": "Mengubah base URL akan menghapus kunci yang tersimpan. Masukkan kunci lagi."
+    "baseUrlChangeHint": "Mengubah base URL akan menghapus kunci yang tersimpan. Masukkan kunci lagi.",
+    "tabs": {
+      "label": "Bagian pengaturan",
+      "aiModel": "Model AI",
+      "users": "Pengguna"
+    },
+    "users": {
+      "title": "Pengguna",
+      "intro": "Orang yang pernah masuk. Superadmin dapat membuka Pengaturan dan mengelola pengguna.",
+      "loading": "Memuat…",
+      "loadError": "Pengguna tidak dapat dimuat.",
+      "empty": "Belum ada yang masuk.",
+      "colName": "Nama",
+      "colRole": "Peran",
+      "colLastSeen": "Terakhir terlihat",
+      "roleFor": "Peran untuk {name}",
+      "superadmin": "Superadmin",
+      "user": "Pengguna",
+      "locked": "Ditetapkan oleh server",
+      "saved": "Tersimpan",
+      "error_LOCKED": "Peran ini ditetapkan oleh server dan tidak dapat diubah di sini.",
+      "error_LAST_SUPERADMIN": "Harus ada minimal satu superadmin.",
+      "error_NOT_FOUND": "Pengguna ini sudah tidak ada.",
+      "error_other": "Peran tidak dapat disimpan."
+    }
   }
 }

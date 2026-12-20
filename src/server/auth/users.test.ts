@@ -74,7 +74,8 @@ describe('users store', () => {
     await recordSignIn(c, u('005A'), 1);
     await recordSignIn(c, u('005B', 'boss@x.test'), 2);
     await setRole(c, 'actor', '005A', 'superadmin');
-    await setRole(c, 'actor', '005A', 'user');
+    await expect(setRole(c, 'actor', '005A', 'user')).resolves.toBeUndefined();
+    expect((await listUsers(c)).find((r) => r.userId === '005A')?.effectiveRole).toBe('user');
   });
 
   it('listUsers marks lockedBySetting and effectiveRole for ADMIN_USERS users', async () => {

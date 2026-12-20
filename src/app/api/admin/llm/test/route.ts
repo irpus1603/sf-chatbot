@@ -4,7 +4,7 @@ import { loadConfig } from '@/server/config';
 import { PROVIDER_IDS } from '@/lib/providers';
 import { getSavedSelection } from '@/server/llm/settings';
 import { testProvider } from '@/server/llm/testProvider';
-import { guard, json, readJson } from '../guard';
+import { guard, json, readJson } from '../../guard';
 
 export const dynamic = 'force-dynamic';
 

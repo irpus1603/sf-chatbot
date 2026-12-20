@@ -134,6 +134,30 @@
     "test_not_saved": "Save the settings first.",
     "test_other": "The test failed.",
     "test_session": "Your session has expired. Sign in again.",
-    "baseUrlChangeHint": "Changing the base URL removes the saved key. Enter the key again."
+    "baseUrlChangeHint": "Changing the base URL removes the saved key. Enter the key again.",
+    "tabs": {
+      "label": "Settings sections",
+      "aiModel": "AI model",
+      "users": "Users"
+    },
+    "users": {
+      "title": "Users",
+      "intro": "People who have signed in. Superadmins can open Settings and manage users.",
+      "loading": "Loading…",
+      "loadError": "Users could not be loaded.",
+      "empty": "No one has signed in yet.",
+      "colName": "Name",
+      "colRole": "Role",
+      "colLastSeen": "Last seen",
+      "roleFor": "Role for {name}",
+      "superadmin": "Superadmin",
+      "user": "User",
+      "locked": "Set by the server",
+      "saved": "Saved",
+      "error_LOCKED": "This role is set by the server and cannot be changed here.",
+      "error_LAST_SUPERADMIN": "There must be at least one superadmin.",
+      "error_NOT_FOUND": "This user no longer exists.",
+      "error_other": "The role could not be saved."
+    }
   }
 }
