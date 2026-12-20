@@ -57,6 +57,12 @@ const lookupInput = z.strictObject({
   limit: z.number().int().min(1).max(1000).optional(),
 });
 
+const askInput = z.strictObject({
+  reason: z.enum(['ambiguous', 'not_available']),
+  question: z.string().min(1).max(300),
+  choices: z.array(z.string().min(1).max(60)).max(4).optional(),
+});
+
 const reportIdProp = { type: 'string', description: 'Salesforce Report ID taken from list_reports' };
 
 export const TOOL_DEFS: ToolDef[] = [
@@ -113,6 +119,23 @@ export const TOOL_DEFS: ToolDef[] = [
         },
       },
       required: ['report_id'], additionalProperties: false,
+    },
+  },
+  {
+    name: 'ask_user',
+    description:
+      'Ask the user ONE clarifying question instead of answering; this ends your turn. Use it only first, before run_report or lookup_records ' +
+      '(only list_reports, list_skills, get_skill and describe_report may come before it). reason "ambiguous": the answer would differ a lot ' +
+      'depending on something the question and the chat do not settle and no sensible default exists. reason "not_available": no Report fits; say plainly ' +
+      'what you cannot answer and offer up to 4 real Reports as choices. Never write numbers in the question or choices.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reason: { type: 'string', enum: ['ambiguous', 'not_available'] },
+        question: { type: 'string', maxLength: 300 },
+        choices: { type: 'array', items: { type: 'string', maxLength: 60 }, maxItems: 4, description: 'Up to 4 short answers the user can click' },
+      },
+      required: ['reason', 'question'], additionalProperties: false,
     },
   },
   {
@@ -236,7 +259,7 @@ function parse<T extends z.ZodType>(schema: T, input: unknown): { ok: true; valu
  * lookup_records before it counts toward the per-answer caps. null = the input is well formed.
  */
 export function checkToolInput(name: string, input: unknown): ToolOutput | null {
-  const schema = name === 'run_report' ? runInput : name === 'lookup_records' ? lookupInput : null;
+  const schema = name === 'run_report' ? runInput : name === 'lookup_records' ? lookupInput : name === 'ask_user' ? askInput : null;
   if (!schema) return null;
   const p = parse(schema, input);
   return p.ok ? null : p.out;
@@ -325,7 +348,7 @@ export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, inpu
         return { ok: true, data: { slug, name: k.name, instructions: k.instructions, reportIds: k.reportIds } };
       }
       default:
-        return invalid(name === 'final_answer' ? 'final_answer is handled by the orchestrator' : `Unknown tool: ${name}`);
+        return invalid(name === 'final_answer' || name === 'ask_user' ? `${name} is handled by the orchestrator` : `Unknown tool: ${name}`);
     }
   } catch (e) {
     if (e instanceof AppError) return { ok: false, code: e.code, message: e.message };

@@ -281,6 +281,10 @@
 }
 .c-error p { margin: 0; }
 .c-error__label { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; }
+.c-clarify { display: flex; flex-direction: column; gap: 10px; }
+.c-clarify p { margin: 0; }
+.c-clarify__q { font-weight: 600; }
+.c-clarify__hint { font-size: 12px; opacity: 0.7; }
 .c-error__link { color: inherit; font-weight: 600; }
 
 .c-ask { flex: none; width: min(860px, 100%); margin: 0 auto; border-radius: var(--g-r-lg); padding: 12px 14px; }

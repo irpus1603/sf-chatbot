@@ -13,6 +13,7 @@ import { ChatScreen } from './ChatScreen';
 import { ShellContext } from '@/components/shell/AppShell';
 import { askQuestion } from '@/lib/chatClient';
 import { ErrorNotice } from './ErrorNotice';
+import { ClarifyCard } from './ClarifyCard';
 import { ProgressSteps } from './ProgressSteps';
 import { buildCsv } from './csv';
 
@@ -315,6 +316,48 @@ describe('ChatScreen scrolling', () => {
     cleanup();
     render(wrap(<ErrorNotice code="CHAT_FULL" folder="f" onAsk={vi.fn()} />, 'id'));
     expect(screen.getByRole('alert').textContent).toBe('Obrolan ini sudah penuh. Mulai pertanyaan baru.');
+  });
+});
+
+describe('clarifying questions', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('ClarifyCard shows the question and a button per choice, both locales; no choices means no buttons', async () => {
+    const onAsk = vi.fn();
+    render(wrap(<ClarifyCard question="Which segment?" choices={['Cloud', 'Voice']} onAsk={onAsk} />));
+    expect(screen.getByText('Which segment?')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Voice' }));
+    expect(onAsk).toHaveBeenCalledWith('Voice');
+    cleanup();
+    render(wrap(<ClarifyCard question="Segmen mana?" choices={['Cloud']} onAsk={onAsk} />, 'id'));
+    expect(screen.getByText('Pilih salah satu, atau ketik balasan Anda di bawah.')).toBeTruthy();
+    cleanup();
+    render(wrap(<ClarifyCard question="Tell me more" choices={[]} onAsk={onAsk} />));
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+  it('a live clarify event renders the card; clicking a choice sends it with the same conversationId', async () => {
+    vi.mocked(askQuestion).mockImplementationOnce(async (_q, _l, onEvent) => {
+      onEvent({ type: 'conversation', id: 'newid', title: 'T' });
+      onEvent({ type: 'clarify', reason: 'ambiguous', question: 'Which segment?', choices: ['Cloud', 'Voice'] });
+    }).mockImplementationOnce(async (_q, _l, onEvent) => { onEvent({ type: 'error', code: 'NO_DATA' }); });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })));
+    render(wrap(<ChatScreen folder="f" currency="IDR" />));
+    await userEvent.type(screen.getByRole('textbox'), 'sales?{Enter}');
+    expect(await screen.findByText('Which segment?')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Cloud' }));
+    await vi.waitFor(() => expect(vi.mocked(askQuestion)).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(askQuestion).mock.calls[1][0]).toBe('Cloud');
+    expect(vi.mocked(askQuestion).mock.calls[1][3]).toEqual({ conversationId: 'newid' });
+  });
+  it('a reopened chat shows the stored clarification', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      summary: { id: 'abc', title: 'T', createdAt: 1, updatedAt: 2 },
+      turns: [{ question: 'sales?', clarify: { reason: 'ambiguous', question: 'Which segment?', choices: ['Cloud'] }, at: 1766138400000 }],
+    }), { status: 200 })));
+    render(wrap(<ChatScreen folder="f" currency="IDR" chatId="abc" />));
+    expect(await screen.findByText('Which segment?')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cloud' })).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 

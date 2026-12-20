@@ -14,7 +14,7 @@ import { getTokens } from '@/server/auth/tokenStore';
 import { withRefresh } from '@/server/sf/cli';
 import { readCatalog } from '@/server/catalog/store';
 import { lookupRecords } from '@/server/sf/records';
-import { TOOL_DEFS, dispatchTool, toolDefs } from './tools';
+import { TOOL_DEFS, checkToolInput, dispatchTool, toolDefs } from './tools';
 
 const cfg = {} as Config;
 const ctx: UserCtx = { userId: 'u1', instanceUrl: 'https://x.my.salesforce.com', accessToken: 't' };
@@ -120,12 +120,31 @@ describe('dispatchTool other tools', () => {
   });
 });
 
+describe('ask_user', () => {
+  const ok = { reason: 'ambiguous', question: 'Which period?', choices: ['This year', 'Last year'] };
+  it('passes the schema check with and without choices', () => {
+    expect(checkToolInput('ask_user', ok)).toBeNull();
+    expect(checkToolInput('ask_user', { reason: 'not_available', question: 'Q?' })).toBeNull();
+  });
+  it('rejects more than 4 choices, long text, a bad reason and extra keys', () => {
+    const bad = (o: object) => expect(checkToolInput('ask_user', { ...ok, ...o })).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+    bad({ choices: ['a', 'b', 'c', 'd', 'e'] });
+    bad({ choices: ['x'.repeat(61)] });
+    bad({ question: 'x'.repeat(301) });
+    bad({ reason: 'other' });
+    bad({ extra: 1 });
+  });
+  it('is not dispatched by the tool layer', async () => {
+    expect(await dispatchTool(cfg, ctx, 'ask_user', ok)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+  });
+});
+
 describe('TOOL_DEFS', () => {
   it('lists the four tools with object schemas; every non-final tool is dispatchable', async () => {
-    expect(TOOL_DEFS.map((t) => t.name)).toEqual(['list_reports', 'describe_report', 'run_report', 'final_answer']);
+    expect(TOOL_DEFS.map((t) => t.name)).toEqual(['list_reports', 'describe_report', 'run_report', 'ask_user', 'final_answer']);
     for (const t of TOOL_DEFS) {
       expect(t.inputSchema.type).toBe('object');
-      if (t.name === 'final_answer') continue;
+      if (t.name === 'final_answer' || t.name === 'ask_user') continue;
       const r = await dispatchTool(cfg, ctx, t.name, { __bad: 1 });
       expect(r).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
     }

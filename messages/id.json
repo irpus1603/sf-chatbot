@@ -107,6 +107,10 @@
       "CHAT_FULL": "Obrolan ini sudah penuh. Mulai pertanyaan baru.",
       "AUTH_ERROR": "Proses masuk Salesforce belum diatur dengan benar untuk aplikasi ini. Silakan hubungi administrator Anda."
     },
+    "clarify": {
+      "label": "Pertanyaan dari asisten",
+      "hint": "Pilih salah satu, atau ketik balasan Anda di bawah."
+    },
     "history": {
       "loading": "Memuat obrolan…",
       "gone": "Obrolan ini sudah tidak tersedia.",

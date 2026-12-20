@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Config } from '@/server/config';
 import type { LlmMessage, LlmProvider } from '@/server/llm';
 import { checkToolInput, toolDefs, type dispatchTool, type ToolOutput } from '@/server/tools/tools';
-import { composeAnswer, parseFinalAnswer, type Answer, type Lookup, type Run } from '@/server/answer/compose';
+import { composeAnswer, leaksNumbers, parseFinalAnswer, type Answer, type Lookup, type Run } from '@/server/answer/compose';
 import { readCatalog, type Catalog } from '@/server/catalog/store';
 import { log as defaultLog, type Logger } from '@/server/log';
 import { isReportId } from '@/server/sf/reports';
@@ -18,7 +18,16 @@ export type ChatEvent =
   // Heartbeat: sent when a model or tool call has run for HEARTBEAT_MS without another event.
   | { type: 'step'; step: 'thinking' }
   | { type: 'answer'; answer: Answer }
+  // The AI asks one clarifying question instead of answering; ends the turn.
+  | { type: 'clarify'; reason: ClarifyReason; question: string; choices: string[] }
   | { type: 'error'; code: ErrorCode; closest?: string[] };
+
+export type ClarifyReason = 'ambiguous' | 'not_available';
+const CLARIFY_FALLBACK = {
+  en: 'Could you tell me more about what you need?',
+  id: 'Bisakah Anda ceritakan lebih lanjut apa yang Anda butuhkan?',
+} as const;
+const ANSWER_NOW = 'Answer now with your best assumption';
 
 export const MAX_LLM_TURNS = 10;
 export const ANSWER_DEADLINE_MS = 120_000;
@@ -41,6 +50,8 @@ const canon = (v: unknown): string =>
 /** One earlier turn of the conversation, as stored with the chat. */
 export type ContextTurn = {
   question: string; answerText?: string; reports: string[]; periods: string[]; filters: string[]; lookups: string[]; failed?: boolean;
+  /** This turn was a clarifying question (no answer). */
+  clarify?: { question: string; choices: string[] };
 };
 const NUDGE = 'Use the tools and finish with final_answer.';
 const ID_PREFIX = 15; // canonical Salesforce report id length
@@ -84,6 +95,13 @@ export function buildSystemPrompt(
     );
   }
   lines.push(
+    `${step++}. Clarifying: ask first, before running anything. Call ask_user (ends your turn) only when the answer would differ a lot depending on something the question and the chat do not settle ` +
+      '(which period, segment or product, which measure, what "that" refers to) and no sensible default exists: reason "ambiguous". ' +
+      'Also when no Report fits the request: reason "not_available"; say plainly what you cannot answer and offer up to 4 real Reports (named exactly as in list_reports) as choices. ' +
+      'Do not ask when a default exists (current year, the Report\'s own default period): use it and state the assumption in the answer. Clearly off-topic questions (weather, jokes) are not clarifications: use final_answer with ["NONE"]. ' +
+      'Only the listing and describing tools (list_reports, describe_report, and the skill tools when offered) may come before ask_user; it is refused once you have run a Report or looked up records in this turn. ' +
+      'Ask at most one question, never twice in a row: when the last earlier turn was a question from you ("Assistant asked"), the user has now replied, so go straight to running Reports and answering, and state the assumption. ' +
+      'Never write digits in the question or choices.',
     `${step}. Finish with final_answer: report_ids lists the Reports you used (["NONE"] when no Report fits)` +
       `${lookupEnabled ? ', records lists the lookup refs (q1..) to show as tables' : ''}; chart.ref says which run the chart uses (default r1).`,
     'Never write digits or figures yourself outside placeholders. Placeholders: {{total@r1:<agg>}}, {{value@r2:<agg>:<group>}}, {{share@r2:<agg>:<group>}}, {{period@r2}}' +
@@ -122,7 +140,7 @@ export function contextMessage(turns: ContextTurn[]): string | null {
     const answer = t.answerText ? oneLine(t.answerText, 2000) : t.failed ? '(no answer: it failed)' : '-';
     lines.push(
       `${i + 1}. Question: ${oneLine(t.question, 500)}`,
-      `   Answer: ${answer}`,
+      t.clarify ? `   Assistant asked: ${oneLine(t.clarify.question, 300)}${t.clarify.choices.length ? ` (choices: ${t.clarify.choices.map((c) => oneLine(c, 60)).join('; ')})` : ''}` : `   Answer: ${answer}`,
       `   Reports: ${list(t.reports)}`,
       `   Periods: ${list(t.periods)}`,
       `   Filters: ${list(t.filters)}`,
@@ -186,6 +204,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   let timedOut = false;
   let llmTurns = 0;
   let outcome: ChatEvent | null = null;
+  let ranAny = false; // a run_report or lookup_records was sent this turn
+  const askedBefore = !!deps.context?.at(-1)?.clarify;
 
   const closest = () => listed.slice(0, 3).map((r) => r.name);
   const endError = (): ChatEvent =>
@@ -271,6 +291,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           if (!slot && runSlots.size >= MAX_RUNS) { messages.push(tool(c.id, c.name, refused('At most 3 Reports per answer'))); continue; }
           const ref = slot?.ref ?? `r${runSlots.size + 1}`;
           const reportName = id ? listed.find((r) => key(r.id) === id)?.name : undefined;
+          ranAny = true;
           yield mark({ type: 'step', step: 'running', ...(reportName ? { reportName } : {}), ref });
           const out = yield* call(c.name, c.input);
           if (out.ok || !RUN_EXEMPT.includes(out.code)) {
@@ -302,6 +323,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           yield mark({ type: 'step', step: 'lookup', object: String(input.object) });
           // Sent to Salesforce: counts toward the cap whatever the result.
           lookupSlots++;
+          ranAny = true;
           const out = yield* call(c.name, c.input);
           if (out.ok) {
             const ref = `q${lookups.length + 1}`;
@@ -310,6 +332,17 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           } else {
             messages.push(tool(c.id, c.name, out));
           }
+        } else if (c.name === 'ask_user') {
+          const bad = checkToolInput(c.name, c.input);
+          if (bad) { reject(c.id, c.name, bad); continue; }
+          if (askedBefore || ranAny) { messages.push(tool(c.id, c.name, refused(ANSWER_NOW))); continue; }
+          const reason = input.reason as ClarifyReason;
+          const q = String(input.question);
+          const choices = (input.choices as string[] | undefined) ?? [];
+          outcome = leaksNumbers([q, ...choices], listed.map((r) => r.name))
+            ? { type: 'clarify', reason, question: CLARIFY_FALLBACK[locale], choices: [] }
+            : { type: 'clarify', reason, question: q, choices };
+          break;
         } else {
           const out = yield* call(c.name, c.input);
           if (out.ok && c.name === 'list_reports' && Array.isArray(out.data)) {
@@ -373,6 +406,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       skill,
       contextTurns,
       ms: now() - started,
+      clarify: outcome?.type === 'clarify' ? outcome.reason : undefined,
       code: !completed ? 'ABORTED' : timedOut ? 'TIMEOUT' : outcome?.type === 'error' ? outcome.code : undefined,
       llmTurns,
     });

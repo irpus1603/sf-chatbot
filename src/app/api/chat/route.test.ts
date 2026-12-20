@@ -239,6 +239,24 @@ describe('POST /api/chat (in process)', () => {
       expect(chat!.turns[0].answer!.text).toBe('first');
     });
 
+    it('a clarification streams a clarify event, is saved as a clarify turn, and the next context says "Assistant asked:"', async () => {
+      sfWith(rest(200, runBody([['Service A', 3e9]])));
+      fake.turns = [turn(call('ask_user', { reason: 'ambiguous', question: 'Which segment?', choices: ['Cloud', 'Voice'] }))];
+      const { events } = await post('sales?');
+      expect(events.map((e) => e.type)).toEqual(['conversation', 'step', 'clarify']);
+      expect(events[2]).toEqual({ type: 'clarify', reason: 'ambiguous', question: 'Which segment?', choices: ['Cloud', 'Voice'] });
+      const id = events[0].id;
+      const turns = (await getChat(loadConfig(), '005U', id))!.turns;
+      expect(turns).toHaveLength(1);
+      expect(turns[0]).toMatchObject({ question: 'sales?', clarify: { reason: 'ambiguous', question: 'Which segment?', choices: ['Cloud', 'Voice'] } });
+      expect(turns[0].answer).toBeUndefined();
+      expect(turns[0].error).toBeUndefined();
+      fake.turns = answerTurns('done');
+      await post('Cloud', true, { conversationId: id });
+      expect(lastContext()?.[0]).toMatchObject({ question: 'sales?', clarify: { question: 'Which segment?', choices: ['Cloud', 'Voice'] } });
+      expect(vi.mocked(log.info).mock.calls.some(([f]) => (f as { clarify?: string }).clarify === 'ambiguous')).toBe(true);
+    });
+
     it('a second question with the id passes the earlier turns as context and stores a second turn', async () => {
       sfWith(rest(200, runBody([['Service A', 3e9]])));
       fake.turns = answerTurns('first');

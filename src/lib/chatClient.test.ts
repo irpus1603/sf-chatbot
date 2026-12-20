@@ -71,6 +71,14 @@ describe('askQuestion', () => {
     const [, init] = (fetchFn as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
     expect(JSON.parse(init.body as string)).toEqual({ question: 'q', locale: 'en', conversationId: 'abc' });
   });
+  it('passes a well-formed clarify event and ignores malformed ones', async () => {
+    const good = { type: 'clarify', reason: 'not_available', question: 'Which?', choices: ['a', 'b'] };
+    const bad = [{ ...good, reason: 'x' }, { ...good, question: 1 }, { ...good, choices: 'a' }, { ...good, choices: [1] }, { type: 'clarify' }];
+    const text = [good, ...bad].map((l) => JSON.stringify(l)).join('\n') + '\n';
+    const got: unknown[] = [];
+    await askQuestion('q', 'en', (e) => got.push(e), { fetchFn: (async () => new Response(streamOf([text]))) as unknown as typeof fetch });
+    expect(got).toEqual([good]);
+  });
   it('maps a CHAT_FULL error body to its code', async () => {
     const got: ClientEvent[] = [];
     await askQuestion('q', 'en', (e) => got.push(e), { fetchFn: (async () => new Response(JSON.stringify({ code: 'CHAT_FULL' }), { status: 400 })) as unknown as typeof fetch });

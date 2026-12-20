@@ -22,6 +22,10 @@ function isKnownEvent(e: unknown): e is ClientEvent {
   const o = e as Record<string, unknown>;
   if (o.type === 'conversation') return typeof o.id === 'string' && typeof o.title === 'string';
   if (o.type === 'answer') return typeof o.answer === 'object' && o.answer !== null;
+  if (o.type === 'clarify') {
+    return (o.reason === 'ambiguous' || o.reason === 'not_available') && typeof o.question === 'string'
+      && Array.isArray(o.choices) && o.choices.every((c) => typeof c === 'string');
+  }
   if (o.type === 'error') return typeof o.code === 'string';
   if (o.type !== 'step') return false;
   if (o.step === 'lookup') return typeof o.object === 'string';

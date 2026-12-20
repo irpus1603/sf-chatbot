@@ -13,11 +13,13 @@ import { ProgressSteps, type StepEvent } from './ProgressSteps';
 import type { ProviderId } from '@/lib/providers';
 import { AnswerCard } from './AnswerCard';
 import { ErrorNotice } from './ErrorNotice';
+import { ClarifyCard } from './ClarifyCard';
 
 type ModelInfo = { provider: ProviderId; model: string };
 type Turn = {
   id: number; question: string; steps: StepEvent[];
   answer?: Answer; model?: ModelInfo; error?: { code: ErrorCode; closest?: string[] };
+  clarify?: { question: string; choices: string[] };
   /** Set for a turn loaded from history: when its data was fetched. */
   asOf?: string;
 };
@@ -52,6 +54,7 @@ function Conversation({ folder, currency, chatId }: { folder: string; currency: 
       if (!chat) { setLoad('gone'); return; }
       const loaded: Turn[] = chat.turns.map((st) => ({
         id: nextId.current++, question: st.question, steps: [], answer: st.answer, error: st.error, model: st.model,
+        clarify: st.clarify ? { question: st.clarify.question, choices: st.clarify.choices } : undefined,
         asOf: st.answer ? asOfOf(st.answer, st.at) : undefined,
       }));
       setTurns(loaded);
@@ -78,10 +81,11 @@ function Conversation({ folder, currency, chatId }: { folder: string; currency: 
         void refreshChats();
       }
       else if (e.type === 'answer') patch((x) => ({ ...x, answer: e.answer, model: e.model }));
+      else if (e.type === 'clarify') patch((x) => ({ ...x, clarify: { question: e.question, choices: e.choices } }));
       else patch((x) => ({ ...x, error: { code: e.code, closest: e.closest } }));
     }, { conversationId: convId.current });
     // A stream that ends with neither an answer nor an error is a failure, not an endless spinner.
-    patch((x) => (x.answer || x.error ? x : { ...x, error: { code: 'LLM_ERROR' } }));
+    patch((x) => (x.answer || x.error || x.clarify ? x : { ...x, error: { code: 'LLM_ERROR' } }));
     setBusy(false);
     void refreshChats();
   }, [busy, locale]);
@@ -114,9 +118,10 @@ function Conversation({ folder, currency, chatId }: { folder: string; currency: 
         {turns.map((turn) => (
           <section key={turn.id} className="c-turn">
             <p className="c-turn__q">{turn.question}</p>
-            <ProgressSteps steps={turn.steps} locale={locale} sources={turn.answer?.sources} state={turn.answer ? 'done' : turn.error ? 'failed' : 'busy'} />
+            <ProgressSteps steps={turn.steps} locale={locale} sources={turn.answer?.sources} state={turn.answer || turn.clarify ? 'done' : turn.error ? 'failed' : 'busy'} />
             {turn.asOf && <p className="c-asof">{h('asOf', { time: when(turn.asOf) })}</p>}
             {turn.answer && <AnswerCard answer={turn.answer} model={turn.model} currency={currency} onAsk={ask} busy={busy} />}
+            {turn.clarify && <ClarifyCard question={turn.clarify.question} choices={turn.clarify.choices} onAsk={ask} busy={busy} />}
             {turn.error && <ErrorNotice code={turn.error.code} closest={turn.error.closest} folder={folder} onAsk={ask} busy={busy} />}
           </section>
         ))}

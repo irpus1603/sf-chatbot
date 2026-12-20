@@ -87,6 +87,21 @@ const NUMBER_WORDS = /(?<!\p{L})(?:millions?|billions?|trillions?|thousands?|per
 const norm = (s: string) => s.trim().toLowerCase();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SENTINEL = '\u0001';
+
+/**
+ * Number-leak check for text the model writes outside an answer (clarifying question and choices):
+ * true when any text has a digit or number word that is not inside one of the allowed names
+ * (Report names from the tools), Q1-Q4, H1/H2 or FYxx.
+ */
+export function leaksNumbers(texts: string[], allowedNames: string[]): boolean {
+  const names = [...new Set(allowedNames.filter((n) => n.trim() !== '').map(escapeRe))].sort((x, y) => y.length - x.length);
+  return texts.some((t) => {
+    let s = t;
+    if (names.length) s = s.replace(new RegExp(names.join('|'), 'giu'), ' ');
+    s = s.replace(/\bFY(?:\d{2}|20\d{2})\b/gi, ' ').replace(/\b(?:Q[1-4]|H[12])\b/gi, ' ');
+    return /\p{N}/u.test(s) || NUMBER_WORDS.test(s);
+  });
+}
 function sortRows(rows: GroupedRow[], aggKey: string, sort: 'desc' | 'asc' | 'report'): GroupedRow[] {
   if (sort === 'report') return rows;
   const dir = sort === 'desc' ? -1 : 1;

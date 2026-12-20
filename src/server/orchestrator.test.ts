@@ -588,6 +588,102 @@ describe('answerQuestion catalog wiring', () => {
   });
 });
 
+describe('ask_user (clarifying questions)', () => {
+  const ask = (over: Record<string, unknown> = {}) => tc('ask_user', { reason: 'ambiguous', question: 'Which period do you mean?', choices: ['This year', 'Last year'], ...over });
+  const clarify = (ev: ChatEvent[]) => ev.find((e) => e.type === 'clarify');
+
+  it('ends the turn with a clarify event and no answer event', async () => {
+    const h = harness([turn(tc('list_reports')), turn(ask())]);
+    const ev = await h.run();
+    expect(ev.at(-1)).toEqual({ type: 'clarify', reason: 'ambiguous', question: 'Which period do you mean?', choices: ['This year', 'Last year'] });
+    expect(ev.some((e) => e.type === 'answer')).toBe(false);
+    expect(h.llm.complete).toHaveBeenCalledTimes(2);
+  });
+
+  it('choices are optional and default to an empty list', async () => {
+    const ev = await harness([turn(tc('ask_user', { reason: 'not_available', question: 'Not available.' }))]).run();
+    expect(ev.at(-1)).toEqual({ type: 'clarify', reason: 'not_available', question: 'Not available.', choices: [] });
+  });
+
+  it('logs the reason only, never the question or choices', async () => {
+    const h = harness([turn(ask({ question: 'Secret period question?', choices: ['Secret choice'] }))]);
+    await h.run();
+    const line = h.lines.at(-1)!;
+    expect(line).toContain('"clarify":"ambiguous"');
+    expect(line).not.toContain('Secret');
+    expect(line).toContain('"answered":false');
+  });
+
+  it('is refused when the last context turn was a clarification; the loop continues to final_answer', async () => {
+    const context: ContextTurn[] = [{ question: 'q', reports: [], periods: [], filters: [], lookups: [], clarify: { question: 'Which?', choices: ['a'] } }];
+    const h = harness([turn(ask()), turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final()))]);
+    const ev = await h.run('Q3', { context });
+    expect(clarify(ev)).toBeUndefined();
+    expect(ev.at(-1)?.type).toBe('answer');
+    const msgs = vi.mocked(h.llm.complete).mock.calls[1][0] as { role: string; content?: string }[];
+    const toolMsg = msgs.find((m) => m.role === 'tool')!;
+    expect(toolMsg.content).toContain('INVALID_TOOL_INPUT');
+    expect(toolMsg.content).toContain('Answer now with your best assumption');
+  });
+
+  it('is refused after a run_report or lookup_records in the same turn', async () => {
+    const h = harness([
+      turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(ask()), turn(tc('final_answer', final())),
+    ]);
+    const ev = await h.run();
+    expect(clarify(ev)).toBeUndefined();
+    expect(ev.at(-1)?.type).toBe('answer');
+    const msgs = vi.mocked(h.llm.complete).mock.calls[3][0] as { role: string; content?: string }[];
+    expect(msgs.filter((m) => m.role === 'tool').at(-1)!.content).toContain('Answer now with your best assumption');
+  });
+
+  it('a run and ask_user in one reply: ask_user is refused when the run came first', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID }), ask()), turn(tc('final_answer', final()))]);
+    const ev = await h.run();
+    expect(clarify(ev)).toBeUndefined();
+    expect(ev.at(-1)?.type).toBe('answer');
+  });
+
+  it('more than 4 choices is a schema error to the model, and it can retry', async () => {
+    const h = harness([turn(ask({ choices: ['a', 'b', 'c', 'd', 'e'] })), turn(ask({ choices: ['a', 'b'] }))]);
+    const ev = await h.run();
+    const msgs = vi.mocked(h.llm.complete).mock.calls[1][0] as { role: string; content?: string }[];
+    expect(msgs.filter((m) => m.role === 'tool')[0].content).toContain('INVALID_TOOL_INPUT');
+    expect(ev.at(-1)).toMatchObject({ type: 'clarify', choices: ['a', 'b'] });
+  });
+
+  it('a digit that is not from a Report name gives the fixed fallback question with no choices', async () => {
+    const h = harness([turn(ask({ question: 'Do you mean 2024?' }))]);
+    expect(await h.run()).toContainEqual({ type: 'clarify', reason: 'ambiguous', question: 'Could you tell me more about what you need?', choices: [] });
+    const id = harness([turn(ask({ choices: ['Omzet 500 juta'] }))]);
+    const ev: ChatEvent[] = [];
+    for await (const e of answerQuestion({ cfg, ctx, llm: id.llm, dispatch: id.dispatch, locale: 'id', logger: { info: () => {} } }, 'x')) ev.push(e);
+    expect(ev.at(-1)).toEqual({ type: 'clarify', reason: 'ambiguous', question: 'Bisakah Anda ceritakan lebih lanjut apa yang Anda butuhkan?', choices: [] });
+  });
+
+  it('digits inside a Report name from list_reports, and Q1-Q4, are allowed', async () => {
+    const named: ToolOutput = { ok: true, data: [{ id: RID, name: 'Revenue 2025 by Segment' }] };
+    const h = harness([turn(tc('list_reports')), turn(ask({ question: 'Use Q3?', choices: ['Revenue 2025 by Segment'] }))], { list_reports: named });
+    expect((await h.run()).at(-1)).toMatchObject({ type: 'clarify', question: 'Use Q3?', choices: ['Revenue 2025 by Segment'] });
+  });
+
+  it('the context renders a clarification as "Assistant asked:"', async () => {
+    const h = harness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('Q3', { context: [{ question: 'sales?', reports: [], periods: [], filters: [], lookups: [], clarify: { question: 'Which segment?', choices: ['Cloud', 'Voice'] } }] });
+    const msgs = vi.mocked(h.llm.complete).mock.calls[0][0] as { content: string }[];
+    expect(msgs[1].content).toContain('Assistant asked: Which segment?');
+    expect(msgs[1].content).toContain('Cloud; Voice');
+  });
+
+  it('is always offered, and the prompt says when to ask and when not to', async () => {
+    const h = harness([turn(ask())]);
+    await h.run();
+    const [msgs, tools] = vi.mocked(h.llm.complete).mock.calls[0] as unknown as [{ content: string }[], { name: string }[]];
+    expect(tools.map((t) => t.name)).toContain('ask_user');
+    for (const t of ['ask_user', 'ambiguous', 'not_available', 'never twice in a row', 'state the assumption']) expect(msgs[0].content).toContain(t);
+  });
+});
+
 describe('buildSystemPrompt', () => {
   const none = { skills: [], lookupEnabled: false };
   it('limits the digit rule to text outside placeholders', () => {

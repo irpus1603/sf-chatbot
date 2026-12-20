@@ -107,6 +107,10 @@
       "CHAT_FULL": "This chat is full. Start a new question.",
       "AUTH_ERROR": "Salesforce sign-in is not set up correctly for this app. Please contact your administrator."
     },
+    "clarify": {
+      "label": "Question from the assistant",
+      "hint": "Choose one, or type your reply below."
+    },
     "history": {
       "loading": "Loading chat…",
       "gone": "This chat is no longer available.",
