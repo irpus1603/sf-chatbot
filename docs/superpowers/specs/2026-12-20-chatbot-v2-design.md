@@ -144,3 +144,21 @@ folder Reports (existing SOQL on `CHATBOT_FOLDERS`) ∪ added Reports (described
 - The route for an open chat.
 - How the skill index and context are laid out inside the prompt, within the rules above.
 - Caching details for catalog and users files (read fresh or short in-memory cache invalidated on write).
+
+## Clarifying questions (added 2026-12-20 at the user's request)
+
+The user asked: "when ai doesnt understand the context or request is not available, ai can clarify / grill the questions".
+
+**What it does.** Instead of guessing or giving up, the AI may answer with one clarifying question. Two cases:
+- **Ambiguous:** the answer would differ a lot depending on something the question and the chat do not settle: which period, which segment or product, which measure (for example amount or count), or what "that" refers to. When a sensible default exists (current year, the Report's own default period), the AI uses it and says so in the answer instead of asking.
+- **Not available:** no enabled Report or allowed record object covers the request. The AI says plainly what it cannot answer and offers up to 4 nearby things it can answer (named after real Reports). Clearly off-topic questions (weather, jokes) keep today's no-match answer.
+
+**How.** New tool `ask_user({ reason: 'ambiguous' | 'not_available', question: string ≤ 300, choices?: string[] (≤ 4, each ≤ 60) })`. It ends the turn, like `final_answer`. The stream gets `{ type: 'clarify', reason, question, choices }`. The same number-leak check applies to `question` and `choices` (digits allowed only inside Report names and period labels that came from the tools); on failure the server sends a fixed localized question ("Could you tell me more about what you need?") with no choices.
+
+**Limits.** At most one clarifying question in a row: when the previous turn in the context was a clarification, the prompt tells the AI to answer now, stating its assumptions, and the server refuses a second `ask_user` (tool result `INVALID_TOOL_INPUT`, "Answer now with your best assumption"). **Ask first, then process directly** (the user confirmed: "the clarifications is raise first then process directly"). The AI decides on a clarification at the start, before running anything: it may look at the Report and skill lists (cheap metadata) so its choices are real, but `ask_user` is refused once a `run_report` or `lookup_records` has happened in this turn (tool result `INVALID_TOOL_INPUT`, "Answer now with your best assumption"). After the user replies, the AI goes straight to running Reports and answering, with no further questions.
+
+**UI.** The clarification shows as an assistant message with the question and the choices as buttons. Clicking a choice sends it as the next question in the same chat; typing a reply works too.
+
+**History and context.** A clarification is saved as a turn (`clarify: { reason, question, choices }`) and goes into the next turn's context as "Assistant asked: …", so the reply ("Q3, Jakarta only") is understood. Reopened chats show it as asked.
+
+**Logging.** `clarify: reason` only; never the question or choices text.
