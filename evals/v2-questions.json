@@ -1,0 +1,7 @@
+[
+  {"question": "Compare revenue per service with revenue by product this fiscal year", "locale": "en", "expectReports": ["Revenue per Service", "Revenue by Product"], "expectLiteral": "THIS_FISCAL_YEAR"},
+  {"question": "And what about last quarter?", "locale": "en", "expectReport": "Revenue per Service", "expectLiteral": "LAST_FISCAL_QUARTER",
+    "context": [{"question": "Revenue per service this quarter", "answerText": "Revenue per service this fiscal quarter is shown in the chart.", "reports": ["Revenue per Service"], "periods": ["This fiscal quarter"], "filters": [], "lookups": []}]},
+  {"question": "Give me the usual management summary of revenue", "locale": "en", "expectSkill": true},
+  {"question": "List the largest open orders with their owners", "locale": "en", "expectLookup": true}
+]

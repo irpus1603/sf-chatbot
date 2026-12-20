@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { loadConfig } from '@/server/config';
 import { getProvider, PROVIDER_IDS } from '@/server/llm';
 import { dispatchTool } from '@/server/tools/tools';
+import { readCatalog } from '@/server/catalog/store';
 import { getTokens } from '@/server/auth/tokenStore';
 import { answerQuestion } from '@/server/orchestrator';
 import { meetsThreshold, runCases, type CaseResult, type EvalCase } from '@/eval/evalCore';
@@ -41,20 +42,36 @@ async function main() {
   if (!tokens) fail('No stored tokens for EVAL_USER_ID in DATA_DIR. Sign in through the app (pnpm dev) as that user first.');
   const ctx = { userId: tokens.userId, instanceUrl: tokens.instanceUrl, accessToken: tokens.accessToken };
 
-  const cases = JSON.parse(readFileSync('evals/leadership-questions.json', 'utf8')) as EvalCase[];
+  const load = (f: string) => JSON.parse(readFileSync(f, 'utf8')) as EvalCase[];
+  // EVAL_SKILL_QUESTION / EVAL_LOOKUP_QUESTION replace the generic skill and lookup questions with ones that fit this catalog.
+  const cases = [...load('evals/leadership-questions.json'), ...load('evals/v2-questions.json')].map((c) => ({
+    ...c,
+    question: (c.expectSkill && process.env.EVAL_SKILL_QUESTION) || (c.expectLookup && process.env.EVAL_LOOKUP_QUESTION) || c.question,
+  }));
+  const catalog = await readCatalog(cfg);
+  const available = {
+    skills: Object.values(catalog.skills).some((k) => k.enabled),
+    records: Object.keys(catalog.records.objects).length > 0,
+  };
   console.log(`provider=${llm.provider} model=${llm.model} cases=${cases.length}`);
-  const show = ({ c, chosen, score }: CaseResult) => {
-    const exp = c.expectNoMatch ? 'NO_MATCH' : `${c.expectReport} / ${c.expectLiteral ?? '-'}`;
-    const got = chosen.reportName ? `${chosen.reportName} / ${chosen.literal ?? '-'}` : score.reason;
-    console.log(`${score.pass ? 'PASS' : 'FAIL'} | ${c.question}\n     expected: ${exp}\n     chosen:   ${got}`);
+  const show = ({ c, chosen, score, skipped }: CaseResult) => {
+    const kind = [c.context && 'follow-up', c.expectSkill && 'skill', c.expectLookup && 'lookup'].filter(Boolean).join(',');
+    const exp = c.expectNoMatch ? 'NO_MATCH'
+      : c.expectReports ? `${c.expectReports.join(' + ')} / ${c.expectLiteral ?? '-'}`
+        : c.expectReport ? `${c.expectReport} / ${c.expectLiteral ?? '-'}`
+          : kind;
+    const got = chosen.reportNames ? `${chosen.reportNames.join(' + ')} / ${(chosen.literals ?? []).map((l) => l ?? '-').join(',')}`
+      : chosen.reportName ? `${chosen.reportName} / ${chosen.literal ?? '-'}` : score.reason;
+    console.log(`${skipped ? 'SKIP' : score.pass ? 'PASS' : 'FAIL'}${kind ? ` [${kind}]` : ''} | ${c.question}\n     expected: ${exp}\n     chosen:   ${got}${!score.pass && !skipped ? `\n     reason:   ${score.reason}` : ''}`);
   };
   const { results, accuracy } = await runCases(
     cases, answerQuestion,
     { cfg, ctx, llm: getProvider(llm), dispatch: dispatchTool, locale: 'en' }, // per-case locale overrides this
-    show,
+    show, available,
   );
-  const passed = results.filter((r) => r.score.pass).length;
-  console.log(`\nAccuracy: ${passed}/${results.length} = ${(accuracy * 100).toFixed(0)}%`);
+  const ran = results.filter((r) => !r.skipped);
+  const passed = ran.filter((r) => r.score.pass).length;
+  console.log(`\nAccuracy: ${passed}/${ran.length} = ${(accuracy * 100).toFixed(0)}% (skipped ${results.length - ran.length})`);
   process.exit(meetsThreshold(accuracy) ? 0 : 1);
 }
 

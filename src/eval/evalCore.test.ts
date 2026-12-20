@@ -6,7 +6,7 @@ import type { ChatEvent } from '@/server/orchestrator';
 import { answerQuestion } from '@/server/orchestrator';
 import type { ToolOutput } from '@/server/tools/tools';
 import type { GroupedResult, ReportInfo, UserCtx } from '@/server/types';
-import { accuracy, meetsThreshold, runCases, scoreCase, type EvalCase, type Observed } from './evalCore';
+import { accuracy, meetsThreshold, observe, runCases, scoreCase, type EvalCase, type Observed } from './evalCore';
 
 const RID = '00OAAAAAAAAAAAA';
 const answerEvent = (name: string): ChatEvent => ({
@@ -39,6 +39,53 @@ describe('scoreCase', () => {
   });
 });
 
+const RID2 = '00OBBBBBBBBBBBB';
+const multi = (lits: [string, string]): Observed => ({
+  runs: [{ reportId: RID, literal: lits[0] }, { reportId: RID2, literal: lits[1] }],
+  last: { type: 'answer', answer: { sources: [
+    { reportId: RID, reportName: 'Revenue per Service' }, { reportId: RID2, reportName: 'Revenue by Product' },
+  ], records: [] } as never },
+});
+const withRecords = (n: number, tools: string[]): Observed => ({
+  runs: [], tools, last: { type: 'answer', answer: { sources: [], records: Array.from({ length: n }, () => ({})) } as never },
+});
+
+describe('scoreCase v2 cases', () => {
+  const cmp: EvalCase = { question: 'q', locale: 'en', expectReports: ['Revenue per Service', 'Revenue by Product'], expectLiteral: 'THIS_FISCAL_YEAR' };
+  it('comparison needs every Report and the literal on every run', () => {
+    expect(scoreCase(cmp, multi(['THIS_FISCAL_YEAR', 'THIS_FISCAL_YEAR'])).pass).toBe(true);
+    expect(scoreCase(cmp, multi(['THIS_FISCAL_YEAR', 'THIS_YEAR']))).toMatchObject({ pass: false, reason: 'wrong date literal' });
+    expect(scoreCase(cmp, obs('Revenue per Service', 'THIS_FISCAL_YEAR'))).toMatchObject({ pass: false, reason: 'missing report' });
+  });
+  it('skill case needs get_skill and an answer', () => {
+    const k: EvalCase = { question: 'q', locale: 'en', expectSkill: true };
+    expect(scoreCase(k, { ...obs('Revenue per Service'), tools: ['list_reports', 'get_skill'] }).pass).toBe(true);
+    expect(scoreCase(k, { ...obs('Revenue per Service'), tools: ['list_reports'] })).toMatchObject({ pass: false, reason: 'skill not used' });
+  });
+  it('lookup case needs lookup_records and a record table', () => {
+    const l: EvalCase = { question: 'q', locale: 'en', expectLookup: true };
+    expect(scoreCase(l, withRecords(1, ['lookup_records'])).pass).toBe(true);
+    expect(scoreCase(l, withRecords(0, ['lookup_records']))).toMatchObject({ reason: 'no record table' });
+    expect(scoreCase(l, withRecords(1, []))).toMatchObject({ reason: 'no lookup' });
+  });
+  it('a follow-up passes its context to the orchestrator; skipped cases are left out of accuracy', async () => {
+    const seen: unknown[] = [];
+    const answer = async function* (d: { context?: unknown }) { seen.push(d.context); yield { type: 'error', code: 'NO_MATCH' } as ChatEvent; };
+    const ctx = [{ question: 'a', reports: [], periods: [], filters: [], lookups: [] }];
+    const deps = { cfg: {} as Config, ctx: { userId: 'u', instanceUrl: '', accessToken: '' }, llm: {} as LlmProvider, dispatch: vi.fn(), locale: 'en' as const };
+    expect((await observe(answer as never, deps, 'q', 'en', ctx)).tools).toEqual([]);
+    expect(seen).toEqual([ctx]);
+    const cases: EvalCase[] = [
+      { question: 'n', locale: 'en', expectNoMatch: true },
+      { question: 's', locale: 'en', expectSkill: true },
+      { question: 'l', locale: 'en', expectLookup: true },
+    ];
+    const r = await runCases(cases, answer as never, deps, undefined, { skills: false, records: false });
+    expect(r.results.map((x) => !!x.skipped)).toEqual([false, true, true]);
+    expect(r.accuracy).toBe(1);
+  });
+});
+
 describe('accuracy threshold', () => {
   it('is 80% inclusive', () => {
     const s = (n: number, total: number) => accuracy(Array.from({ length: total }, (_, i) => ({ pass: i < n, reason: '' })));
@@ -58,6 +105,16 @@ describe('test set file', () => {
     const lits = ['THIS_FISCAL_QUARTER', 'LAST_FISCAL_QUARTER', 'NEXT_FISCAL_QUARTER', 'THIS_FISCAL_YEAR', 'LAST_FISCAL_YEAR',
       'THIS_QUARTER', 'LAST_QUARTER', 'THIS_YEAR', 'LAST_YEAR', 'THIS_MONTH', 'LAST_MONTH'];
     for (const x of cases) if (x.expectLiteral) expect(lits).toContain(x.expectLiteral);
+  });
+});
+
+describe('v2 test set file', () => {
+  const cases = JSON.parse(readFileSync('evals/v2-questions.json', 'utf8')) as EvalCase[];
+  it('has comparison, follow-up, skill and lookup cases', () => {
+    expect(cases.some((x) => (x.expectReports?.length ?? 0) >= 2)).toBe(true);
+    expect(cases.some((x) => x.context && x.context.length > 0)).toBe(true);
+    expect(cases.some((x) => x.expectSkill)).toBe(true);
+    expect(cases.some((x) => x.expectLookup)).toBe(true);
   });
 });
 
