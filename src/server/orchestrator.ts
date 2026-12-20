@@ -125,7 +125,7 @@ export function buildSystemPrompt(
       'concentration ({{topshare@r1:<agg>:<K>}}, K from 1 to 10), notable gaps between groups, changes between periods or Reports, and zero or missing values. ' +
       'Only facts visible in the data: never claim causes, reasons or outside business facts. worth_checking is one neutral question or suggestion to look into, based only on the data. ' +
       'Skip analysis for single-value answers. To compare periods, run the same Report for both periods (two runs). ' +
-      'You may name the top and bottom group by its name (you see the rows). The analysis follows the same placeholder and digit rules as the text, and may also use: ' +
+      'You may name the top and bottom group by its name (you see the rows); when naming the leader or the lowest group, prefer adding {{rank@rN:<agg>:<group>}} or {{share@rN:<agg>:<group>}} so the claim is backed by a server value. The analysis follows the same placeholder and digit rules as the text, and may also use: ' +
       '{{diff@r1,r2:<agg>}} or {{diff@r1,r2:<agg>:<group>}} (r1 minus r2), {{change@r1,r2:<agg>}} or {{change@r1,r2:<agg>:<group>}} (percent change from r2 to r1), ' +
       '{{gap@r1:<agg>:<groupA>|<groupB>}} (groupA minus groupB), {{avg@r1:<agg>}} (mean per group), {{rank@r1:<agg>:<group>}} (position, highest first), ' +
       '{{topshare@r1:<agg>:<K>}} (share of the top K groups) and {{groups@r1}} (number of groups). These work in the text too. The digit K is the only digit allowed inside a placeholder besides rN.',

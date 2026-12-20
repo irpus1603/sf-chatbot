@@ -223,6 +223,11 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
   const aPoolFor = (run: Run) => (sameAsChart(run) ? poolOf(run.result, run.info, level, deepestOf(run.info)) : poolFor(run));
   const aLevelFor = (run: Run) => (sameAsChart(run) ? level : levelFor(run));
   const findGroup = (rows: GroupedRow[], lvl: number, group: string) => rows.find((r) => norm(r.groups[lvl]?.value ?? '') === norm(group));
+  // Analysis placeholders: a name that sits under several parents (Alice in EMEA and APAC) is ambiguous, so no row.
+  const findOnly = (rows: GroupedRow[], lvl: number, group: string) => {
+    const hits = rows.filter((r) => norm(r.groups[lvl]?.value ?? '') === norm(group));
+    return hits.length === 1 ? hits[0] : undefined;
+  };
   const REF = '([A-Za-z0-9_]+)';
   const OPT_REF = `(?:@\\s*${REF}\\s*)?`;
   const KEY = '([^:}|]+?)';
@@ -233,11 +238,16 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
     let unknown = false;
     const miss = () => { unknown = true; return ''; };
     const wrap = (v: string) => SENTINEL + v + SENTINEL;
-    const signed = (d: number, dataType: string) => (d > 0 ? '+' : d < 0 ? '-' : '') + formatValue(Math.abs(d), dataType, locale, currency);
+    // No sign when the shown amount rounds to zero ("Rp 0", never "+Rp 0").
+    const signed = (d: number, dataType: string) => {
+      const shown = formatValue(Math.abs(d), dataType, locale, currency);
+      const zero = formatValue(0, dataType, locale, currency);
+      return (shown === zero ? '' : d > 0 ? '+' : d < 0 ? '-' : '') + shown;
+    };
     // A run's value: the grand total, or one group's value at the analysis level.
     const valueOf = (run: Run, key: string, group: string | undefined): number | null => {
       if (group === undefined) return run.result.grandTotal[key] ?? null;
-      const row = findGroup(aPoolFor(run), aLevelFor(run), group);
+      const row = findOnly(aPoolFor(run), aLevelFor(run), group);
       return row ? (row.values[key] ?? null) : null;
     };
     const ranked = (run: Run, key: string) => aPoolFor(run).map((r) => r.values[key] ?? null).filter((v): v is number => v !== null && Number.isFinite(v));
@@ -304,10 +314,12 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
         const top = vals.slice(0, n).reduce((x, y) => x + y, 0);
         return wrap(numFmt.format(Math.round((top / grand) * 1000) / 10) + '%');
       })
-      .replace(re(`groups\\s*${OPT_REF}`), (_m, ref: string | undefined) => {
+      .replace(re(`groups\\s*${OPT_REF}(?::\\s*${KEY})?`), (_m, ref: string | undefined, key: string | undefined) => {
         const run = findRun(ref);
-        if (!run) return miss();
-        const n = aPoolFor(run).filter((r) => Object.values(r.values).some((v) => v !== null && v !== undefined)).length;
+        if (!run || (key !== undefined && !run.info.aggregates.some((x) => x.key === key))) return miss();
+        // Same rule as rank's "of N": rows with a value for the aggregate (any aggregate when none is named).
+        const n = key !== undefined ? ranked(run, key).length
+          : aPoolFor(run).filter((r) => Object.values(r.values).some((v) => v !== null && v !== undefined && Number.isFinite(v))).length;
         return wrap(numFmt.format(n));
       })
       .replace(/\{\{\s*(total|value|share)\s*(?:@\s*([A-Za-z0-9_]+)\s*)?:\s*([^:}]+?)\s*(?::([^}]*))?\}\}/g, (_m, kind: string, ref: string | undefined, key: string, group?: string) => {
@@ -374,10 +386,11 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
       .map((x) => ({ ...x, s: clean(x.s) })).filter((x) => x.s.trim() !== '');
     const filled = items.map((x) => ({ ...x, f: fillOne(x.s) }));
     let dropped = 0;
-    if (filled.some((x) => leaks(x.f.out))) {
+    // Uncomputable items go first, so their leftover placeholder text never counts as a typed figure.
+    const kept = filled.filter((x) => !x.f.unknown);
+    if (kept.some((x) => leaks(x.f.out))) {
       dropped = filled.length;
     } else {
-      const kept = filled.filter((x) => !x.f.unknown);
       dropped = filled.length - kept.length;
       const insights = kept.filter((x) => !x.worth).map((x) => unwrap(x.f.out).trim());
       const worth = kept.find((x) => x.worth);

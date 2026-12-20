@@ -67,7 +67,7 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
           <p className="c-analysis__note">{t('analysisNote')}</p>
           {answer.analysis.insights.length > 0 && (
             <ul className="c-analysis__list">
-              {answer.analysis.insights.map((x, i) => <li key={i}><RichText text={oneLine(x)} /></li>)}
+              {answer.analysis.insights.map((x, i) => <li key={i}><RichText text={oneLine(x).replace(/^(?:[-*•]\s+)+/u, '')} /></li>)}
             </ul>
           )}
           {answer.analysis.worthChecking && (

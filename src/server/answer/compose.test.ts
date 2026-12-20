@@ -608,3 +608,70 @@ describe('analysis add-on', () => {
     expect(parseFinalAnswer({ ...ok, analysis: {} })).toBeNull();
   });
 });
+
+describe('analysis placeholders refuse ambiguous groups', () => {
+  const OWN: ReportInfo = {
+    ...info, id: 'R9', name: 'Pipeline by Owner',
+    groupings: [
+      { field: 'REGION', label: 'Region', level: 0, axis: 'down' },
+      { field: 'OWNER', label: 'Owner', level: 1, axis: 'down' },
+    ],
+  };
+  const rg = (region: string, owner?: string) => [
+    { field: 'REGION', label: 'Region', value: region },
+    ...(owner ? [{ field: 'OWNER', label: 'Owner', value: owner }] : []),
+  ];
+  const mk = (rows: [string, string, number][], total: number): GroupedResult => ({
+    ...result, reportId: 'R9', reportName: 'Pipeline by Owner',
+    rows: rows.map(([r, o, v]) => ({ groups: rg(r, o), values: { [AMT]: v, [UNQ]: 1 } })),
+    subtotals: [], grandTotal: { [AMT]: total, [UNQ]: rows.length },
+  });
+  const r1 = mk([['EMEA', 'Alice', 100], ['APAC', 'Alice', 50], ['APAC', 'Bob', 20]], 170);
+  const r2 = mk([['APAC', 'Alice', 30], ['APAC', 'Bob', 10]], 40);
+  const leaf = { type: 'bar' as const, group_level: 1, aggregates: [AMT], sort: 'desc' as const };
+  const go = (text: string, extra: Partial<FinalAnswerInput> = {}, stats?: { analysisDropped: number }) =>
+    composeAnswer(base({ text, chart: leaf, ...extra }), [{ ref: 'r1', result: r1, info: OWN }, { ref: 'r2', result: r2, info: OWN }], [], 'en', 'IDR', stats);
+
+  it('a name under several parents is uncomputable for diff, change, gap and rank', () => {
+    for (const text of ['{{diff@r1,r2:s!CDF1:Alice}}', '{{change@r1,r2:s!CDF1:Alice}}', '{{gap@r1:s!CDF1:Alice|Bob}}', '{{gap@r1:s!CDF1:Bob|Alice}}', '{{rank@r1:s!CDF1:Alice}}']) {
+      expect(go(text).notes, text).toContain('text_fallback');
+    }
+    expect(go('{{diff@r1,r2:s!CDF1:Bob}}').text).toBe('+Rp 10');
+    expect(go('{{rank@r1:s!CDF1:Bob}}').text).toBe('3 of 3');
+  });
+  it('drops only the ambiguous insight; value keeps today\'s first-match behaviour', () => {
+    const stats = { analysisDropped: 0 };
+    const a = go('{{value@r1:s!CDF1:Alice}}', { analysis: { insights: ['Alice moved {{diff@r1,r2:s!CDF1:Alice}}.', 'Bob moved {{diff@r1,r2:s!CDF1:Bob}}.'] } }, stats);
+    expect(a.text).toBe('Rp 100');
+    expect(a.analysis).toEqual({ insights: ['Bob moved +Rp 10.'] });
+    expect(stats.analysisDropped).toBe(1);
+  });
+});
+
+describe('analysis fixes', () => {
+  const run2 = (r: GroupedResult) => [{ ref: 'r1', result, info }, { ref: 'r2', result: r, info }];
+  it('an unknown placeholder drops only its own insight, not the whole block', () => {
+    const stats = { analysisDropped: 0 };
+    const a = composeAnswer(base({ analysis: { insights: ['Median is {{median@r1:s!CDF1}}.', 'Connectivity leads.'] } }), run2(result), [], 'en', 'IDR', stats);
+    expect(a.analysis).toEqual({ insights: ['Connectivity leads.'] });
+    expect(stats.analysisDropped).toBe(1);
+  });
+  it('a difference that rounds to zero has no sign', () => {
+    const near: GroupedResult = { ...result, grandTotal: { [AMT]: 8.5e9 - 0.01, [UNQ]: 20 } };
+    expect(composeAnswer(base({ text: '{{diff@r1,r2:s!CDF1}}' }), run2(near), [], 'en', 'IDR').text).toBe('Rp 8.5B'.replace('8.5B', '0'));
+    const tiny: GroupedResult = { ...result, grandTotal: { [AMT]: 8.5e9, [UNQ]: 20 - 0.01 } };
+    expect(composeAnswer(base({ text: '{{diff@r1,r2:u!ACC}}' }), run2(tiny), [], 'en', 'IDR').text).toBe('0');
+  });
+  it('groups and rank "of N" both count rows with a value for the aggregate', () => {
+    const r: GroupedResult = { ...result, subtotals: [
+      { groups: g('Connectivity'), values: { [AMT]: 5.9e9, [UNQ]: 15 } },
+      { groups: g('Cloud'), values: { [AMT]: null, [UNQ]: 5 } },
+    ] };
+    const c = (text: string) => composeAnswer(base({ text }), [{ ref: 'r1', result: r, info }], [], 'en', 'IDR').text;
+    expect(c('{{groups@r1:s!CDF1}}')).toBe('1');
+    expect(c('{{groups:u!ACC}}')).toBe('2');
+    expect(c('{{groups@r1}}')).toBe('2');
+    expect(c('{{rank@r1:s!CDF1:Connectivity}}')).toBe('1 of 1');
+    expect(composeAnswer(base({ text: '{{groups@r1:s!NOPE}}' }), [{ ref: 'r1', result: r, info }], [], 'en', 'IDR').notes).toContain('text_fallback');
+  });
+});

@@ -571,3 +571,11 @@ describe('analysis block', () => {
     expect(screen.getByText('Compare Voice with the previous period.')).toBeTruthy();
   });
 });
+
+describe('analysis bullets', () => {
+  it('strips a leading list marker from each insight', () => {
+    render(wrap(<AnswerCard answer={answer({ analysis: { insights: ['- Voice is lowest.', '* Cloud leads.', '• Two segments.'] } })} currency="IDR" onAsk={vi.fn()} />));
+    const items = [...screen.getByRole('region', { name: 'Analysis' }).querySelectorAll('li')].map((li) => li.textContent);
+    expect(items).toEqual(['Voice is lowest.', 'Cloud leads.', 'Two segments.']);
+  });
+});

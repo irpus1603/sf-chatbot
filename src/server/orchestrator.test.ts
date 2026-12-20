@@ -876,3 +876,9 @@ describe('buildSystemPrompt analysis rule', () => {
     }
   });
 });
+
+describe('buildSystemPrompt backs leader claims', () => {
+  it('asks for rank or share next to a named leader or lowest group', () => {
+    expect(buildSystemPrompt('en', { skills: [], lookupEnabled: false })).toContain('prefer adding {{rank@rN:<agg>:<group>}} or {{share@rN:<agg>:<group>}}');
+  });
+});
