@@ -28,7 +28,7 @@ const MAX_LOOKUPS = 3;
 const MAX_CONTEXT_TURNS = 5;
 // Every run or lookup sent to the tool layer may reach Salesforce and uses up a slot. Exempt: inputs
 // rejected here before dispatch (schema, lookup allowlist) and a run refused for an unsupported
-// Report format (NO_MATCH, raised before the report runs).
+// Report format or an unknown report_id (both NO_MATCH, raised before the report runs).
 const RUN_EXEMPT: ErrorCode[] = ['NO_MATCH'];
 
 // Stable JSON: object keys sorted, so {start,end} and {end,start} are the same run.
@@ -74,7 +74,7 @@ export function buildSystemPrompt(
     );
   }
   lines.push(
-    `${step++}. Reports: call list_reports. Read each Report's name, description and admin notes; business terms are defined there. Use describe_report for the filterable fields.`,
+    `${step++}. Reports: call list_reports first. Copy report_id values exactly from its result; never guess or make up an id. Read each Report's name, description and admin notes; business terms are defined there. Use describe_report for the filterable fields.`,
     `${step++}. Run the Reports that fit with run_report, at most 3 per answer. Runs are numbered r1, r2, r3 in the order of your run_report calls.`,
   );
   if (lookupEnabled) {
@@ -272,9 +272,9 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           const ref = slot?.ref ?? `r${runSlots.size + 1}`;
           const reportName = id ? listed.find((r) => key(r.id) === id)?.name : undefined;
           yield mark({ type: 'step', step: 'running', ...(reportName ? { reportName } : {}), ref });
-          if (id && !runIds.includes(id)) runIds.push(id);
           const out = yield* call(c.name, c.input);
           if (out.ok || !RUN_EXEMPT.includes(out.code)) {
+            if (id && !runIds.includes(id)) runIds.push(id);
             const s = slot ?? { ref, reportKey: key(input.report_id) };
             runSlots.set(sig, s);
             if (out.ok) s.result = out.data as GroupedResult;

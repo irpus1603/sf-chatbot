@@ -360,6 +360,24 @@ describe('answerQuestion runs, lookups, deadline, context', () => {
     expect(last.type === 'answer' && last.answer.sources.map((x) => x.reportId)).toEqual([RID]);
   });
 
+  it('made-up report ids (NO_MATCH) use no slot, so the real Report still runs and answers', async () => {
+    const h = multi([
+      turn(tc('run_report', { report_id: '006200000000000' }), tc('run_report', { report_id: '00O000000000001' }), tc('run_report', { report_id: '00O000000000002' })),
+      turn(tc('run_report', { report_id: RID })),
+      turn(tc('final_answer', final())),
+    ]);
+    const base = h.dispatch.getMockImplementation()!;
+    h.dispatch.mockImplementation(async (c, x, name, input) => {
+      const id = (input as { report_id?: string })?.report_id;
+      if (name === 'run_report' && id !== RID) return { ok: false, code: 'NO_MATCH', message: 'not an available Report' };
+      return base(c, x, name, input);
+    });
+    const ev = await h.run();
+    expect(toolMsgs(h).some((m) => m.includes('At most 3 Reports per answer'))).toBe(false);
+    const last = ev.at(-1)!;
+    expect(last.type === 'answer' && last.answer.sources.map((x) => x.reportId)).toEqual([RID]);
+  });
+
   it('the same run with date_range keys in another order reuses its ref', async () => {
     const h = multi([
       turn(tc('run_report', { report_id: RID, date_range: { start: '2025-01-01', end: '2025-03-31' } })),
