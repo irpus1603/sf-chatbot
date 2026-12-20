@@ -13,8 +13,8 @@ export type { LlmSelection } from '@/lib/providers';
 const DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/';
 
-export function getProvider(sel: LlmSelection, deps: { openai?: new (opts: any) => any; anthropic?: new (opts: any) => any } = {}): LlmProvider {
-  const base = { apiKey: sel.apiKey, timeout: LLM_TIMEOUT_MS, maxRetries: LLM_MAX_RETRIES };
+export function getProvider(sel: LlmSelection, deps: { openai?: new (opts: any) => any; anthropic?: new (opts: any) => any; maxRetries?: number } = {}): LlmProvider {
+  const base = { apiKey: sel.apiKey, timeout: LLM_TIMEOUT_MS, maxRetries: deps.maxRetries ?? LLM_MAX_RETRIES };
   if (sel.provider === 'anthropic') {
     const Ctor = deps.anthropic ?? Anthropic;
     return createAnthropicProvider(new Ctor(base), sel.model);

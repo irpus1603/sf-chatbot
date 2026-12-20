@@ -86,7 +86,7 @@ Admins pick the model that answers everyone's questions on the Settings page (`/
 
 The model sees Report names, descriptions, grouping labels and the grouped totals needed to write an answer. Grouping labels can contain customer names.
 
-Before setting `LLM_PROVIDER=deepseek`, get written sign-off from security and data protection on:
+Before choosing DeepSeek, either by setting `LLM_PROVIDER=deepseek` in `.env` or by selecting it in the admin Settings page, get written sign-off from security and data protection on:
 
 1. Where DeepSeek processes and stores the data (data residency), and whether that is allowed for this org's customer data.
 2. Whether API inputs are retained or used for training, and the retention period.
@@ -94,6 +94,8 @@ Before setting `LLM_PROVIDER=deepseek`, get written sign-off from security and d
 4. Whether the hosted API or a self-hosted model is intended.
 
 Without that sign-off use `openai` or `anthropic`.
+
+The same rule and the same data-residency check apply to Gemini and to any Custom endpoint, whether chosen in `.env` or in Settings. Any admin can pick these providers in Settings, and the requests can carry report labels that include customer names. For a Custom endpoint, the base URL usually needs the `/v1` path (for example `https://host/v1`), because the SDK appends `/chat/completions` to it.
 
 ## G. Start the app
 

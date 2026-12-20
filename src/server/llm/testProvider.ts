@@ -20,7 +20,7 @@ export async function testProvider(
   sel: LlmSelection,
   deps: { getProvider?: (s: LlmSelection) => LlmProvider; timeoutMs?: number } = {},
 ): Promise<TestResult> {
-  const provider = (deps.getProvider ?? realGetProvider)(sel);
+  const provider = (deps.getProvider ?? ((s: LlmSelection) => realGetProvider(s, { maxRetries: 0 })))(sel);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), deps.timeoutMs ?? TEST_TIMEOUT_MS); });
   try {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { log } from '@/server/log';
 import { PROVIDER_IDS, isCompleteSelection, type LlmSelection } from '@/lib/providers';
 
 export type Config = {
@@ -36,6 +37,8 @@ const schema = z.object({
   CURRENCY: z.string().min(1).default('IDR'),
 });
 
+const warnedIncomplete = new Set<string>();
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== ''));
   const e = schema.parse(cleaned);
@@ -46,6 +49,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     const sel: LlmSelection = { provider: e.LLM_PROVIDER, model: e.LLM_MODEL, apiKey: e.LLM_API_KEY ?? '' };
     if (e.LLM_PROVIDER === 'custom' && e.LLM_BASE_URL) sel.baseUrl = e.LLM_BASE_URL;
     if (isCompleteSelection(sel)) envLlm = sel;
+  }
+  if (!envLlm && (e.LLM_PROVIDER || e.LLM_MODEL || e.LLM_API_KEY || e.LLM_BASE_URL)) {
+    const k = e.LLM_PROVIDER ?? 'none';
+    if (!warnedIncomplete.has(k)) {
+      warnedIncomplete.add(k);
+      log.info({ event: 'env_llm_incomplete', provider: e.LLM_PROVIDER ?? null });
+    }
   }
   // Salesforce user ids (15 or 18 alphanumeric) are case-sensitive; usernames are not.
   const adminUsers = e.ADMIN_USERS.split(',').map((s) => s.trim()).filter(Boolean)

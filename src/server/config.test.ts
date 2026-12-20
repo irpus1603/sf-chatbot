@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { loadConfig } from './config';
 
 const key32 = Buffer.alloc(32, 7).toString('base64');
@@ -59,6 +59,16 @@ describe('loadConfig', () => {
   it('custom provider needs no key and keeps the base URL', () => {
     const c = load({ ...base(), LLM_PROVIDER: 'custom', LLM_MODEL: 'm', LLM_BASE_URL: 'http://10.0.0.5:8000/v1' });
     expect(c.envLlm).toEqual({ provider: 'custom', model: 'm', apiKey: '', baseUrl: 'http://10.0.0.5:8000/v1' });
+  });
+
+  it('F10: incomplete LLM_* logs env_llm_incomplete with the provider and no key', () => {
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    load({ ...base(), LLM_PROVIDER: 'openai', LLM_API_KEY: 'dummy-secret-key' });
+    const logged = out.mock.calls.map((c) => String(c[0])).join('');
+    out.mockRestore();
+    expect(logged).toContain('env_llm_incomplete');
+    expect(logged).toContain('openai');
+    expect(logged).not.toContain('dummy-secret-key');
   });
 
   it('incomplete LLM_* gives null', () => {

@@ -15,7 +15,7 @@ const Body = z.object({
   provider: z.enum(PROVIDER_IDS),
   model: z.string().regex(/^[^\u0000-\u001f]{1,200}$/).optional(),
   baseUrl: httpUrl.nullable().optional(),
-  apiKey: z.string().min(8).max(500).optional(),
+  apiKey: z.string().trim().min(8).max(500).optional(),
   clearKey: z.boolean().optional(),
   makeActive: z.boolean().optional(),
 }).strict().refine((b) => b.baseUrl === undefined || b.provider === 'custom');

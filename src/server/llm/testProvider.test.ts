@@ -1,4 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+const real = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+vi.mock('./index', async (orig) => {
+  const m = await orig<typeof import('./index')>();
+  return { ...m, getProvider: (...a: unknown[]) => { real.calls.push(a); return { complete: async () => ({ text: null, toolCalls: [{ id: '1', name: 'ping', input: {} }] }) }; } };
+});
+
 import { AppError } from '../types';
 import { testProvider } from './testProvider';
 import type { LlmProvider } from './types';
@@ -35,5 +42,9 @@ describe('testProvider', () => {
   it('no tool call is no_tools', async () => {
     const r = await testProvider(sel, { getProvider: () => ({ complete: async () => ({ text: 'hi', toolCalls: [] }) }) });
     expect(r).toEqual({ ok: false, reason: 'no_tools' });
+  });
+  it('F9: the default provider is built with no retries', async () => {
+    expect(await testProvider(sel)).toEqual({ ok: true });
+    expect(real.calls[0][1]).toMatchObject({ maxRetries: 0 });
   });
 });

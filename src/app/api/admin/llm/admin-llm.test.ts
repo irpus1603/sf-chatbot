@@ -96,6 +96,14 @@ describe('PUT /api/admin/llm', () => {
     expect(JSON.stringify(await res.json())).not.toContain(KEY);
   });
 
+  it('F7: the key is trimmed before it is stored', async () => {
+    const res = await put({ provider: 'openai', model: 'a', apiKey: `${KEY} \n` });
+    expect(res.status).toBe(200);
+    const { getSavedSelection } = await import('@/server/llm/settings');
+    expect((await getSavedSelection(loadConfig(), 'openai'))?.apiKey).toBe(KEY);
+    expect((await put({ provider: 'openai', model: 'a', apiKey: '        ' })).status).toBe(400);
+  });
+
   it('a model change with no key keeps the existing key', async () => {
     await put({ provider: 'openai', model: 'a', apiKey: KEY });
     const res = await put({ provider: 'openai', model: 'b' });

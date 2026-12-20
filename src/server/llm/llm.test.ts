@@ -59,6 +59,12 @@ describe('OpenAI adapter', () => {
     expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 2 }]);
   });
 
+  it('F9: maxRetries can be overridden (used by the Test call only)', () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    getProvider(cfg('openai'), { openai: fakeOpenAi({}, rec), maxRetries: 0 });
+    expect(rec.args).toEqual([{ apiKey: 'SECRET-KEY', timeout: 60_000, maxRetries: 0 }]);
+  });
+
   it('deepseek uses the DeepSeek baseURL', () => {
     const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
     getProvider(cfg('deepseek'), { openai: fakeOpenAi({}, rec) });
