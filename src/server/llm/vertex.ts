@@ -3,6 +3,7 @@ import { createSign } from 'node:crypto';
 export type ServiceAccount = { project_id: string; client_email: string; private_key: string; private_key_id: string };
 
 export const REGION_RE = /^(global|[a-z]+-[a-z]+\d+)$/;
+const PROJECT_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const MAX_SA_CHARS = 10_000;
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
@@ -23,10 +24,13 @@ export function parseServiceAccount(raw: string): ServiceAccount {
   for (const f of ['project_id', 'client_email', 'private_key', 'private_key_id'] as const) {
     if (typeof j[f] !== 'string' || !j[f]) throw new Error(`SA_INVALID:${f}`);
   }
+  if (!PROJECT_RE.test(j.project_id as string)) throw new Error('SA_INVALID:project_id');
   return { project_id: j.project_id as string, client_email: j.client_email as string, private_key: j.private_key as string, private_key_id: j.private_key_id as string };
 }
 
 export function vertexBaseUrl(project: string, region: string): string {
+  if (!REGION_RE.test(region)) throw new Error('SA_INVALID:region');
+  if (!PROJECT_RE.test(project)) throw new Error('SA_INVALID:project_id');
   const host = region === 'global' ? 'aiplatform.googleapis.com' : `${region}-aiplatform.googleapis.com`;
   return `https://${host}/v1/projects/${project}/locations/${region}/endpoints/openapi`;
 }

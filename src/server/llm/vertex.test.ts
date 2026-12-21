@@ -9,7 +9,7 @@ const { privateKey, publicKey } = generateKeyPairSync('rsa', {
   privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
   publicKeyEncoding: { type: 'spki', format: 'pem' },
 });
-const sa: ServiceAccount = { project_id: 'p1', client_email: 'bot@p1.iam.gserviceaccount.com', private_key: privateKey, private_key_id: 'kid-1' };
+const sa: ServiceAccount = { project_id: 'proj-one', client_email: 'bot@p1.iam.gserviceaccount.com', private_key: privateKey, private_key_id: 'kid-1' };
 const saJson = (over: Record<string, unknown> = {}) => JSON.stringify({ type: 'service_account', ...sa, ...over });
 
 describe('parseServiceAccount', () => {
@@ -38,8 +38,19 @@ describe('parseServiceAccount', () => {
 
 describe('vertexBaseUrl and REGION_RE', () => {
   it('builds global and regional urls', () => {
-    expect(vertexBaseUrl('p1', 'global')).toBe('https://aiplatform.googleapis.com/v1/projects/p1/locations/global/endpoints/openapi');
-    expect(vertexBaseUrl('p1', 'asia-southeast2')).toBe('https://asia-southeast2-aiplatform.googleapis.com/v1/projects/p1/locations/asia-southeast2/endpoints/openapi');
+    expect(vertexBaseUrl('proj-one', 'global')).toBe('https://aiplatform.googleapis.com/v1/projects/proj-one/locations/global/endpoints/openapi');
+    expect(vertexBaseUrl('proj-one', 'asia-southeast2')).toBe('https://asia-southeast2-aiplatform.googleapis.com/v1/projects/proj-one/locations/asia-southeast2/endpoints/openapi');
+  });
+  it('rejects a crafted region or project id', () => {
+    expect(() => vertexBaseUrl('proj-one', 'evil.com/x#')).toThrow('SA_INVALID:region');
+    expect(() => vertexBaseUrl('proj-one', 'global/../x')).toThrow('SA_INVALID:region');
+    expect(() => vertexBaseUrl('p1', 'global')).toThrow('SA_INVALID:project_id');
+    expect(() => vertexBaseUrl('a/../b?x=1', 'global')).toThrow('SA_INVALID:project_id');
+    expect(() => parseServiceAccount(saJson({ project_id: 'evil.com/x' }))).toThrow('SA_INVALID:project_id');
+  });
+  it('getProvider refuses a crafted region', () => {
+    class F { constructor(public o: unknown) {} }
+    expect(() => getProvider({ provider: 'vertex', model: 'm', apiKey: saJson(), region: 'evil.com/x#' }, { openai: F })).toThrow('SA_INVALID:region');
   });
   it('validates regions', () => {
     for (const ok of ['global', 'us-central1', 'asia-southeast2']) expect(REGION_RE.test(ok)).toBe(true);
@@ -112,7 +123,7 @@ describe('vertex provider wiring', () => {
     };
     const p = getProvider({ provider: 'vertex', model: 'gemini-2.5-flash', apiKey: saJson(), region: 'global' }, { openai: Fake });
     const o = rec.args![0];
-    expect(o.baseURL).toBe(vertexBaseUrl('p1', 'global'));
+    expect(o.baseURL).toBe(vertexBaseUrl('proj-one', 'global'));
     expect(typeof o.apiKey).toBe('function');
     await p.complete([{ role: 'user', content: 'q' }], []);
     expect(rec.reqs[0].model).toBe('google/gemini-2.5-flash');
