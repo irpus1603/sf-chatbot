@@ -26,6 +26,7 @@ const SETUP_GUIDE = [
   '- Use object_map for how objects link, describe_object for fields, automation for what runs on an object.',
   '- Quote rule, flow and trigger names exactly as the tables show them. Never guess at automation you did not read.',
   '- Setup tables count as tables: return their refs in the answer.',
+  '- If setup tools return NO_ACCESS, say: Your Salesforce account cannot read setup information.',
 ];
 
 const LANG = { en: 'English', id: 'Indonesian (Bahasa Indonesia)' } as const;

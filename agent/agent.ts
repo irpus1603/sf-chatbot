@@ -122,7 +122,7 @@ const SETUP_DEFS: ToolDef[] = [
   },
   {
     name: 'automation',
-    description: 'What runs on one object: validation rules, flows, triggers, workflow rules, approval processes (at most 30 each), one table per kind. Names only, no formulas.',
+    description: 'What runs on one object: validation rules, flows, triggers, workflow rules, approval processes (at most 30 each), one table per kind that has any (one Kind/Count summary when none has). Names only, no formulas.',
     inputSchema: obj({ object: str(80), kinds: { type: 'array', items: { type: 'string', enum: [...KINDS] }, minItems: 1, maxItems: 5 } }, ['object']),
   },
   {

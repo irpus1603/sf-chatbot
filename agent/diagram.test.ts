@@ -50,4 +50,11 @@ describe('buildDiagram', () => {
     const d = buildDiagram([map('Quote', [['r', 'master-detail', 'Account', 'AccountId', 'outgoing']], { columns: cols })])!;
     expect(d.edges).toEqual([{ from: 'Quote', to: 'Account', label: 'AccountId', kind: 'master-detail' }]);
   });
+
+  it('caps edges at 200 after filtering (M1)', () => {
+    const maps = Array.from({ length: 10 }, (_, m) => map(`Obj${m}`, Array.from({ length: 30 }, (_, i) => ['outgoing', `F${m}_${i}`, `Obj${(m + 1 + (i % 9)) % 10}`, 'lookup', `r${i}`])));
+    const d = buildDiagram(maps)!;
+    expect(d.nodes).toHaveLength(10);
+    expect(d.edges).toHaveLength(200);
+  });
 });

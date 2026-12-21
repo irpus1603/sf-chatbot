@@ -7,6 +7,8 @@ export type Diagram = {
 };
 
 export const MAX_DIAGRAM_NODES = 30;
+// Matches the chatbot's agentClient limit, so a large map is never rejected there.
+export const MAX_DIAGRAM_EDGES = 200;
 
 export function buildDiagram(tables: Table[]): Diagram | null {
   const maps = tables.filter((t) => t.kind === 'object_map');
@@ -42,6 +44,6 @@ export function buildDiagram(tables: Table[]): Diagram | null {
   const kept = new Set(nodeIds.slice(0, MAX_DIAGRAM_NODES));
   return {
     nodes: [...kept].map((id) => (centers.has(id) ? { id, label: id, center: true as const } : { id, label: id })),
-    edges: edges.filter((e) => kept.has(e.from) && kept.has(e.to)),
+    edges: edges.filter((e) => kept.has(e.from) && kept.has(e.to)).slice(0, MAX_DIAGRAM_EDGES),
   };
 }

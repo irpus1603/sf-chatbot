@@ -99,6 +99,62 @@ describe('objectMap', () => {
     }
   });
 
+  const withQuote = async (over: Record<string, unknown>, fn: () => Promise<void>) => {
+    const q = DESCRIBES.Quote as Record<string, unknown>;
+    const saved = { ...q };
+    Object.assign(q, over);
+    try { await fn(); } finally { for (const k of Object.keys(q)) delete q[k]; Object.assign(q, saved); }
+  };
+  const SYSTEM_CHILDREN = [
+    'QuoteShare', 'QuoteFeed', 'QuoteChangeEvent', 'Foo__Share', 'ContentDocumentLink', 'AttachedContentDocument', 'CombinedAttachment',
+    'Note', 'NoteAndAttachment', 'Task', 'Event', 'OpenActivity', 'ActivityHistory', 'ProcessInstance', 'ProcessInstanceHistory',
+    'TopicAssignment', 'EntitySubscription', 'FeedItem', 'RecordAction', 'DuplicateRecordItem',
+  ];
+
+  it('drops system children before the cap so Order, Opportunity and Quote survive 30 system children', async () => {
+    const system = Array.from({ length: 30 }, (_, i) => ({ childSObject: SYSTEM_CHILDREN[i % SYSTEM_CHILDREN.length], field: 'ParentId', relationshipName: `Sys${i}` }));
+    const business = ['Order', 'Opportunity', 'Quote'].map((o) => ({ childSObject: o, field: 'Quote__c', relationshipName: `${o}s__r` }));
+    await withQuote({ childRelationships: [...system, ...business] }, async () => {
+      const t = await make().tools.objectMap('Quote');
+      const inc = t.rows.filter((r) => r[0] === 'incoming').map((r) => r[2]);
+      expect(inc).toEqual(['Order', 'Opportunity', 'Quote']);
+      expect(t.truncated).toBe(false);
+    });
+  });
+
+  it('drops CreatedById and LastModifiedById, keeps OwnerId, and puts custom objects first in a stable order', async () => {
+    await withQuote({
+      fields: [
+        f('Id', { type: 'id' }),
+        ref('CreatedById', ['User'], 'CreatedBy'), ref('LastModifiedById', ['User'], 'LastModifiedBy'),
+        ref('AccountId', ['Account'], 'Account'), ref('Plan__c', ['Plan__c'], 'Plan__r'),
+        ref('OwnerId', ['Group', 'User'], 'Owner'), ref('Site__c', ['Site__c'], 'Site__r'),
+      ],
+      childRelationships: [
+        { childSObject: 'Order', field: 'QuoteId', relationshipName: 'Orders' },
+        { childSObject: 'Line__c', field: 'Quote__c', relationshipName: 'Lines__r' },
+        { childSObject: 'Task', field: 'WhatId', relationshipName: 'Tasks' },
+        { childSObject: 'Opportunity', field: 'SyncedQuoteId', relationshipName: 'Opps' },
+        { childSObject: 'Step__c', field: 'Quote__c', relationshipName: 'Steps__r' },
+        { childSObject: 'Timeshare', field: 'QuoteId', relationshipName: 'Timeshares' },
+      ],
+    }, async () => {
+      const t = await make().tools.objectMap('Quote');
+      expect(t.rows.map((r) => [r[0], r[1], r[2]])).toEqual([
+        ['outgoing', 'Plan__c', 'Plan__c'], ['outgoing', 'Site__c', 'Site__c'],
+        ['outgoing', 'AccountId', 'Account'], ['outgoing', 'OwnerId', 'Group'], ['outgoing', 'OwnerId', 'User'],
+        ['incoming', 'Quote__c', 'Line__c'], ['incoming', 'Quote__c', 'Step__c'],
+        ['incoming', 'QuoteId', 'Order'], ['incoming', 'SyncedQuoteId', 'Opportunity'], ['incoming', 'QuoteId', 'Timeshare'],
+      ]);
+    });
+  });
+
+  it('scrubs the label in the title (M6)', async () => {
+    await withQuote({ label: 'Quote a.b@example.com' }, async () => {
+      expect((await make().tools.objectMap('Quote')).title).toBe('Quote [hidden] relationships');
+    });
+  });
+
   it('refuses a blocked object before any call', async () => {
     const { tools } = make();
     await expect(tools.objectMap('Contact')).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
@@ -127,7 +183,10 @@ describe('automation', () => {
   it('runs the five verified queries and builds one table per kind, counted once', async () => {
     const { tools, log } = make(orderData);
     const ts = await tools.automation('Order');
-    expect(log.map(soqlOf).sort()).toEqual([...ORDER_QUERIES].sort());
+    // Besides the five queries, one describe of Order (to check the validation rule's Error field, M5).
+    const isDescribe = (a: string[]) => a[0] === 'api' && a[3] === '/services/data/v62.0/sobjects/Order/describe';
+    expect(log.filter(isDescribe)).toHaveLength(1);
+    expect(log.filter((a) => !isDescribe(a)).map(soqlOf).sort()).toEqual([...ORDER_QUERIES].sort());
     const tooling = log.filter(isTooling).map(soqlOf);
     expect(tooling).toHaveLength(3);
     expect(log.filter((a) => a[0] === 'data').map(soqlOf)).toEqual([ORDER_QUERIES[1], ORDER_QUERIES[4]]);
@@ -144,7 +203,7 @@ describe('automation', () => {
     expect(ts[3].rows).toEqual([['Notify']]);
     expect(ts[4].rows).toEqual([['Big Order', 'Big_Order', true]]);
     expect(tools.calls()).toBe(1);
-    expect(tools.sfMs()).toHaveLength(5);
+    expect(tools.sfMs()).toHaveLength(6);
   });
 
   it('a kind refused gives a zero-row table with a note; the others are filled', async () => {
@@ -191,6 +250,7 @@ describe('automation', () => {
     const { tools, log } = make((a) => {
       const q = soqlOf(a);
       if (q.includes('FROM EntityDefinition')) return { records: [{ DurableId: '01I5g000000ABCD' }] };
+      if (q.includes('FROM ApexTrigger')) return { records: [{ Name: 'FooTrigger', Status: 'Active' }] };
       return { records: [] };
     });
     await tools.automation('Foo__c', ['triggers']);
@@ -200,6 +260,45 @@ describe('automation', () => {
     ]);
     expect(log.every(isTooling)).toBe(true);
     expect(tools.calls()).toBe(1);
+  });
+
+  it('leaves out kinds with zero rows and no note (I2)', async () => {
+    const { tools } = make((a) => (soqlOf(a).includes('FROM ApexTrigger') ? orderData(a) : { records: [] }));
+    const ts = await tools.automation('Order');
+    expect(ts.map((t) => t.title)).toEqual(['Apex triggers on Order']);
+  });
+
+  it('keeps an empty kind that carries a note (I2)', async () => {
+    const { tools } = make((a) => {
+      const q = soqlOf(a);
+      if (q.includes('FROM ApexTrigger')) throw new AppError('NO_ACCESS', 'x', { code: 'INSUFFICIENT_ACCESS' });
+      return q.includes('FROM WorkflowRule') ? orderData(a) : { records: [] };
+    });
+    const ts = await tools.automation('Order');
+    expect(ts.map((t) => [t.title, t.note])).toEqual([['Apex triggers on Order', 'not readable with your access'], ['Workflow rules on Order', undefined]]);
+  });
+
+  it('when every kind is empty, returns one Kind/Count summary titled with the object label (I2)', async () => {
+    const { tools } = make();
+    const ts = await tools.automation('Foo__c', ['flows', 'validation_rules']);
+    expect(ts).toHaveLength(1);
+    expect(ts[0]).toMatchObject({ title: 'Automation on Foo', object: 'Foo__c', truncated: false, kind: 'setup' });
+    expect(ts[0].columns.map((c) => c.label)).toEqual(['Kind', 'Count']);
+    expect(ts[0].rows).toEqual([['Record-triggered flows', 0], ['Validation rules', 0]]);
+    expect(tools.calls()).toBe(1);
+  });
+
+  it('automation tables are marked kind setup (M4)', async () => {
+    const { tools } = make(orderData);
+    expect((await tools.automation('Order')).every((t) => t.kind === 'setup')).toBe(true);
+  });
+
+  it('a blocked Error field in the validation rule list shows the hidden text (M5)', async () => {
+    const { tools } = make((a) => (soqlOf(a).includes('FROM ValidationRule')
+      ? { records: [{ ValidationName: 'A', Active: true, ErrorDisplayField: 'Customer_Email__c' }, { ValidationName: 'B', Active: true, ErrorDisplayField: 'Status' }] }
+      : { records: [] }));
+    const [t] = await tools.automation('Order', ['validation_rules']);
+    expect(t.rows.map((r) => r[2])).toEqual([HIDDEN, 'Status']);
   });
 
   it('refuses unknown kinds and blocked objects before any call', async () => {
@@ -349,6 +448,41 @@ describe('automationDetail', () => {
     const t = await tools.automationDetail('trigger', 'Order', 'OrderTrigger');
     expect(log.some((a) => soqlOf(a).includes('Body') || a.join(' ').includes('Body'))).toBe(false);
     expect(t.rows).toEqual([['Name', 'OrderTrigger'], ['Active', false], ['Events', 'after insert, after undelete']]);
+  });
+
+  it('a blocked Error field in the validation rule detail shows the hidden text (M5)', async () => {
+    const { tools } = make((a) => {
+      const q = soqlOf(a);
+      if (q.includes('ValidationName = ')) return { records: [{ Id: '03d000000000001AAA', ValidationName: 'Check_Discount', Active: true }] };
+      if (q.startsWith('SELECT Metadata')) return { records: [{ Metadata: { errorConditionFormula: 'Discount__c > 0.2', errorDisplayField: 'ContactId' } }] };
+      return { records: [] };
+    });
+    const t = await tools.automationDetail('validation_rule', 'Quote', 'Check_Discount');
+    expect(t.rows.find((r) => r[0] === 'Error field')![1]).toBe(HIDDEN);
+    expect(t.kind).toBe('setup');
+  });
+
+  it('a flow filter whose value is an elementReference to a blocked field hides the entry conditions (M2)', async () => {
+    const filters = (ref: string) => [{ field: 'Status', operator: 'EqualTo', value: { elementReference: ref } }];
+    const leak = make(flow({ ActiveVersionId: '301000000000001AAA' }, { ...flowMeta, start: { ...flowMeta.start, filters: filters('$Record.Customer_Email__c') } }));
+    const t1 = await leak.tools.automationDetail('flow', 'Order', 'Order_After_Save');
+    expect(t1.rows.find((r) => r[0] === 'Entry conditions')![1]).toBe(HIDDEN);
+    const ok = make(flow({ ActiveVersionId: '301000000000001AAA' }, { ...flowMeta, start: { ...flowMeta.start, filters: filters('$Record.Ext_Ref__c') } }));
+    const t2 = await ok.tools.automationDetail('flow', 'Order', 'Order_After_Save');
+    expect(t2.rows.find((r) => r[0] === 'Entry conditions')![1]).toBe('Status EqualTo $Record.Ext_Ref__c');
+  });
+
+  it('maps Salesforce rejections as automation() does (M3)', async () => {
+    const thrower = (e: AppError) => make(() => { throw e; }).tools;
+    await expect(thrower(new AppError('SF_UNAVAILABLE', 'x', { code: 'INVALID_TYPE' })).automationDetail('validation_rule', 'Quote', 'X'))
+      .rejects.toMatchObject({ code: 'NO_ACCESS' });
+    await expect(thrower(new AppError('SF_UNAVAILABLE', 'x', { code: 'INSUFFICIENT_ACCESS' })).automationDetail('trigger', 'Order', 'X'))
+      .rejects.toMatchObject({ code: 'NO_ACCESS' });
+    await expect(thrower(new AppError('SESSION_EXPIRED', 'x', { code: 'INVALID_SESSION_ID' })).automationDetail('flow', 'Order', 'X'))
+      .rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
+    await expect(thrower(new AppError('SF_UNAVAILABLE', 'timed out')).automationDetail('flow', 'Order', 'X'))
+      .rejects.toMatchObject({ code: 'SF_UNAVAILABLE' });
+    await expect(make().tools.automationDetail('validation_rule', 'Quote', 'Nope')).rejects.toMatchObject({ code: 'NO_DATA' });
   });
 
   it('refuses bad kinds, names and blocked objects before any call', async () => {

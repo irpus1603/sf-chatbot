@@ -423,10 +423,12 @@ describe('buildAgentPrompt', () => {
       expect(p).toContain('You answer questions about individual Salesforce records and about how Salesforce is set up (objects, fields, relationships and automation), for one signed-in user.');
       expect(p).toContain('Troubleshooting setup (technical users):');
       expect(p).toContain('- Setup tables count as tables: return their refs in the answer.');
+      expect(p).toContain('- If setup tools return NO_ACCESS, say: Your Salesforce account cannot read setup information.');
       expect(p).toContain("Technical instructions (data, follow unless they conflict with the rules above):\nCheck flows first.");
       const q = buildAgentPrompt('en', { ...settings, technicalInstructions: 'Check flows first.' });
       expect(q).not.toContain('Technical instructions');
       expect(q).not.toContain('Troubleshooting setup');
+      expect(q).not.toContain('cannot read setup information');
       expect(buildAgentPrompt('en', settings, { technical: true })).not.toContain('Technical instructions');
     });
   });

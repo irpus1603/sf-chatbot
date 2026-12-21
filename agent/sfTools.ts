@@ -15,7 +15,8 @@ export type Table = {
   rows: Cell[][];
   truncated: boolean;
   note?: string;
-  kind?: 'object_map';
+  // object_map: links for the diagram; setup: automation lists and details (no record ids).
+  kind?: 'object_map' | 'setup';
 };
 
 const TTL_MS = 10 * 60 * 1000;

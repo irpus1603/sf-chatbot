@@ -29,6 +29,21 @@ const MAX_LINKS = 25;
 const MAX_STEPS = 40;
 const SF_ID = /^[a-zA-Z0-9]{15,18}$/;
 const NO_ACCESS_NOTE = 'not readable with your access';
+// System children that would crowd out business objects in object_map (dropped before the cap).
+// Case-sensitive on the API name's suffix; custom objects (__c) never match.
+const SYSTEM_CHILD_SUFFIX = /(Share|Feed|ChangeEvent|History)$/;
+const SYSTEM_CHILDREN = new Set([
+  'ContentDocumentLink', 'AttachedContentDocument', 'CombinedAttachment', 'Note', 'NoteAndAttachment', 'Task', 'Event', 'OpenActivity',
+  'ActivityHistory', 'ProcessInstance', 'ProcessInstanceHistory', 'TopicAssignment', 'EntitySubscription', 'FeedItem', 'RecordAction',
+  'DuplicateRecordItem',
+]);
+// Audit lookups to User; OwnerId is kept.
+const AUDIT_FIELDS = new Set(['CreatedById', 'LastModifiedById']);
+const isSystemChild = (o: string) => SYSTEM_CHILDREN.has(o) || SYSTEM_CHILD_SUFFIX.test(o);
+// Custom objects first, then standard ones; stable inside each group. Column 2 is the related object.
+const customFirst = (rows: Cell[][]) => [
+  ...rows.filter((r) => /__c$/i.test(String(r[2]))), ...rows.filter((r) => !/__c$/i.test(String(r[2]))),
+];
 const bad = (msg: string) => new AppError('INVALID_TOOL_INPUT', msg);
 const str = (v: unknown): Cell => (typeof v === 'string' ? scrubText(v) : v === undefined ? null : (v as Cell));
 const col = (label: string) => ({ field: label, label, type: 'string' });
@@ -90,6 +105,8 @@ const checkObject = (object: unknown): string => {
 };
 const isRefusal = (e: unknown) =>
   e instanceof AppError && (e.code === 'NO_ACCESS' || typeof (e.detail as { code?: unknown } | undefined)?.code === 'string');
+const isExpired = (e: unknown) => e instanceof AppError && e.code === 'SESSION_EXPIRED';
+const noAccess = () => new AppError('NO_ACCESS', 'Setup information is not readable with your access');
 const WHEN: Record<string, string> = { RecordBeforeSave: 'before save', RecordAfterSave: 'after save', RecordBeforeDelete: 'before delete' };
 const when = (v: unknown): Cell => (typeof v === 'string' ? (WHEN[v] ?? v) : null);
 const lowerStr = (v: unknown): Cell => (typeof v === 'string' ? v.toLowerCase() : null);
@@ -128,34 +145,39 @@ export function createSetupTools(deps: SetupDeps) {
     const d = await deps.describeAll(checkObject(object));
     const out: Cell[][] = [];
     for (const f of d.fields.values()) {
-      if (f.name === 'Id' || !f.referenceTo.length || isBlockedField(d.name, f, extra)) continue;
+      if (f.name === 'Id' || AUDIT_FIELDS.has(f.name) || !f.referenceTo.length || isBlockedField(d.name, f, extra)) continue;
       const t = d.tech.get(f.name);
       const kind = typeof t?.relationshipOrder === 'number' || t?.cascadeDelete === true ? 'master-detail' : 'lookup';
       for (const to of f.referenceTo) if (!isBlockedObject(to)) out.push(['outgoing', f.name, to, kind, f.relationshipName]);
     }
     const inc: Cell[][] = [];
     for (const c of d.childRelationships) {
-      if (!c.relationshipName || c.deprecatedAndHidden || isBlockedObject(c.childSObject)) continue;
+      if (!c.relationshipName || c.deprecatedAndHidden || isBlockedObject(c.childSObject) || isSystemChild(c.childSObject)) continue;
       inc.push(['incoming', c.field, c.childSObject, c.cascadeDelete ? 'master-detail' : 'lookup', c.relationshipName]);
     }
     return {
       kind: 'object_map',
-      title: `${d.label} relationships`,
+      title: `${scrubText(d.label)} relationships`,
       object: d.name,
       columns: ['Direction', 'Field', 'Related object', 'Relationship', 'Relationship name'].map(col),
-      rows: [...out.slice(0, MAX_LINKS), ...inc.slice(0, MAX_LINKS)],
+      rows: [...customFirst(out).slice(0, MAX_LINKS), ...customFirst(inc).slice(0, MAX_LINKS)],
       truncated: out.length > MAX_LINKS || inc.length > MAX_LINKS,
     };
   }
 
   const list = (title: string, object: string, labels: string[], recs: Rec[], row: (r: Rec) => Cell[]): Table => ({
-    title, object, columns: labels.map(col), rows: recs.slice(0, MAX_ROWS).map(row), truncated: recs.length > MAX_ROWS,
+    kind: 'setup', title, object, columns: labels.map(col), rows: recs.slice(0, MAX_ROWS).map(row), truncated: recs.length > MAX_ROWS,
   });
-  const SPEC: Record<AutomationKind, { title: string; labels: string[]; fetch: (o: string, key: () => Promise<string>) => Promise<Rec[]>; row: (r: Rec) => Cell[] }> = {
+  // The field a validation rule shows its error on; a blocked field shows the hidden text instead of its name.
+  // Without the object's describe it cannot be checked, so it is hidden (fails closed).
+  const errorField = (v: unknown, d: Describe | null): Cell =>
+    typeof v !== 'string' || !v ? str(v) : d ? safeFormula(v, d, extra) : HIDDEN_FORMULA;
+  type Spec = { title: string; labels: string[]; fetch: (o: string, key: () => Promise<string>) => Promise<Rec[]>; row: (r: Rec, d: Describe | null) => Cell[] };
+  const SPEC: Record<AutomationKind, Spec> = {
     validation_rules: {
       title: 'Validation rules', labels: ['Name', 'Active', 'Error field', 'Description'],
       fetch: (o) => tooling(`SELECT Id, ValidationName, Active, ErrorDisplayField, Description FROM ValidationRule WHERE EntityDefinition.QualifiedApiName = '${o}' ORDER BY ValidationName LIMIT 31`),
-      row: (r) => [str(r.ValidationName), r.Active === true, str(r.ErrorDisplayField), str(r.Description)],
+      row: (r, d) => [str(r.ValidationName), r.Active === true, errorField(r.ErrorDisplayField, d), str(r.Description)],
     },
     flows: {
       title: 'Record-triggered flows', labels: ['Label', 'API name', 'Active', 'Trigger', 'When', 'Type'],
@@ -187,18 +209,34 @@ export function createSetupTools(deps: SetupDeps) {
     const key = () => (keyP ??= tableKey(object));
     const settled = await Promise.allSettled(ks.map((k) => SPEC[k].fetch(object, key)));
     const failed = settled.flatMap((s) => (s.status === 'rejected' ? [s.reason as unknown] : []));
-    const expired = failed.find((e) => e instanceof AppError && e.code === 'SESSION_EXPIRED');
+    const expired = failed.find(isExpired);
     if (expired) throw expired;
     if (failed.length && failed.length === ks.length) {
-      if (failed.some(isRefusal)) throw new AppError('NO_ACCESS', 'Setup information is not readable with your access');
+      if (failed.some(isRefusal)) throw noAccess();
       throw failed[0];
     }
-    return ks.map((k, i) => {
+    // The describe (cached) is read only when needed: to check Error fields, or for the summary's label.
+    let dP: Promise<Describe | null> | undefined;
+    const describe = () => (dP ??= deps.describeAll(object).catch((e: unknown) => { if (isExpired(e)) throw e; return null; }));
+    const needsDescribe = ks.some((k, i) => k === 'validation_rules' && settled[i].status === 'fulfilled' && (settled[i] as PromiseFulfilledResult<Rec[]>).value.length > 0);
+    const d = needsDescribe ? await describe() : null;
+    // A kind with no rows and no note is left out, so the answer's table cap keeps the kinds that matter.
+    const tables = ks.flatMap((k, i): Table[] => {
       const s = settled[i];
       const { title, labels, row } = SPEC[k];
-      if (s.status === 'fulfilled') return list(`${title} on ${object}`, object, labels, s.value, row);
-      return { ...list(`${title} on ${object}`, object, labels, [], row), note: NO_ACCESS_NOTE };
+      if (s.status === 'rejected') return [{ ...list(`${title} on ${object}`, object, labels, [], (r) => row(r, d)), note: NO_ACCESS_NOTE }];
+      return s.value.length ? [list(`${title} on ${object}`, object, labels, s.value, (r) => row(r, d))] : [];
     });
+    if (tables.length) return tables;
+    const label = (await describe())?.label;
+    return [{
+      kind: 'setup',
+      title: `Automation on ${typeof label === 'string' && label ? scrubText(label) : object}`,
+      object,
+      columns: [col('Kind'), { ...col('Count'), type: 'int' }],
+      rows: ks.map((k) => [SPEC[k].title, 0]),
+      truncated: false,
+    }];
   }
 
   const flowValue = (v: unknown): string => {
@@ -206,20 +244,37 @@ export function createSetupTools(deps: SetupDeps) {
     const x = Object.values(v as Rec).find((y) => y !== null && y !== undefined);
     return typeof x === 'string' ? scrubText(x) : x === undefined ? '' : String(x);
   };
+  // A value that references another element ($Record.Field, a variable) is checked like a formula.
+  const refOf = (v: unknown): string | null => {
+    const r = v && typeof v === 'object' ? (v as Rec).elementReference : undefined;
+    return typeof r === 'string' ? r : null;
+  };
   const entryConditions = (start: Rec, d: Describe): string => {
     const filters = Array.isArray(start.filters) ? (start.filters as Rec[]) : [];
     if (!filters.length) return safeFormula(start.filterFormula, d, extra) ?? 'none';
     if (filters.some((f) => typeof f.field !== 'string' || namesBlockedField(f.field, d, extra))) return HIDDEN_FORMULA;
+    if (filters.some((f) => { const r = refOf(f.value); return r !== null && namesBlockedField(r, d, extra); })) return HIDDEN_FORMULA;
     const conds = filters.map((f) => `${f.field} ${String(f.operator ?? '')} ${flowValue(f.value)}`.trim());
     const logic = typeof start.filterLogic === 'string' ? start.filterLogic.trim() : 'and';
     if (/^(and|or)$/i.test(logic)) return conds.join(` ${logic.toUpperCase()} `);
     return scrubText(logic.replace(/\d+/g, (n) => (conds[Number(n) - 1] !== undefined ? `(${conds[Number(n) - 1]})` : n)));
   };
 
+  // Salesforce rejections map as in automation(): SESSION_EXPIRED is rethrown, a refusal or a coded
+  // rejection (INVALID_TYPE, ...) becomes NO_ACCESS; anything else (NO_DATA, network) passes through.
   async function automationDetail(kind: DetailKind, object: string, name: string): Promise<Table> {
     if (!['validation_rule', 'flow', 'trigger'].includes(kind)) throw bad('Unknown automation kind');
     checkObject(object);
     if (typeof name !== 'string' || !API_NAME.test(name)) throw bad('Invalid name');
+    try {
+      return await readDetail(kind, object, name);
+    } catch (e) {
+      if (isExpired(e) || !isRefusal(e)) throw e;
+      throw noAccess();
+    }
+  }
+
+  async function readDetail(kind: DetailKind, object: string, name: string): Promise<Table> {
     const notFound = () => new AppError('NO_DATA', `No ${kind} named ${name} on ${object}`);
     const rows: Cell[][] = [];
     let truncated = false;
@@ -229,7 +284,7 @@ export function createSetupTools(deps: SetupDeps) {
       const md = ((await tooling(`SELECT Metadata FROM ValidationRule WHERE Id = '${r.Id}'`))[0]?.Metadata ?? {}) as Rec;
       const d = await deps.describeAll(object);
       rows.push(
-        ['Name', str(r.ValidationName)], ['Active', (md.active ?? r.Active) === true], ['Error field', str(md.errorDisplayField)],
+        ['Name', str(r.ValidationName)], ['Active', (md.active ?? r.Active) === true], ['Error field', errorField(md.errorDisplayField, d)],
         ['Condition', safeFormula(md.errorConditionFormula, d, extra)], ['Error message', str(md.errorMessage)], ['Description', str(md.description)],
       );
     } else if (kind === 'flow') {
@@ -258,7 +313,7 @@ export function createSetupTools(deps: SetupDeps) {
       if (!r) throw notFound();
       rows.push(['Name', str(r.Name)], ['Active', r.Status === 'Active'], ['Events', events(r)]);
     }
-    return { title: `${name} (${kind.replace('_', ' ')})`, object, columns: [col('Item'), col('Value')], rows, truncated };
+    return { kind: 'setup', title: `${name} (${kind.replace('_', ' ')})`, object, columns: [col('Item'), col('Value')], rows, truncated };
   }
 
   return { objectMap, automation, automationDetail };
