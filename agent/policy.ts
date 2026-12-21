@@ -16,9 +16,17 @@ export type FieldMeta = {
 export const USER_FIELDS: ReadonlySet<string> = new Set(['Id', 'Name', 'Title', 'Department', 'IsActive']);
 
 const BLOCKED_OBJECTS = new Set(
-  ['Contact', 'Lead', 'Individual', 'ContactPointEmail', 'ContactPointPhone', 'ContactPointAddress'].map((o) =>
-    o.toLowerCase(),
-  ),
+  [
+    'Contact',
+    'Lead',
+    'Individual',
+    'ContactPointEmail',
+    'ContactPointPhone',
+    'ContactPointAddress',
+    'AccountContactRelation',
+    'OpportunityContactRole',
+    'CampaignMember',
+  ].map((o) => o.toLowerCase()),
 );
 // Related system objects of a blocked object (ContactHistory, LeadShare, ...).
 const BLOCKED_SUFFIX = /(history|share|feed|changeevent)$/;
@@ -35,12 +43,9 @@ const BLOCKED_TYPES = new Set(['email', 'phone', 'encryptedstring', 'textarea', 
 
 // Matched against normalised "name label": lower case, words split on _ and camelCase.
 const BLOCKED_NAME = new RegExp(
-  '\\b(?:' +
+  '\\b(?:birth\\w*|' +
     [
       'maiden',
-      'birth ?(?:date|day|place)',
-      'date of birth',
-      'place of birth',
       'dob',
       'gender',
       'religion',
@@ -60,10 +65,13 @@ const BLOCKED_NAME = new RegExp(
       'mobile',
       'home phone',
       'fax',
+      'email',
+      'phone',
     ].join('|') +
     ')\\b',
 );
 
+const ACCOUNT_PERSON_NAMES = new Set(['firstname', 'lastname', 'middlename', 'salutation', 'suffix']);
 const ADDRESS_LAST = new Set(['street', 'city', 'state', 'country', 'latitude', 'longitude', 'address']);
 const ADDRESS_LAST2 = new Set(['postal code', 'state code', 'country code', 'geocode accuracy']);
 
@@ -72,6 +80,7 @@ function words(s: string): string {
     .replace(/__[a-z]+$/i, '')
     .replace(/_/g, ' ')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
@@ -86,6 +95,7 @@ export function isBlockedField(object: string, f: FieldMeta, extra: Set<string>)
   for (const e of extra) if (e.toLowerCase() === lk) return true;
   if (BLOCKED_TYPES.has(f.type.toLowerCase())) return true;
   if (/^person/i.test(f.name)) return true;
+  if (object.toLowerCase() === 'account' && ACCOUNT_PERSON_NAMES.has(f.name.toLowerCase())) return true;
   const nw = words(f.name);
   const parts = nw.split(' ');
   if (ADDRESS_LAST.has(parts[parts.length - 1]) || ADDRESS_LAST2.has(parts.slice(-2).join(' '))) return true;
@@ -95,12 +105,16 @@ export function isBlockedField(object: string, f: FieldMeta, extra: Set<string>)
 const HIDDEN = '[hidden]';
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 const PLUS_PHONE = /\+(?:[\s\-()]*\d){8,}/g;
-const LONG_DIGITS = /(?<![A-Za-z0-9])\d(?:[\s\-.()]*\d){9,}(?![A-Za-z0-9])/g;
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}/;
+const ISO_DATE = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?/;
+const LONG_DIGITS = new RegExp(
+  `(?<![A-Za-z0-9])${ISO_DATE.source}|(?<![A-Za-z0-9])\\d(?:[\\s\\-.()]*\\d){9,}(?![A-Za-z0-9])`,
+  'g',
+);
+const ISO_START = new RegExp(`^${ISO_DATE.source}$`);
 
 export function scrubText(s: string): string {
   return s
     .replace(EMAIL, HIDDEN)
     .replace(PLUS_PHONE, HIDDEN)
-    .replace(LONG_DIGITS, (m) => (ISO_DATE.test(m) ? m : HIDDEN));
+    .replace(LONG_DIGITS, (m) => (ISO_START.test(m) ? m : HIDDEN));
 }

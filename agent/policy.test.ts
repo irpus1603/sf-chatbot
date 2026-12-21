@@ -39,6 +39,23 @@ describe('isBlockedField', () => {
     ['User', f('Phone', 'Phone', 'phone')],
     ['User', f('ManagerId', 'Manager ID', 'reference')],
     ['Contact', f('Name', 'Full Name')],
+    ['Account', f('NPWPNumber__c', 'Tax')],
+    ['Account', f('IDNumber__c', 'Customer')],
+    ['Account', f('KTPNumber__c', 'Customer')],
+    ['Account', f('KTPNo__c', 'Customer')],
+    ['Account', f('Birth__c', 'Foo')],
+    ['Account', f('Birth_Year__c', 'Foo')],
+    ['Account', f('Birthdate__c', 'Foo')],
+    ['Account', f('Customer_Email__c', 'Contact')],
+    ['Account', f('Phone_Number__c', 'Number')],
+    ['AccountContactRelation', f('Id', 'ID', 'id')],
+    ['OpportunityContactRole', f('Role', 'Role')],
+    ['CampaignMember', f('Status', 'Status')],
+    ['Account', f('FirstName', 'First Name')],
+    ['Account', f('LastName', 'Last Name')],
+    ['Account', f('MiddleName', 'Middle Name')],
+    ['Account', f('Salutation', 'Salutation', 'picklist')],
+    ['Account', f('Suffix', 'Suffix')],
   ])('blocks %s.%s', (obj, field) => {
     expect(isBlockedField(obj, field, none)).toBe(true);
   });
@@ -101,6 +118,10 @@ describe('scrubText', () => {
   });
   it('keeps ISO dates, times and Salesforce ids', () => {
     expect(scrubText('on 2026-12-21 10:30 for 801000000012345AAA')).toBe('on 2026-12-21 10:30 for 801000000012345AAA');
+  });
+  it('hides a phone that directly follows an ISO date', () => {
+    expect(scrubText('Created 2026-12-21 081234567890 ok')).toBe('Created 2026-12-21 [hidden] ok');
+    expect(scrubText('at 2026-12-21 10:30 ok')).toBe('at 2026-12-21 10:30 ok');
   });
   it('leaves plain text alone', () => {
     expect(scrubText('Order 00012345 is Activated')).toBe('Order 00012345 is Activated');
