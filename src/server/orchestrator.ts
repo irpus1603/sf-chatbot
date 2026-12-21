@@ -255,6 +255,12 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   let timedOut = false;
   let analysisDropped: number | undefined;
   let llmTurns = 0;
+  // Why a turn ended in LLM_ERROR: the AI service's HTTP status or the error's class name, never its message.
+  let failure: { where: 'llm' | 'internal'; status?: number; name?: string } | undefined;
+  const describe = (where: 'llm' | 'internal', e: unknown) => {
+    const status = (e as { detail?: { status?: unknown } } | null)?.detail?.status;
+    return typeof status === 'number' ? { where, status } : { where, name: e instanceof Error ? e.constructor.name : typeof e };
+  };
   let outcome: ChatEvent | null = null;
   let found = false; // the 'finding' step was sent
   let ranAny = false; // a run_report, lookup_records or ask_salesforce was sent this turn
@@ -354,6 +360,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
         reply = yield* wait(() => llm.complete(messages, offered));
       } catch (e) {
         if (e instanceof DeadlineExceeded) throw e;
+        failure = describe('llm', e);
         outcome = { type: 'error', code: 'LLM_ERROR' };
         break;
       }
@@ -549,6 +556,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     }
   } catch (e) {
     if (e instanceof DeadlineExceeded) timedOut = true;
+    else failure = describe('internal', e);
     outcome = { type: 'error', code: 'LLM_ERROR' };
   }
   if (outcome.type === 'error' && outcome.code === 'SF_UNAVAILABLE' && agentDown) outcome = { type: 'error', code: 'AGENT_UNAVAILABLE' };
@@ -571,6 +579,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       code: !completed ? 'ABORTED' : timedOut ? 'TIMEOUT' : outcome?.type === 'error' ? outcome.code : undefined,
       llmTurns,
       analysisDropped,
+      failure,
     });
   }
 }

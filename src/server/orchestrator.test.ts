@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '@/server/config';
 import type { LlmProvider, LlmTurn } from '@/server/llm';
 import type { ToolOutput } from '@/server/tools/tools';
-import type { GroupedResult, ReportInfo, UserCtx } from '@/server/types';
+import { AppError, type GroupedResult, type ReportInfo, type UserCtx } from '@/server/types';
 vi.mock('@/server/catalog/store', () => ({ readCatalog: vi.fn(async () => ({ version: 1, reports: {}, skills: {}, records: { objects: {} } })) }));
 import { readCatalog } from '@/server/catalog/store';
 import { answerQuestion, buildSystemPrompt, MAX_LLM_TURNS, type ChatEvent, type ContextTurn } from './orchestrator';
@@ -112,6 +112,22 @@ describe('answerQuestion', () => {
     const h = harness([]);
     (h.llm.complete as any).mockRejectedValueOnce(new Error('boom'));
     expect((await h.run()).at(-1)).toEqual({ type: 'error', code: 'LLM_ERROR' });
+  });
+
+  it('logs the AI service status of an LLM failure, never its message', async () => {
+    const h = harness([]);
+    (h.llm.complete as any).mockRejectedValueOnce(new AppError('LLM_ERROR', 'The AI service is unavailable', { status: 429 }));
+    await h.run();
+    const line = JSON.parse(h.lines.at(-1)!);
+    expect(line.failure).toEqual({ where: 'llm', status: 429 });
+  });
+
+  it('logs the error name of an internal failure, never its message', async () => {
+    const h = harness([]);
+    (h.llm.complete as any).mockImplementationOnce(() => { throw new TypeError('secret detail'); });
+    await h.run();
+    expect(h.lines.at(-1)).not.toContain('secret detail');
+    expect(JSON.parse(h.lines.at(-1)!).failure).toEqual({ where: 'llm', name: 'TypeError' });
   });
 
   it('logs no question, rows, filter values or token', async () => {
