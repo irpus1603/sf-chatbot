@@ -25,6 +25,7 @@ describe('parseServiceAccount', () => {
     expect(() => parseServiceAccount(saJson({ project_id: '' }))).toThrow('SA_INVALID:project_id');
     expect(() => parseServiceAccount(saJson({ client_email: 5 }))).toThrow('SA_INVALID:client_email');
     expect(() => parseServiceAccount(saJson({ private_key_id: undefined }))).toThrow('SA_INVALID:private_key_id');
+    expect(() => parseServiceAccount(saJson({ private_key: 'not a pem' }))).toThrow('SA_INVALID:private_key');
     try {
       parseServiceAccount(saJson({ type: 'authorized_user' }));
     } catch (e) {
@@ -100,11 +101,27 @@ describe('createTokenSource', () => {
     expect(a).toBe(b);
     expect(calls).toHaveLength(1);
   });
-  it('throws a status-only error on failure', async () => {
-    const src = createTokenSource(sa, { fetch: fakeFetch([], { status: 400 }), now: () => 0 });
-    const err = await src().catch((e) => e);
-    expect(err.status).toBe(400);
-    expect(String(err.message)).not.toContain('SECRET');
+  it('throws a status-only error on failure; 400/401 surface as 401', async () => {
+    for (const [status, want] of [[400, 401], [401, 401], [500, 500]]) {
+      const src = createTokenSource(sa, { fetch: fakeFetch([], { status }), now: () => 0 });
+      const err = await src().catch((e) => e);
+      expect(err.status).toBe(want);
+      expect(String(err.message)).not.toContain('SECRET');
+    }
+  });
+  it('passes an abort signal and retries after a failed fetch', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    let n = 0;
+    const f = (async (_u: string, init: { signal?: AbortSignal }) => {
+      signals.push(init.signal);
+      if (++n === 1) throw new DOMException('timed out', 'TimeoutError');
+      return { ok: true, status: 200, json: async () => ({ access_token: 'tok-ok', expires_in: 3600 }) };
+    }) as unknown as typeof fetch;
+    const src = createTokenSource(sa, { fetch: f, now: () => 0 });
+    await expect(src()).rejects.toThrow();
+    expect(await src()).toBe('tok-ok');
+    expect(n).toBe(2);
+    expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
   });
 });
 

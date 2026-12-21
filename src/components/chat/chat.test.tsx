@@ -71,6 +71,17 @@ describe('AnswerCard', () => {
     expect(screen.getByText('Dari 3 record yang ditampilkan')).toBeTruthy();
   });
 
+  it('a record chart hides the chart-unavailable note', () => {
+    const a = answer({
+      headline: { label: '', value: null, formatted: '' }, table: { columns: [], rows: [] }, sources: [],
+      chartFrom: { records: 3 }, notes: ['chart_fallback'],
+      records: [{ ref: 'q1', title: 'Quote', columns: ['Name'], rows: [['A']] }],
+    });
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.getByTestId('chart')).toBeTruthy();
+    expect(screen.queryByText('Chart unavailable — showing table')).toBeNull();
+  });
+
   it('shows the headline, a report link that opens in a new tab, and every follow-up', async () => {
     const a = answer();
     const onAsk = vi.fn();

@@ -1,4 +1,4 @@
-import { createSign } from 'node:crypto';
+import { createPrivateKey, createSign } from 'node:crypto';
 
 export type ServiceAccount = { project_id: string; client_email: string; private_key: string; private_key_id: string };
 
@@ -7,6 +7,7 @@ const PROJECT_RE = /^[a-z][a-z0-9-]{4,28}[a-z0-9]$/;
 const MAX_SA_CHARS = 10_000;
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const SCOPE = 'https://www.googleapis.com/auth/cloud-platform';
+const TOKEN_TIMEOUT_MS = 10_000;
 const REFRESH_MARGIN_MS = 5 * 60_000;
 
 /** Parse a service-account JSON. Errors name the bad field only, never a value. */
@@ -25,6 +26,7 @@ export function parseServiceAccount(raw: string): ServiceAccount {
     if (typeof j[f] !== 'string' || !j[f]) throw new Error(`SA_INVALID:${f}`);
   }
   if (!PROJECT_RE.test(j.project_id as string)) throw new Error('SA_INVALID:project_id');
+  try { createPrivateKey(j.private_key as string); } catch { throw new Error('SA_INVALID:private_key'); }
   return { project_id: j.project_id as string, client_email: j.client_email as string, private_key: j.private_key as string, private_key_id: j.private_key_id as string };
 }
 
@@ -54,8 +56,9 @@ export function createTokenSource(sa: ServiceAccount, deps: { fetch?: typeof fet
   async function refresh(): Promise<string> {
     const t0 = now();
     const body = new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: signJwt(sa, t0) });
-    const res = await doFetch(TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: body.toString() });
-    if (!res.ok) throw Object.assign(new Error('Vertex token request failed'), { status: res.status });
+    const res = await doFetch(TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: body.toString(), signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS) });
+    // A rejected assertion (bad key / disabled account) is a bad credential: surface as 401. Never include the response body.
+    if (!res.ok) throw Object.assign(new Error('Vertex token request failed'), { status: res.status === 400 || res.status === 401 ? 401 : res.status });
     const j = (await res.json()) as { access_token?: unknown; expires_in?: unknown };
     if (typeof j.access_token !== 'string' || !j.access_token) throw Object.assign(new Error('Vertex token response invalid'), { status: res.status });
     const ttl = typeof j.expires_in === 'number' ? j.expires_in : 3600;

@@ -179,9 +179,13 @@ export function toContext(turns: StoredTurn[]): ContextTurn[] {
       const records = a.records
         .map((r) => ({
           title: r.title,
-          ids: r.rows.map((row) => row[r.idColumn ?? 0]).filter((c) => c !== null && c !== undefined && String(c) !== '').slice(0, MAX_CONTEXT_IDS).map((c) => String(c).slice(0, 80)),
+          // Empty cells keep their position (placeholder) so ordinals stay aligned with the table.
+          ids: r.rows.slice(0, MAX_CONTEXT_IDS).map((row) => {
+            const c = row[r.idColumn ?? 0];
+            return c === null || c === undefined || String(c) === '' ? '—' : String(c).slice(0, 80);
+          }),
         }))
-        .filter((r) => r.ids.length > 0);
+        .filter((r) => r.ids.some((id) => id !== '—'));
       if (records.length > 0) ctx.records = records;
       if (a.recordNotes && a.recordNotes.length > 0) ctx.notes = a.recordNotes;
     }

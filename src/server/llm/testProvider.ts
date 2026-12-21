@@ -9,9 +9,11 @@ export const TEST_TIMEOUT_MS = 20_000;
 const PING = { name: 'ping', description: 'Call this tool to confirm tool calling works.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } };
 
 function statusOf(e: unknown): number | undefined {
-  const o = e as { status?: unknown; detail?: { status?: unknown } } | null;
+  const o = e as { status?: unknown; detail?: { status?: unknown }; cause?: { status?: unknown } } | null;
   if (typeof o?.status === 'number') return o.status;
   if (typeof o?.detail?.status === 'number') return o.detail.status;
+  // The SDK wraps errors thrown by an apiKey function; the status sits on the cause.
+  if (typeof o?.cause?.status === 'number') return o.cause.status;
   return undefined;
 }
 

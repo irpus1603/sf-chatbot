@@ -6,6 +6,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
+const PEM = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+const PEM_FRAGMENT = PEM.split('\n')[1];
 const fake = vi.hoisted(() => ({ complete: (async () => ({ text: null, toolCalls: [] })) as () => Promise<unknown> }));
 vi.mock('@/server/llm', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/server/llm')>()),
@@ -194,16 +196,16 @@ describe('POST /api/admin/llm/test', () => {
 });
 
 describe('/api/admin/llm vertex', () => {
-  const sa = (extra = '') => JSON.stringify({ type: 'service_account', project_id: 'proj-one', client_email: 'a@proj-one.iam.gserviceaccount.com', private_key: `-----BEGIN PRIVATE KEY-----\nTOPSECRETKEY${extra}\n-----END PRIVATE KEY-----\n`, private_key_id: 'kid0000WXYZ' });
+  const sa = () => JSON.stringify({ type: 'service_account', project_id: 'proj-one', client_email: 'a@proj-one.iam.gserviceaccount.com', private_key: PEM, private_key_id: 'kid0000WXYZ' });
 
   it('accepts a long service account for vertex, but 500 chars max for openai', async () => {
-    const long = sa('x'.repeat(2000));
+    const long = sa();
     expect(long.length).toBeGreaterThan(500);
     const ok = await put({ provider: 'vertex', model: 'gemini-2.5-flash', apiKey: long, region: 'global' });
     expect(ok.status).toBe(200);
     const body = await ok.json();
     expect(body.providers.vertex).toMatchObject({ hasKey: true, keyLast4: 'WXYZ', region: 'global' });
-    expect(JSON.stringify(body)).not.toContain('TOPSECRETKEY');
+    expect(JSON.stringify(body)).not.toContain(PEM_FRAGMENT);
     expect((await put({ provider: 'openai', model: 'm', apiKey: 'k'.repeat(501) })).status).toBe(400);
     expect((await put({ provider: 'vertex', model: 'm', apiKey: 'k'.repeat(10001) })).status).toBe(400);
   });

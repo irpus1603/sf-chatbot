@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '@/server/config';
 import type { LlmSelection } from '@/lib/providers';
@@ -9,6 +9,8 @@ import { getSavedSelection, readSettingsView, resolveEffectiveSelection, updateP
 
 let dir: string;
 let tokenKey: Buffer;
+const PEM = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } }).privateKey;
+const PEM_FRAGMENT = PEM.split('\n')[1];
 const KEY = 'sk-test-ABCDEFGH-1234567890wxyz';
 const ENV: LlmSelection = { provider: 'openai', model: 'env-model', apiKey: 'env-dummy' };
 
@@ -159,14 +161,14 @@ describe('llm settings store', () => {
   });
 
   describe('vertex', () => {
-    const SA = JSON.stringify({ type: 'service_account', project_id: 'proj-1', client_email: 'a@proj-1.iam.gserviceaccount.com', private_key: '-----BEGIN PRIVATE KEY-----\nSECRETBODY\n-----END PRIVATE KEY-----\n', private_key_id: 'abcdef123456WXYZ' });
+    const SA = JSON.stringify({ type: 'service_account', project_id: 'proj-1', client_email: 'a@proj-1.iam.gserviceaccount.com', private_key: PEM, private_key_id: 'abcdef123456WXYZ' });
 
     it('seals the JSON, keeps private_key out of the file, keyLast4 is the last 4 of private_key_id', async () => {
       const c = mk();
       await updateProvider(c, 'u1', { provider: 'vertex', model: 'gemini-2.5-flash', apiKey: SA, region: 'asia-southeast2' });
       const raw = await fs.readFile(file(), 'utf8');
       expect(raw).not.toContain('private_key');
-      expect(raw).not.toContain('SECRETBODY');
+      expect(raw).not.toContain(PEM_FRAGMENT);
       const v = (await readSettingsView(c)).providers.vertex;
       expect(v).toMatchObject({ hasKey: true, keyLast4: 'WXYZ', region: 'asia-southeast2', model: 'gemini-2.5-flash' });
       expect(await getSavedSelection(c, 'vertex')).toMatchObject({ provider: 'vertex', apiKey: SA, region: 'asia-southeast2' });

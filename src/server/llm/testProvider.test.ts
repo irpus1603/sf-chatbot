@@ -26,6 +26,9 @@ describe('testProvider', () => {
     expect(r).toEqual({ ok: false, reason: 'auth' });
     expect(JSON.stringify(r)).not.toContain('sk-abcd');
   });
+  it('reads the status from a wrapped cause', async () => {
+    expect(await testProvider(sel, failing({ message: 'wrapped', cause: { status: 401 } }))).toEqual({ ok: false, reason: 'auth' });
+  });
   it('reads the status from an AppError detail too', async () => {
     expect(await testProvider(sel, failing(new AppError('LLM_ERROR', 'x', { status: 403 })))).toEqual({ ok: false, reason: 'auth' });
     expect(await testProvider(sel, failing(new AppError('LLM_ERROR', 'x', { status: 404 })))).toEqual({ ok: false, reason: 'model' });

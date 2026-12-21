@@ -102,7 +102,7 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
       </div>}
 
       {pngFailed && <p className="c-card__note" role="status">{t('pngFailed')}</p>}
-      {((answer.notes.includes('chart_fallback') && !reportChart) || chartFailed) && <p className="c-card__note">{t('chartUnavailable')}</p>}
+      {((answer.notes.includes('chart_fallback') && !answer.chart) || chartFailed) && <p className="c-card__note">{t('chartUnavailable')}</p>}
       {showChart && reportChart
         ? <ChartView chart={reportChart} currency={currency} onReady={onReady} onFail={onFail} />
         : hasReportData && <ResultTable table={answer.table} label={t('tableLabel')} />}
