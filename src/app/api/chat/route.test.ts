@@ -99,7 +99,7 @@ beforeEach(async () => {
   clearReportCache();
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-chat-'));
   Object.assign(process.env, {
-    SF_CLIENT_ID: 'client', SF_CALLBACK_URL: 'https://app.example/api/auth/callback', DATA_DIR: dir,
+    SF_CLIENT_ID: 'client', SF_CALLBACK_URL: 'https://app.example/api/auth/callback', DATA_DIR: dir, SF_TRANSPORT: 'cli',
     SESSION_SECRET: 's'.repeat(40), TOKEN_ENC_KEY: crypto.randomBytes(32).toString('base64'),
     LLM_PROVIDER: 'openai', LLM_MODEL: 'm', LLM_API_KEY: 'k', CHATBOT_FOLDERS: 'AI Chatbot',
   });

@@ -17,6 +17,7 @@ describe('loadConfig', () => {
     const c = load(base());
     expect(c.sfApiVersion).toBe('v62.0');
     expect(c.sfBin).toBe('sf');
+    expect(c.sfTransport).toBe('direct');
     expect(c.sfLoginUrl).toBe('https://b2b-io--cpqpro.sandbox.my.salesforce.com');
     expect(c.chatbotFolders).toEqual(['AI Chatbot – Leadership']);
     expect(c.dataDir).toBe('./.data');

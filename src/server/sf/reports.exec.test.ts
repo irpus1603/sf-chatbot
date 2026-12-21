@@ -27,7 +27,7 @@ let cfg: Config;
 beforeEach(async () => {
   clearReportCache();
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cb-rep-'));
-  cfg = { sfBin: 'sf', dataDir, sfHomeRoot: path.join(dataDir, 'sfhome'), sfApiVersion: 'v62.0', chatbotFolders: ['AI Chatbot'] } as unknown as Config;
+  cfg = { sfBin: 'sf', sfTransport: 'cli', dataDir, sfHomeRoot: path.join(dataDir, 'sfhome'), sfApiVersion: 'v62.0', chatbotFolders: ['AI Chatbot'] } as unknown as Config;
 });
 
 it('skips a report the user may not open (403 FORBIDDEN) and keeps the rest', async () => {

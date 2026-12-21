@@ -9,6 +9,8 @@ export type Config = {
   sfCallbackUrl: string;
   sfApiVersion: string;
   sfBin: string;
+  // How Salesforce is called: 'direct' REST with the user's token (default), or 'cli' via the sf CLI.
+  sfTransport?: 'direct' | 'cli';
   chatbotFolders: string[];
   dataDir: string;
   sessionSecret: string;
@@ -27,6 +29,7 @@ const schema = z.object({
   SF_CALLBACK_URL: z.string().min(1),
   SF_API_VERSION: z.string().min(1).default('v62.0'),
   SF_BIN: z.string().min(1).default('sf'),
+  SF_TRANSPORT: z.enum(['direct', 'cli']).default('direct'),
   CHATBOT_FOLDERS: z.string().default('AI Chatbot – Leadership'),
   DATA_DIR: z.string().min(1).default('./.data'),
   SESSION_SECRET: z.string().min(32),
@@ -80,6 +83,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { agent?:
     sfCallbackUrl: e.SF_CALLBACK_URL ?? '',
     sfApiVersion: e.SF_API_VERSION,
     sfBin: e.SF_BIN,
+    sfTransport: e.SF_TRANSPORT,
     chatbotFolders: folders,
     dataDir: e.DATA_DIR,
     sessionSecret: e.SESSION_SECRET ?? '',

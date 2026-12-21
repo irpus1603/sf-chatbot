@@ -7,6 +7,7 @@ import type { Config } from '@/server/config';
 import { refreshTokens } from '@/server/auth/oauth';
 import { saveTokens, type StoredTokens } from '@/server/auth/tokenStore';
 import { AppError, type UserCtx } from '@/server/types';
+import { sfDirect } from './direct';
 import { sfHomeDir } from './home';
 
 export type ExecFn = (
@@ -134,8 +135,10 @@ export async function runSf(
   args: string[],
   opts: { timeoutMs?: number; exec?: ExecFn; raw?: boolean } = {},
 ): Promise<unknown> {
-  const exec = opts.exec ?? defaultExec;
   const timeout = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // Direct REST gives the same results (checked side by side) without a CLI start-up per call.
+  if (!opts.exec && cfg.sfTransport !== 'cli') return sfDirect(cfg, ctx, args, { timeoutMs: timeout });
+  const exec = opts.exec ?? defaultExec;
   // raw: an `api request rest` call; the result is the HTTP response body.
   const rest = opts.raw === true;
   return enqueue(ctx.userId, async () => {
