@@ -40,8 +40,14 @@ describe('askSalesforce', () => {
     expect(init.method).toBe('POST');
     expect(init.headers.Authorization).toBe(`Bearer ${cfg.agentSecret}`);
     expect(JSON.parse(init.body)).toEqual({
-      userId: tokens.userId, instanceUrl: tokens.instanceUrl, accessToken: 'old-token', locale: 'id', question: 'status of order 00012345?',
+      userId: tokens.userId, instanceUrl: tokens.instanceUrl, accessToken: 'old-token', locale: 'id', question: 'status of order 00012345?', technical: false,
     });
+  });
+
+  it('sends technical: true when asked', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, okBody));
+    await askSalesforce(cfg, tokens, 'q', 'en', undefined, true);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).technical).toBe(true);
   });
 
   it('passes ok:false results through, including NOT_FOUND answer text', async () => {

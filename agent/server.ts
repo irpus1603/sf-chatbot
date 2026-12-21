@@ -96,6 +96,8 @@ export function createAgentServer(cfg: Config & { agentPort: number }, deps: Age
     const raw = await readJson(req);
     if (!isObj(raw)) throw new HttpError(400, { code: 'INVALID_INPUT' });
     const { instanceUrl, accessToken, locale, question } = raw;
+    if (raw.technical !== undefined && typeof raw.technical !== 'boolean') throw new HttpError(400, { code: 'INVALID_INPUT' });
+    const technical = raw.technical === true;
     if (
       typeof instanceUrl !== 'string' || typeof accessToken !== 'string' || !accessToken ||
       typeof question !== 'string' || !question.trim() || question.length > MAX_QUESTION ||
@@ -130,7 +132,7 @@ export function createAgentServer(cfg: Config & { agentPort: number }, deps: Age
       const tools = createSfTools(cfg, ctx, { cacheKey: sha256hex(accessToken), extra: new Set(settings.blockedFields) });
       let result: AgentResult;
       try {
-        result = await ask(cfg, ctx, { question, locale }, { tools, settings, onLlmMs: (ms) => llmMs.push(ms) });
+        result = await ask(cfg, ctx, { question, locale, technical }, { tools, settings, onLlmMs: (ms) => llmMs.push(ms) });
       } finally {
         sfCalls = tools.calls();
         sfMs = tools.sfMs();

@@ -81,6 +81,18 @@ describe('agent server', () => {
     expect(await r.json()).toEqual({ ok: false, code: 'SESSION_EXPIRED' });
   });
 
+  it('passes technical to ask: true as true, missing as false, a non-boolean is 400', async () => {
+    const ask = vi.fn(async (..._a: unknown[]) => okResult);
+    await start({ ask, whoami: async () => UID });
+    expect((await post({ ...goodBody(), technical: true })).status).toBe(200);
+    expect((await post(goodBody())).status).toBe(200);
+    expect(ask.mock.calls[0][2]).toMatchObject({ technical: true });
+    expect(ask.mock.calls[1][2]).toMatchObject({ technical: false });
+    const r = await post({ ...goodBody(), technical: 'yes' });
+    expect([r.status, await r.json()]).toEqual([400, { code: 'INVALID_INPUT' }]);
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
   it('answers whoami failures with 200 and does not cache them', async () => {
     const ask = vi.fn(async () => okResult);
     const whoami = vi.fn<(u: string, t: string) => Promise<string>>()

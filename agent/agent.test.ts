@@ -159,6 +159,17 @@ describe('askAgent', () => {
     expect(r.ok).toBe(true);
   });
 
+  it('technical: true allows a 7th and 8th Salesforce call, then refuses the 9th and 10th', async () => {
+    const tools = fakeTools();
+    const two: LlmTurn = { text: null, toolCalls: [query().toolCalls[0], query().toolCalls[0]] };
+    const { llm, seen } = fakeLlm([query(), query(), query(), query(), two, two, two, answer('Done.', ['t1'])]);
+    const r = await askAgent(cfg, ctx, { question: 'q', locale: 'en', technical: true }, { llm, tools: tools as unknown as Tools, settings });
+    expect(tools.query).toHaveBeenCalledTimes(8);
+    const refused = toolMsgs(seen[7].messages).slice(-2).map((m) => JSON.parse(m.content));
+    expect(refused.every((m) => m.ok === false && /limit/i.test(m.error))).toBe(true);
+    expect(r.ok).toBe(true);
+  });
+
   it('turn 8 offers only answer; no answer after 8 turns is LLM_ERROR', async () => {
     const tools = fakeTools();
     const { llm, seen } = fakeLlm([call('find_objects', { text: 'order' })]);

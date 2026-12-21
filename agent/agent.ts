@@ -13,7 +13,7 @@ import { buildAgentPrompt } from './prompt';
 import { readAgentSettings, type AgentSettings } from './settings';
 import { createSfTools, type Table } from './sfTools';
 
-export type AskInput = { question: string; locale: 'en' | 'id' };
+export type AskInput = { question: string; locale: 'en' | 'id'; technical?: boolean };
 type FailCode = 'SESSION_EXPIRED' | 'NO_ACCESS' | 'NOT_FOUND' | 'TIMEOUT' | 'LLM_ERROR' | 'SF_UNAVAILABLE' | 'INVALID_INPUT' | 'LLM_NOT_CONFIGURED';
 export type AgentResult =
   | { ok: true; answer: string; tables: Table[]; sources: { object: string; fields: string[] }[] }
@@ -24,6 +24,7 @@ type Deps = { llm?: LlmProvider; tools?: Tools; settings?: AgentSettings; now?: 
 
 export const MAX_TURNS = 8;
 export const MAX_SF_CALLS = 6;
+export const MAX_SF_CALLS_TECH = 8;
 export const DEADLINE_MS = 45_000;
 const MAX_QUESTION = 1000;
 const MAX_TEXT = 1500;
@@ -127,6 +128,7 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
   const now = deps.now ?? Date.now;
   const deadlineAt = now() + DEADLINE_MS;
   const fail = (code: FailCode): AgentResult => ({ ok: false, code });
+  const maxCalls = input?.technical ? MAX_SF_CALLS_TECH : MAX_SF_CALLS;
 
   const question = typeof input?.question === 'string' ? input.question : '';
   if (!question.trim() || question.length > MAX_QUESTION || (input.locale !== 'en' && input.locale !== 'id')) return fail('INVALID_INPUT');
@@ -220,7 +222,7 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
     const name = c.name as SfToolName;
     const parsed = Schemas[name].safeParse(parseToolInput(c.input));
     if (!parsed.success) return toolErr('INVALID_TOOL_INPUT', issues(parsed.error));
-    if (tools.calls() >= MAX_SF_CALLS) return toolErr('LIMIT_REACHED', LIMIT);
+    if (tools.calls() >= maxCalls) return toolErr('LIMIT_REACHED', LIMIT);
     try {
       return await exec(name, parsed.data);
     } catch (e) {

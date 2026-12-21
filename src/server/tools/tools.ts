@@ -7,6 +7,7 @@ import { listReports, resolveAllowedReport } from '@/server/sf/reports';
 import { runReport } from '@/server/sf/runReport';
 import { lookupRecords } from '@/server/sf/records';
 import { readCatalog, type Catalog } from '@/server/catalog/store';
+import { canUseSetupTools } from '@/server/auth/admin';
 import { askSalesforce } from '@/server/agentClient';
 
 export type ToolDef = { name: string; description: string; inputSchema: Record<string, unknown> };
@@ -419,7 +420,8 @@ export async function dispatchTool(
         if (!cfg.agentUrl || !cfg.agentSecret) return invalid('Unknown tool: ask_salesforce');
         const tokens = await getTokens(cfg, ctx.userId);
         if (!tokens) throw new AppError('SESSION_EXPIRED', 'No stored tokens');
-        const data = await askSalesforce(cfg, tokens, p.value.question, opts.locale ?? 'en', opts.timeoutMs);
+        const technical = await canUseSetupTools(cfg, tokens);
+        const data = await askSalesforce(cfg, tokens, p.value.question, opts.locale ?? 'en', opts.timeoutMs, technical);
         return { ok: true, data };
       }
       case 'list_skills': {

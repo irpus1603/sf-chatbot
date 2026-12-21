@@ -40,7 +40,7 @@ const UNAVAILABLE: AgentResult = { ok: false, code: 'SF_UNAVAILABLE' };
  * timeoutMs (default and cap AGENT_TIMEOUT_MS) is the budget for the whole call, retry included.
  */
 export async function askSalesforce(
-  cfg: Config, tokens: StoredTokens, question: string, locale: 'en' | 'id', timeoutMs?: number,
+  cfg: Config, tokens: StoredTokens, question: string, locale: 'en' | 'id', timeoutMs?: number, technical = false,
 ): Promise<AgentResult> {
   const { agentUrl, agentSecret } = cfg;
   if (!agentUrl || !agentSecret) return UNAVAILABLE;
@@ -52,7 +52,7 @@ export async function askSalesforce(
     const left = endAt - Date.now();
     if (left <= 0) return UNAVAILABLE;
     const result = await post(url, agentSecret, left, {
-      userId: c.userId, instanceUrl: c.instanceUrl, accessToken: c.accessToken, locale, question,
+      userId: c.userId, instanceUrl: c.instanceUrl, accessToken: c.accessToken, locale, question, technical,
     });
     if (!result.ok && result.code === 'SESSION_EXPIRED') throw new AppError('SESSION_EXPIRED', 'Agent reported an expired session');
     return result;
