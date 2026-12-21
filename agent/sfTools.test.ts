@@ -338,6 +338,17 @@ describe('sfTools', () => {
     expect(last.tools.calls()).toBe(0);
   });
 
+  it('a setup tool counts once even from the describe cache; refused input is not counted', async () => {
+    const a = make('setup-once');
+    await a.tools.describe('Order');
+    expect(a.tools.calls()).toBe(1);
+    await a.tools.objectMap('Order');
+    expect(a.tools.calls()).toBe(2);
+    await expect(a.tools.objectMap('Contact')).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    expect(a.tools.calls()).toBe(2);
+    expect(a.tools.sfMs()).toHaveLength(1);
+  });
+
   it('global sobject cache is capped and evicts the oldest entry', async () => {
     const first = make('gcap-first');
     await first.tools.findObjects('');

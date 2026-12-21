@@ -10,6 +10,12 @@ export type FieldMeta = {
   sortable: boolean;
   polymorphic: boolean;
   nameField: boolean;
+  // Only on describe(object, { technical: true }) for technical users.
+  required?: boolean;
+  formula?: string | null;
+  unique?: boolean;
+  externalId?: boolean;
+  defaultValue?: string | null;
 };
 
 /** The only User fields the agent may read (an employee naming a sales PIC). */

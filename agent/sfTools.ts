@@ -5,6 +5,7 @@ import { AppError, type UserCtx } from '@/server/types';
 import { API_NAME } from '../src/server/sf/records';
 import { isBlockedField, isBlockedObject, scrubText, type FieldMeta } from './policy';
 import { buildAgentQuery, type Describe, type QueryInput } from './query';
+import { createSetupTools, safeFormula, type ChildRel, type FieldTech, type FullDescribe } from './setupTools';
 
 export type Cell = string | number | boolean | null;
 export type Table = {
@@ -13,6 +14,8 @@ export type Table = {
   columns: { field: string; label: string; type: string }[];
   rows: Cell[][];
   truncated: boolean;
+  note?: string;
+  kind?: 'object_map';
 };
 
 const TTL_MS = 10 * 60 * 1000;
@@ -26,7 +29,7 @@ const HISTORY_LIMIT = 20;
 export const DESCRIBE_CACHE_MAX = 2000;
 export const GLOBAL_CACHE_MAX = 200;
 
-const cache = new Map<string, { at: number; value: Describe & { searchable: boolean } }>();
+const cache = new Map<string, { at: number; value: FullDescribe }>();
 const globalCache = new Map<string, { at: number; value: { name?: unknown; label?: unknown; queryable?: unknown }[] }>();
 
 // Insert with expiry sweep and a size cap (Map order is insertion order: the first key is the oldest).
@@ -52,7 +55,11 @@ const byPath = (r: unknown, path: string): unknown =>
 type RawField = {
   name?: unknown; label?: unknown; type?: unknown; referenceTo?: unknown; relationshipName?: unknown;
   filterable?: unknown; sortable?: unknown; polymorphicForeignKey?: unknown; nameField?: unknown;
+  nillable?: unknown; createable?: unknown; calculatedFormula?: unknown; unique?: unknown; externalId?: unknown;
+  defaultValue?: unknown; defaultValueFormula?: unknown; cascadeDelete?: unknown; relationshipOrder?: unknown;
 };
+type RawChild = { childSObject?: unknown; field?: unknown; relationshipName?: unknown; cascadeDelete?: unknown; deprecatedAndHidden?: unknown };
+const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
 export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: string; extra: Set<string>; run?: typeof runSf }) {
   const run = opts.run ?? runSf;
@@ -64,9 +71,12 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
     try { return await p(); } finally { sfMs.push(Date.now() - t0); }
   };
   const base = `/services/data/${cfg.sfApiVersion}`;
+  // Timed, not counted: setup tools count once per call (see `once`), however many requests they make.
+  const quiet = (args: string[]): Promise<unknown> => timed(() => run(cfg, ctx, args, args[0] === 'api' ? { raw: true } : undefined));
+  const quietRest = (path: string) => quiet(['api', 'request', 'rest', path]);
   const rest = async (path: string): Promise<unknown> => {
     count++;
-    return timed(() => run(cfg, ctx, ['api', 'request', 'rest', path], { raw: true }));
+    return quietRest(path);
   };
   const soql = async (q: string): Promise<{ records?: Record<string, unknown>[] } | null> => {
     count++;
@@ -74,13 +84,18 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
   };
 
   // Internal describe: keeps ALL fields so buildAgentQuery applies the block rules itself.
-  async function describeAll(object: string): Promise<Describe & { searchable: boolean }> {
+  // Also captures the technical extras (tech, childRelationships) beside the fields, so `fields` stays as before.
+  const describeAll = (object: string) => loadDescribe(object, rest);
+  async function loadDescribe(object: string, get: (path: string) => Promise<unknown>): Promise<FullDescribe> {
     if (!API_NAME.test(object)) throw bad('Invalid object');
     const key = `${opts.cacheKey}\n${object}`;
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
-    const body = (await rest(`${base}/sobjects/${object}/describe`)) as { name?: unknown; label?: unknown; queryable?: unknown; searchable?: unknown; fields?: RawField[] } | null;
+    const body = (await get(`${base}/sobjects/${object}/describe`)) as {
+      name?: unknown; label?: unknown; queryable?: unknown; searchable?: unknown; fields?: RawField[]; childRelationships?: RawChild[];
+    } | null;
     const fields = new Map<string, FieldMeta>();
+    const tech = new Map<string, FieldTech>();
     for (const f of body?.fields ?? []) {
       if (typeof f.name !== 'string') continue;
       const referenceTo = Array.isArray(f.referenceTo) ? f.referenceTo.filter((x): x is string => typeof x === 'string') : [];
@@ -95,13 +110,35 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
         polymorphic: referenceTo.length > 1 || f.polymorphicForeignKey === true,
         nameField: f.nameField === true,
       });
+      tech.set(f.name, {
+        nillable: f.nillable !== false,
+        createable: f.createable === true,
+        calculatedFormula: strOrNull(f.calculatedFormula),
+        unique: f.unique === true,
+        externalId: f.externalId === true,
+        defaultValue: f.defaultValue ?? null,
+        defaultValueFormula: strOrNull(f.defaultValueFormula),
+        cascadeDelete: f.cascadeDelete === true,
+        relationshipOrder: typeof f.relationshipOrder === 'number' ? f.relationshipOrder : null,
+      });
     }
-    const value: Describe & { searchable: boolean } = {
+    const childRelationships: ChildRel[] = (Array.isArray(body?.childRelationships) ? body.childRelationships : [])
+      .filter((c) => typeof c.childSObject === 'string' && typeof c.field === 'string')
+      .map((c) => ({
+        childSObject: c.childSObject as string,
+        field: c.field as string,
+        relationshipName: strOrNull(c.relationshipName),
+        cascadeDelete: c.cascadeDelete === true,
+        deprecatedAndHidden: c.deprecatedAndHidden === true,
+      }));
+    const value: FullDescribe = {
       name: typeof body?.name === 'string' ? body.name : object,
       label: typeof body?.label === 'string' ? body.label : object,
       queryable: body?.queryable === true,
       searchable: body?.searchable !== false,
       fields,
+      tech,
+      childRelationships,
     };
     put(cache, key, value, DESCRIBE_CACHE_MAX);
     return value;
@@ -130,11 +167,47 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
     return out;
   }
 
-  async function describe(object: string): Promise<{ name: string; label: string; fields: FieldMeta[] }> {
+  async function describe(object: string, o?: { technical?: boolean }): Promise<{ name: string; label: string; fields: FieldMeta[] }> {
     if (typeof object !== 'string' || !API_NAME.test(object) || isBlockedObject(object)) throw bad('Object is not available for lookup');
     const d = await describeAll(object);
-    return { name: d.name, label: d.label, fields: [...d.fields.values()].filter((f) => !isBlockedField(d.name, f, opts.extra)) };
+    const fields = [...d.fields.values()].filter((f) => !isBlockedField(d.name, f, opts.extra));
+    if (!o?.technical) return { name: d.name, label: d.label, fields };
+    return { name: d.name, label: d.label, fields: fields.map((f) => withTech(d, f)) };
   }
+  const withTech = (d: FullDescribe, f: FieldMeta): FieldMeta => {
+    const t = d.tech.get(f.name);
+    const dv = t?.defaultValueFormula ? safeFormula(t.defaultValueFormula, d, opts.extra) : t?.defaultValue == null ? null : scrubText(String(t.defaultValue));
+    return {
+      ...f,
+      required: t?.nillable === false && t.createable && f.type !== 'boolean',
+      formula: safeFormula(t?.calculatedFormula, d, opts.extra),
+      unique: t?.unique === true,
+      externalId: t?.externalId === true,
+      defaultValue: dv,
+    };
+  };
+
+  // Setup tools: each public call counts as ONE Salesforce call however many requests it makes (every
+  // request is still timed). Input refused before any request is not counted, as for the other tools.
+  type Setup = ReturnType<typeof createSetupTools>;
+  const once = <K extends keyof Setup>(k: K) => (async (...a: unknown[]) => {
+    let counted = false;
+    const mark = () => { if (!counted) { counted = true; count++; } };
+    const tools = createSetupTools({
+      describeAll: (o) => loadDescribe(o, (p) => (mark(), quietRest(p))),
+      request: (args) => (mark(), quiet(args)),
+      extra: opts.extra,
+      base,
+    });
+    try {
+      const r = await (tools[k] as (...x: unknown[]) => Promise<unknown>)(...a);
+      mark(); // a result served wholly from the describe cache still counts once
+      return r;
+    } catch (e) {
+      if (!(e instanceof AppError && e.code === 'INVALID_TOOL_INPUT')) mark();
+      throw e;
+    }
+  }) as Setup[K];
 
   async function query(input: QueryInput): Promise<Table> {
     const q = await buildAgentQuery(input, describeAll, opts.extra);
@@ -162,7 +235,7 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
     for (const n of names) {
       if (typeof n !== 'string' || !API_NAME.test(n)) throw bad('Invalid object');
       if (isBlockedObject(n)) continue;
-      let d: Describe & { searchable: boolean };
+      let d: FullDescribe;
       try {
         d = await describeAll(n);
       } catch (e) {
@@ -246,5 +319,9 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
     };
   }
 
-  return { findObjects, describe, query, search, history, calls: () => count, sfMs: () => [...sfMs] };
+  return {
+    findObjects, describe, query, search, history,
+    objectMap: once('objectMap'), automation: once('automation'), automationDetail: once('automationDetail'),
+    calls: () => count, sfMs: () => [...sfMs],
+  };
 }
