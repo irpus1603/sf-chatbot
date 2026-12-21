@@ -102,6 +102,22 @@ describe('isBlockedObject', () => {
   it('allows business objects', () => {
     for (const o of ['Order', 'Account', 'User', 'Quote']) expect(isBlockedObject(o)).toBe(false);
   });
+  it('blocks every history object (reachable only through the history tool)', () => {
+    for (const o of ['AccountHistory', 'OrderHistory', 'OpportunityFieldHistory', 'Foo__History', 'FieldHistoryArchive', 'FeedTrackedChange', 'orderhistory']) {
+      expect(isBlockedObject(o)).toBe(true);
+    }
+  });
+});
+
+describe('fixed blocks', () => {
+  it('blocks anyType fields (history OldValue/NewValue)', () => {
+    expect(isBlockedField('Order', f('Value__c', 'Value', 'anyType'), none)).toBe(true);
+  });
+  it.each([
+    ['Quote', 'BillingName'], ['Quote', 'ShippingName'], ['Quote', 'QuoteToName'], ['Case', 'SuppliedName'], ['EmailMessage', 'FromName'],
+  ])('blocks person-name field %s.%s with no admin setting', (obj, name) => {
+    expect(isBlockedField(obj, f(name, name), none)).toBe(true);
+  });
 });
 
 describe('scrubText', () => {

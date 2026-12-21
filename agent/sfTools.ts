@@ -23,12 +23,29 @@ const RECORD_ID = /^[a-zA-Z0-9]{15,18}$/;
 const SOSL_RESERVED = /[?&|!{}[\]()^~*:\\"'+-]/g;
 const HISTORY_LIMIT = 20;
 
+export const DESCRIBE_CACHE_MAX = 2000;
+export const GLOBAL_CACHE_MAX = 200;
+
 const cache = new Map<string, { at: number; value: Describe & { searchable: boolean } }>();
 const globalCache = new Map<string, { at: number; value: { name?: unknown; label?: unknown; queryable?: unknown }[] }>();
+
+// Insert with expiry sweep and a size cap (Map order is insertion order: the first key is the oldest).
+function put<V>(m: Map<string, { at: number; value: V }>, key: string, value: V, max: number): void {
+  const now = Date.now();
+  for (const [k, e] of m) if (now - e.at >= TTL_MS) m.delete(k);
+  m.delete(key);
+  while (m.size >= max) m.delete(m.keys().next().value as string);
+  m.set(key, { at: now, value });
+}
 const bad = (msg: string) => new AppError('INVALID_TOOL_INPUT', msg);
 
 const cell = (v: unknown): Cell =>
   v === null || v === undefined ? null : typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? v : JSON.stringify(v);
+// String cells are scrubbed (emails, phone-like runs); Id and reference columns are kept as they are.
+const safeCell = (v: unknown, type: string): Cell => {
+  const c = cell(v);
+  return typeof c === 'string' && type !== 'id' && type !== 'reference' ? scrubText(c) : c;
+};
 const byPath = (r: unknown, path: string): unknown =>
   path.split('.').reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), r);
 
@@ -80,7 +97,7 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
       searchable: body?.searchable !== false,
       fields,
     };
-    cache.set(key, { at: Date.now(), value });
+    put(cache, key, value, DESCRIBE_CACHE_MAX);
     return value;
   }
 
@@ -90,7 +107,7 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
     if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
     const body = (await rest(`${base}/sobjects`)) as { sobjects?: Sobject[] } | null;
     const value = body?.sobjects ?? [];
-    globalCache.set(opts.cacheKey, { at: Date.now(), value });
+    put(globalCache, opts.cacheKey, value, GLOBAL_CACHE_MAX);
     return value;
   };
 
@@ -122,13 +139,14 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
       title: d.label,
       object: d.name,
       columns: q.columns,
-      rows: recs.map((r) => q.columns.map((c) => cell(byPath(r, c.field)))),
+      rows: recs.map((r) => q.columns.map((c) => safeCell(byPath(r, c.field), c.type))),
       truncated: recs.length >= q.limit,
     };
   }
 
   async function search(text: string, objects?: string[]): Promise<Table[]> {
-    const raw = String(text ?? '').trim();
+    // Newline, CR and tab would reach SOSL unescaped: collapse all whitespace to single spaces.
+    const raw = String(text ?? '').replace(/\s+/g, ' ').trim();
     if (raw.length < 2 || raw.length > 100) throw bad('Search text must be 2 to 100 characters');
     if (scrubText(raw) !== raw) throw bad('Searching by email or phone is not allowed');
     const names = objects && objects.length ? objects : DEFAULT_SEARCH_OBJECTS;
@@ -167,7 +185,7 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
           { field: 'Id', label: 'Id', type: 'id' },
           { field: t.nameField, label: nameMeta.label, type: nameMeta.type },
         ],
-        rows: mine.map((r) => [cell(r.Id), cell(r[t.nameField])]),
+        rows: mine.map((r) => [cell(r.Id), safeCell(r[t.nameField], nameMeta.type)]),
         truncated: mine.length >= 10,
       });
     }
@@ -197,7 +215,10 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
       if (typeof field !== 'string') return false;
       if (field === 'created') return true;
       const m = lower.get(field.toLowerCase());
-      return !!m && !isBlockedField(parent.name, m, opts.extra);
+      if (!m || isBlockedField(parent.name, m, opts.extra)) return false;
+      // A lookup row shows the referenced record's name: drop it when any target is a blocked object
+      // (e.g. BillToContactId -> Contact). User/Group (Owner) and other allowed objects are kept.
+      return !m.referenceTo.some((r) => isBlockedObject(r));
     };
     const val = (v: unknown): Cell => {
       const c = cell(v);

@@ -31,15 +31,27 @@ const BLOCKED_OBJECTS = new Set(
 // Related system objects of a blocked object (ContactHistory, LeadShare, ...).
 const BLOCKED_SUFFIX = /(history|share|feed|changeevent)$/;
 
+// History objects of any parent (AccountHistory, OpportunityFieldHistory, Foo__History, ...): reachable
+// only through the history tool, which applies the parent's field rules and scrubs values.
+const HISTORY_OBJECT = /history$/;
+const HISTORY_OTHER = new Set(['fieldhistoryarchive', 'feedtrackedchange']);
+
 export function isBlockedObject(object: string): boolean {
-  const o = object.toLowerCase().replace(/__(c|x)$/, '');
+  const lower = object.toLowerCase();
+  if (HISTORY_OBJECT.test(lower) || HISTORY_OTHER.has(lower)) return true;
+  const o = lower.replace(/__(c|x)$/, '');
   if (o.startsWith('person')) return true;
   if (BLOCKED_OBJECTS.has(o)) return true;
   const m = BLOCKED_SUFFIX.exec(o);
   return !!m && BLOCKED_OBJECTS.has(o.slice(0, m.index));
 }
 
-const BLOCKED_TYPES = new Set(['email', 'phone', 'encryptedstring', 'textarea', 'address', 'location']);
+const BLOCKED_TYPES = new Set(['email', 'phone', 'encryptedstring', 'textarea', 'address', 'location', 'anytype']);
+
+// Person-name fields on business objects. Fixed: admins cannot unblock them (Ruling Q).
+const FIXED_BLOCKED_FIELDS = new Set(
+  ['Quote.BillingName', 'Quote.ShippingName', 'Quote.QuoteToName', 'Case.SuppliedName', 'EmailMessage.FromName'].map((k) => k.toLowerCase()),
+);
 
 // Matched against normalised "name label": lower case, words split on _ and camelCase.
 const BLOCKED_NAME = new RegExp(
@@ -92,6 +104,7 @@ export function isBlockedField(object: string, f: FieldMeta, extra: Set<string>)
   const key = `${object}.${f.name}`;
   if (extra.has(key)) return true;
   const lk = key.toLowerCase();
+  if (FIXED_BLOCKED_FIELDS.has(lk)) return true;
   for (const e of extra) if (e.toLowerCase() === lk) return true;
   if (BLOCKED_TYPES.has(f.type.toLowerCase())) return true;
   if (/^person/i.test(f.name)) return true;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Config } from '@/server/config';
 import type { UserCtx } from '@/server/types';
 import { AppError } from '@/server/types';
-import { createSfTools } from './sfTools';
+import { createSfTools, DESCRIBE_CACHE_MAX, GLOBAL_CACHE_MAX } from './sfTools';
 
 const cfg = { sfApiVersion: 'v62.0' } as Config;
 const ctx = { userId: 'u1' } as UserCtx;
@@ -77,7 +77,7 @@ describe('sfTools', () => {
   it('findObjects hides blocked and non-queryable objects', async () => {
     const { tools } = make();
     const r = await tools.findObjects('o');
-    expect(r.map((x) => x.name)).toEqual(['Order', 'OrderHistory']);
+    expect(r.map((x) => x.name)).toEqual(['Order']);
   });
 
   it('describe removes blocked fields', async () => {
@@ -202,7 +202,7 @@ describe('sfTools', () => {
   it('findObjects matches on name', async () => {
     const { tools } = make();
     expect((await tools.findObjects('hidden')).length).toBe(0);
-    expect((await tools.findObjects('ORDERH')).map((x) => x.name)).toEqual(['OrderHistory']);
+    expect((await tools.findObjects('ORDER')).map((x) => x.name)).toEqual(['Order']);
   });
 
   it('history uses FieldHistory for standard objects', async () => {
@@ -247,5 +247,99 @@ describe('sfTools', () => {
     await tools.history('Order', '801000000000001AAA');
     await tools.history('Order', '801000000000001AAA');
     expect(log.filter((a) => a[3]?.endsWith('/sobjects')).length).toBe(1);
+  });
+
+  it.each(['AccountHistory', 'OrderHistory', 'Foo__History', 'OpportunityFieldHistory', 'FieldHistoryArchive', 'FeedTrackedChange'])(
+    'query refuses history object %s before any call',
+    async (object) => {
+      const { tools } = make();
+      await expect(tools.query({ object, fields: ['Field', 'OldValue'] })).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+      await expect(tools.describe(object)).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+      expect(tools.calls()).toBe(0);
+    },
+  );
+
+  it('findObjects never lists history objects', async () => {
+    const { tools } = make(undefined, { sobjects: ['Order', 'OrderHistory', 'AccountHistory', 'Foo__History', 'OpportunityFieldHistory', 'FeedTrackedChange'] });
+    expect((await tools.findObjects('')).map((x) => x.name)).toEqual(['Order']);
+  });
+
+  it('history still reads the history object for an allowed parent', async () => {
+    const { tools, log } = make();
+    const t = await tools.history('Order', '801000000000001AAA');
+    expect(log.some((a) => a[3]?.includes('FROM OrderHistory'))).toBe(true);
+    expect(t.rows.length).toBe(1);
+  });
+
+  it('history drops rows for lookups into blocked objects and keeps Owner', async () => {
+    const base = (DESCRIBES.Order as { fields: unknown[] }).fields;
+    const { tools } = make(undefined, {
+      describes: {
+        Order: {
+          ...(DESCRIBES.Order as object),
+          fields: [
+            ...base,
+            f('BillToContactId', { type: 'reference', referenceTo: ['Contact'], relationshipName: 'BillToContact' }),
+            f('WhoId', { type: 'reference', referenceTo: ['Contact', 'Lead'], relationshipName: 'Who' }),
+            f('OwnerId', { type: 'reference', referenceTo: ['Group', 'User'], relationshipName: 'Owner' }),
+          ],
+        },
+      },
+      histRecords: [
+        { Field: 'BillToContact', OldValue: 'Person A', NewValue: 'Person B', CreatedDate: '2026-01-01T00:00:00Z', CreatedBy: { Name: 'X' } },
+        { Field: 'BillToContactId', OldValue: '003000000000001', NewValue: '003000000000002', CreatedDate: '2026-01-01T00:00:00Z', CreatedBy: { Name: 'X' } },
+        { Field: 'Who', OldValue: 'Person C', NewValue: 'Person D', CreatedDate: '2026-01-01T00:00:00Z', CreatedBy: { Name: 'X' } },
+        { Field: 'Owner', OldValue: 'Sales A', NewValue: 'Sales B', CreatedDate: '2026-01-01T00:00:00Z', CreatedBy: { Name: 'X' } },
+        { Field: 'Account', OldValue: 'PT Satu', NewValue: 'PT Dua', CreatedDate: '2026-01-01T00:00:00Z', CreatedBy: { Name: 'X' } },
+      ],
+    });
+    const t = await tools.history('Order', '801000000000001AAA');
+    expect(t.rows.map((r) => r[0])).toEqual(['Owner', 'Account']);
+  });
+
+  it('query and search scrub string cells but keep ids', async () => {
+    const t = fake();
+    const run = (async (c: unknown, x: unknown, args: string[]) => {
+      if (args[0] === 'data') return { records: [{ Id: '801000000000001AAA', Status: 'call 081234567890 or a.b@example.com' }] };
+      if (args[3]?.includes('/search?q=')) return { searchRecords: [{ attributes: { type: 'Order' }, Id: '801000000000001AAA', OrderNumber: 'ref +62 812 3456 7890' }] };
+      return (t.run as never as (...a: unknown[]) => unknown)(c, x, args);
+    }) as never;
+    const tools = createSfTools(cfg, ctx, { cacheKey: `k${n++}`, extra: new Set(), run });
+    const q = await tools.query({ object: 'Order', fields: ['Id', 'Status'] });
+    expect(q.rows).toEqual([['801000000000001AAA', 'call [hidden] or [hidden]']]);
+    const s = await tools.search('abc', ['Order']);
+    expect(s[0].rows).toEqual([['801000000000001AAA', 'ref [hidden]']]);
+  });
+
+  it('search turns newline, CR and tab into single spaces before escaping', async () => {
+    const { tools, log } = make();
+    await tools.search('PT\nMaju\r\n\tJaya', ['Order']);
+    const q = decodeURIComponent(log.find((a) => a[3].includes('/search?q='))![3].split('q=')[1]);
+    expect(q).toContain('FIND {PT Maju Jaya}');
+    expect(q).not.toMatch(/[\n\r\t]/);
+  });
+
+  it('describe cache is capped and evicts the oldest entry', async () => {
+    const first = make('cap-first');
+    await first.tools.describe('Order');
+    for (let i = 0; i < DESCRIBE_CACHE_MAX; i++) await make(`cap-${i}`).tools.describe('Order');
+    const again = make('cap-first');
+    await again.tools.describe('Order');
+    expect(again.tools.calls()).toBe(1);
+    const last = make(`cap-${DESCRIBE_CACHE_MAX - 1}`);
+    await last.tools.describe('Order');
+    expect(last.tools.calls()).toBe(0);
+  });
+
+  it('global sobject cache is capped and evicts the oldest entry', async () => {
+    const first = make('gcap-first');
+    await first.tools.findObjects('');
+    for (let i = 0; i < GLOBAL_CACHE_MAX; i++) await make(`gcap-${i}`).tools.findObjects('');
+    const again = make('gcap-first');
+    await again.tools.findObjects('');
+    expect(again.tools.calls()).toBe(1);
+    const last = make(`gcap-${GLOBAL_CACHE_MAX - 1}`);
+    await last.tools.findObjects('');
+    expect(last.tools.calls()).toBe(0);
   });
 });
