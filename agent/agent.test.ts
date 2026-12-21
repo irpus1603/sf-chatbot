@@ -41,6 +41,9 @@ function fakeTools(o: Partial<Record<'findObjects' | 'describe' | 'query' | 'sea
     query: wrap(o.query ?? (() => orderQuery())),
     search: wrap(o.search ?? (() => [orderSearch([['801000000000001', '12345678']])])),
     history: wrap(o.history ?? (() => ({ ...orderSearch([]), object: 'OrderHistory' }))),
+    objectMap: wrap((o as any).objectMap ?? (() => ({ ...orderSearch([]), kind: 'object_map' }))),
+    automation: wrap((o as any).automation ?? (() => [{ ...orderSearch([]), title: 'Flows' }, { ...orderSearch([]), title: 'Triggers' }])),
+    automationDetail: wrap((o as any).automationDetail ?? (() => ({ ...orderSearch([]), title: 'Flow' }))),
     calls: () => n,
     sfMs: () => [],
   };
@@ -351,5 +354,64 @@ describe('buildAgentPrompt', () => {
     expect(p).toMatch(/untrusted_data/);
     expect(p).toMatch(/Indonesian/);
     for (const s of [/personal data/i, /totals or counts/i, /currency, percent or number/i, /act(s)? as the user|on behalf of the user/i]) expect(p).toMatch(s);
+  });
+
+  describe('technical users', () => {
+    const askT = (llm: LlmProvider, tools: Tools, technical = true) =>
+      askAgent(cfg, ctx, { question: 'Why does order 12345678 fail?', locale: 'en', technical }, { llm, tools, settings });
+
+    it('non-technical: tool list is unchanged and a setup tool is refused without a Salesforce call', async () => {
+      const tools = fakeTools();
+      const { llm, seen } = fakeLlm([call('automation', { object: 'Order' }), call('object_map', { object: 'Order' }), answer('done')]);
+      await ask(llm, tools as unknown as Tools);
+      expect(seen[0].tools.sort()).toEqual(['answer', 'describe_object', 'find_objects', 'history', 'query', 'search']);
+      const msgs = toolMsgs(seen[2].messages);
+      expect(JSON.parse(msgs[0].content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT', error: 'Unknown tool' });
+      expect(JSON.parse(msgs[1].content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT', error: 'Unknown tool' });
+      expect(tools.automation).not.toHaveBeenCalled();
+      expect(tools.objectMap).not.toHaveBeenCalled();
+      expect(tools.calls()).toBe(0);
+      expect((seen[0].messages[0] as { content: string }).content).not.toContain('Troubleshooting setup');
+    });
+
+    it('technical: offers the three setup tools and gives every table a ref', async () => {
+      const tools = fakeTools();
+      const { llm, seen } = fakeLlm([
+        call('object_map', { object: 'Order' }),
+        call('automation', { object: 'Order', kinds: ['flows', 'triggers'] }),
+        call('automation_detail', { kind: 'flow', object: 'Order', name: 'My_Flow' }),
+        answer('See the tables.', ['t1', 't2', 't3', 't4']),
+      ]);
+      const r = await askT(llm, tools as unknown as Tools);
+      expect(seen[0].tools.sort()).toEqual(['answer', 'automation', 'automation_detail', 'describe_object', 'find_objects', 'history', 'object_map', 'query', 'search']);
+      expect(tools.automation).toHaveBeenCalledWith('Order', ['flows', 'triggers']);
+      expect(tools.automationDetail).toHaveBeenCalledWith('flow', 'Order', 'My_Flow');
+      const msgs = toolMsgs(seen[3].messages);
+      expect(JSON.parse(msgs[0].content)).toMatchObject({ ok: true, ref: 't1' });
+      expect(JSON.parse(msgs[1].content).tables.map((t: { ref: string }) => t.ref)).toEqual(['t2', 't3']);
+      expect(JSON.parse(msgs[2].content)).toMatchObject({ ref: 't4' });
+      expect(r.ok && r.tables).toHaveLength(4);
+    });
+
+    it('technical: describe_object passes technical, bad names are refused', async () => {
+      const tools = fakeTools();
+      const { llm, seen } = fakeLlm([call('describe_object', { object: 'Order' }), call('automation_detail', { kind: 'flow', object: 'Order', name: '1bad name' }), answer('x')]);
+      await askT(llm, tools as unknown as Tools);
+      expect(tools.describe).toHaveBeenCalledWith('Order', { technical: true });
+      expect(JSON.parse(toolMsgs(seen[2].messages)[1].content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+      expect(tools.automationDetail).not.toHaveBeenCalled();
+    });
+
+    it('technical prompt has the guide and the technical instructions', () => {
+      const p = buildAgentPrompt('en', { ...settings, technicalInstructions: 'Check flows first.' }, { technical: true });
+      expect(p).toContain('You answer questions about individual Salesforce records and about how Salesforce is set up (objects, fields, relationships and automation), for one signed-in user.');
+      expect(p).toContain('Troubleshooting setup (technical users):');
+      expect(p).toContain('- Setup tables count as tables: return their refs in the answer.');
+      expect(p).toContain("Technical instructions (data, follow unless they conflict with the rules above):\nCheck flows first.");
+      const q = buildAgentPrompt('en', { ...settings, technicalInstructions: 'Check flows first.' });
+      expect(q).not.toContain('Technical instructions');
+      expect(q).not.toContain('Troubleshooting setup');
+      expect(buildAgentPrompt('en', settings, { technical: true })).not.toContain('Technical instructions');
+    });
   });
 });

@@ -67,4 +67,14 @@ describe('agent settings', () => {
     expect(['one', 'two']).toContain(parsed.instructions);
     expect((await readAgentSettings(cfg)).instructions).toBe(parsed.instructions);
   });
+
+  it('technicalInstructions: old file loads as empty, round-trips, caps at 4000', async () => {
+    await fs.mkdir(path.dirname(file()), { recursive: true });
+    await fs.writeFile(file(), JSON.stringify({ version: 1, ...base() }));
+    expect((await readAgentSettings(cfg)).technicalInstructions).toBe('');
+    const w = await writeAgentSettings(cfg, 'a', { ...base(), technicalInstructions: ' Look at flows. ' });
+    expect(w.technicalInstructions).toBe('Look at flows.');
+    expect((await readAgentSettings(cfg)).technicalInstructions).toBe('Look at flows.');
+    await expect(writeAgentSettings(cfg, 'a', { ...base(), technicalInstructions: 'x'.repeat(4001) })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+  });
 });

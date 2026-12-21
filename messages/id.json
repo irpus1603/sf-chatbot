@@ -284,6 +284,8 @@
       "loading": "Memuat…",
       "instructions": "Instruksi",
       "instructionsHint": "Panduan tambahan untuk setiap pertanyaan data.",
+      "technicalInstructions": "Instruksi teknis",
+      "technicalInstructionsHint": "Panduan tambahan untuk pertanyaan pengaturan dari pengguna Teknis (objek, field, otomasi).",
       "counter": "Sisa {left} karakter",
       "rules": "Aturan",
       "rulesHint": "Fakta singkat tentang data Salesforce Anda, misalnya kolom mana yang menyimpan nomor PO.",

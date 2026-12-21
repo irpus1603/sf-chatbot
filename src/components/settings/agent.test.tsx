@@ -42,6 +42,8 @@ describe('AgentSettings', () => {
   it('save sends the settings shape', async () => {
     const f = await mount(base, () => res(base));
     await userEvent.type(await screen.findByLabelText('Instructions'), ' Be brief ');
+    await userEvent.type(screen.getByLabelText('Technical instructions'), ' Check flows ');
+    expect(screen.getByTestId('ag-tech-counter').textContent).toBe('3,987 characters left');
     await userEvent.click(screen.getByRole('button', { name: 'Add rule' }));
     await userEvent.type(screen.getByLabelText('Rule name 2'), 'Sales');
     await userEvent.type(screen.getByLabelText('Rule text 2'), 'Owner');
@@ -51,7 +53,7 @@ describe('AgentSettings', () => {
     const put = f.mock.calls.find((c) => c[1]?.method === 'PUT')!;
     expect(put[0]).toBe('/api/admin/agent');
     expect(JSON.parse(String(put[1]?.body))).toEqual({ settings: {
-      version: 1, instructions: 'Be brief',
+      version: 1, instructions: 'Be brief', technicalInstructions: 'Check flows',
       rules: [{ name: 'PO', text: 'po text' }, { name: 'Sales', text: 'Owner' }],
       blockedFields: ['Account.Rating', 'Contact.Title'],
     } });

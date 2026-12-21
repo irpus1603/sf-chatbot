@@ -284,6 +284,8 @@
       "loading": "Loading…",
       "instructions": "Instructions",
       "instructionsHint": "Extra guidance added to every records question.",
+      "technicalInstructions": "Technical instructions",
+      "technicalInstructionsHint": "Extra guidance for Technical users' setup questions (objects, fields, automation).",
       "counter": "{left} characters left",
       "rules": "Rules",
       "rulesHint": "Short facts about your Salesforce data, for example which field holds a PO number.",

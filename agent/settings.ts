@@ -9,6 +9,7 @@ import { AppError } from '../src/server/types';
 export type AgentSettings = {
   version: 1;
   instructions: string;
+  technicalInstructions: string;
   rules: { name: string; text: string }[];
   blockedFields: string[];
   updatedAt?: number;
@@ -18,6 +19,7 @@ export type AgentSettings = {
 export const DEFAULT_SETTINGS: AgentSettings = {
   version: 1,
   instructions: '',
+  technicalInstructions: '',
   rules: [
     {
       name: 'PO number',
@@ -35,6 +37,7 @@ const FIELD_RE = /^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$/;
 const trimmed = (max: number) => z.string().trim().min(1).max(max);
 const body = {
   instructions: z.string().trim().max(4000),
+  technicalInstructions: z.string().trim().max(4000).default(''),
   rules: z.array(z.object({ name: trimmed(80), text: trimmed(500) })).max(30),
   blockedFields: z.array(z.string().regex(FIELD_RE)).max(100),
 };

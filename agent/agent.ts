@@ -52,8 +52,21 @@ const Schemas = {
   }),
   history: z.strictObject({ object: objName, record_id: z.string().regex(/^[a-zA-Z0-9]{15,18}$/) }),
 };
+// Only offered to, and accepted from, technical users.
+const KINDS = ['validation_rules', 'flows', 'triggers', 'workflow_rules', 'approvals'] as const;
+const DETAIL_KINDS = ['validation_rule', 'flow', 'trigger'] as const;
+const SETUP_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
+const SetupSchemas = {
+  object_map: z.strictObject({ object: objName }),
+  automation: z.strictObject({ object: objName, kinds: z.array(z.enum(KINDS)).min(1).max(5).optional() }),
+  automation_detail: z.strictObject({ kind: z.enum(DETAIL_KINDS), object: objName, name: z.string().regex(SETUP_NAME_RE) }),
+};
+const schemaFor = (name: string, technical: boolean): z.ZodType | undefined =>
+  Object.hasOwn(Schemas, name) ? Schemas[name as keyof typeof Schemas]
+  : technical && Object.hasOwn(SetupSchemas, name) ? SetupSchemas[name as keyof typeof SetupSchemas]
+  : undefined;
 const AnswerSchema = z.strictObject({ text: z.string().max(MAX_TEXT), tables: z.array(z.string().max(10)).max(20).default([]) });
-type SfToolName = keyof typeof Schemas;
+type SfToolName = keyof typeof Schemas | keyof typeof SetupSchemas;
 
 const str = (maxLength: number, description?: string) => ({ type: 'string', maxLength, ...(description ? { description } : {}) });
 const obj = (properties: Record<string, unknown>, required: string[]) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -100,12 +113,30 @@ const TOOL_DEFS: ToolDef[] = [
     inputSchema: obj({ object: str(80), record_id: { type: 'string', pattern: '^[a-zA-Z0-9]{15,18}$' } }, ['object', 'record_id']),
   },
 ];
+const SETUP_DEFS: ToolDef[] = [
+  {
+    name: 'object_map',
+    description: 'How one object links to others: outgoing and incoming relationships, as one table.',
+    inputSchema: obj({ object: str(80, 'Object API name, e.g. Order') }, ['object']),
+  },
+  {
+    name: 'automation',
+    description: 'What runs on one object: validation rules, flows, triggers, workflow rules, approval processes (at most 30 each), one table per kind. Names only, no formulas.',
+    inputSchema: obj({ object: str(80), kinds: { type: 'array', items: { type: 'string', enum: [...KINDS] }, minItems: 1, maxItems: 5 } }, ['object']),
+  },
+  {
+    name: 'automation_detail',
+    description: 'Detail of one validation rule, flow or trigger of an object, by exact name as shown by automation.',
+    inputSchema: obj({ kind: { type: 'string', enum: [...DETAIL_KINDS] }, object: str(80), name: { type: 'string', pattern: SETUP_NAME_RE.source, maxLength: 80 } }, ['kind', 'object', 'name']),
+  },
+];
 const ANSWER_DEF: ToolDef = {
   name: 'answer',
   description: 'Finish: a short text for the user and the refs (t1, t2, ...) of the tables to show. Never write currency, percent or number values in the text.',
   inputSchema: obj({ text: str(MAX_TEXT), tables: { type: 'array', items: str(10), maxItems: 20 } }, ['text', 'tables']),
 };
 const ALL_DEFS = [...TOOL_DEFS, ANSWER_DEF];
+const ALL_DEFS_TECH = [...TOOL_DEFS, ...SETUP_DEFS, ANSWER_DEF];
 
 // ---- Loop ----
 class Deadline extends Error {}
@@ -128,7 +159,8 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
   const now = deps.now ?? Date.now;
   const deadlineAt = now() + DEADLINE_MS;
   const fail = (code: FailCode): AgentResult => ({ ok: false, code });
-  const maxCalls = input?.technical ? MAX_SF_CALLS_TECH : MAX_SF_CALLS;
+  const technical = !!input?.technical;
+  const maxCalls = technical ? MAX_SF_CALLS_TECH : MAX_SF_CALLS;
 
   const question = typeof input?.question === 'string' ? input.question : '';
   if (!question.trim() || question.length > MAX_QUESTION || (input.locale !== 'en' && input.locale !== 'id')) return fail('INVALID_INPUT');
@@ -185,7 +217,7 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
   }
 
   const messages: LlmMessage[] = [
-    { role: 'system', content: buildAgentPrompt(input.locale, settings) },
+    { role: 'system', content: buildAgentPrompt(input.locale, settings, { technical }) },
     { role: 'user', content: question },
   ];
   const fetched: Table[] = []; // ref tN is fetched[N-1]
@@ -201,7 +233,7 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
       case 'find_objects':
         return { ok: true, untrusted_data: await wait(() => tools.findObjects(data.text)) };
       case 'describe_object':
-        return { ok: true, untrusted_data: await wait(() => tools.describe(data.object)) };
+        return { ok: true, untrusted_data: await wait(() => tools.describe(data.object, technical ? { technical: true } : undefined)) };
       case 'search': {
         const ts = await wait(() => tools.search(data.text, data.objects));
         if (!ts.length) sawEmpty = true;
@@ -214,13 +246,20 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
       }
       case 'history':
         return { ok: true, ...addTable(await wait(() => tools.history(data.object, data.record_id))) };
+      case 'object_map':
+        return { ok: true, ...addTable(await wait(() => tools.objectMap(data.object))) };
+      case 'automation':
+        return { ok: true, tables: (await wait(() => tools.automation(data.object, data.kinds))).map(addTable) };
+      case 'automation_detail':
+        return { ok: true, ...addTable(await wait(() => tools.automationDetail(data.kind, data.object, data.name))) };
     }
   }
 
   async function runTool(c: LlmToolCall): Promise<ToolResult> {
-    if (!Object.hasOwn(Schemas, c.name)) return toolErr('INVALID_TOOL_INPUT', 'Unknown tool');
+    const schema = schemaFor(c.name, technical);
+    if (!schema) return toolErr('INVALID_TOOL_INPUT', 'Unknown tool');
     const name = c.name as SfToolName;
-    const parsed = Schemas[name].safeParse(parseToolInput(c.input));
+    const parsed = schema.safeParse(parseToolInput(c.input));
     if (!parsed.success) return toolErr('INVALID_TOOL_INPUT', issues(parsed.error));
     if (tools.calls() >= maxCalls) return toolErr('LIMIT_REACHED', LIMIT);
     try {
@@ -272,7 +311,7 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
   try {
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       const last = turn === MAX_TURNS - 1;
-      const reply = await complete(last ? [ANSWER_DEF] : ALL_DEFS);
+      const reply = await complete(last ? [ANSWER_DEF] : technical ? ALL_DEFS_TECH : ALL_DEFS);
       if (!reply.toolCalls.length) {
         if (reply.text) messages.push({ role: 'assistant', content: reply.text });
         messages.push({ role: 'user', content: NUDGE });
