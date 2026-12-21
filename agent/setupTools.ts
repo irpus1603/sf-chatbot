@@ -233,7 +233,8 @@ export function createSetupTools(deps: SetupDeps) {
       kind: 'setup',
       title: `Automation on ${typeof label === 'string' && label ? scrubText(label) : object}`,
       object,
-      columns: [col('Kind'), { ...col('Count'), type: 'int' }],
+      // Count is typed string: an int column would put 0 in the number-leak set and force a rewrite for "0 flows" (R11).
+      columns: [col('Kind'), col('Count')],
       rows: ks.map((k) => [SPEC[k].title, 0]),
       truncated: false,
     }];

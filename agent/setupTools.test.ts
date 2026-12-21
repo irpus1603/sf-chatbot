@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Config } from '@/server/config';
 import type { UserCtx } from '@/server/types';
 import { AppError } from '@/server/types';
+import { leaksNumbers } from '@/server/answer/numberLeak';
 import { createSfTools } from './sfTools';
 
 const cfg = { sfApiVersion: 'v62.0' } as Config;
@@ -286,6 +287,13 @@ describe('automation', () => {
     expect(ts[0].columns.map((c) => c.label)).toEqual(['Kind', 'Count']);
     expect(ts[0].rows).toEqual([['Record-triggered flows', 0], ['Validation rules', 0]]);
     expect(tools.calls()).toBe(1);
+  });
+
+  it('an answer saying 0 after an all-empty automation call is not a number leak (R11)', async () => {
+    const ts = await make().tools.automation('Foo__c', ['flows']);
+    expect(ts[0].columns.map((c) => c.type)).toEqual(['string', 'string']);
+    expect(ts[0].rows).toEqual([['Record-triggered flows', 0]]);
+    expect(leaksNumbers('There are 0 record-triggered flows on Foo.', ts)).toBe(false);
   });
 
   it('automation tables are marked kind setup (M4)', async () => {
