@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import type { Answer } from '@/server/answer/compose';
 import { ChartView, type ChartHandle } from './ChartView';
 import { ResultTable } from './ResultTable';
+import { DiagramView } from './DiagramView';
 import { RecordsTable } from './RecordsTable';
 import { RichText } from './RichText';
 import { SourceFooter } from './SourceFooter';
@@ -34,6 +35,8 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
   const [pngFailed, setPngFailed] = useState(false);
   const [chartFailed, setChartFailed] = useState(false);
   const onFail = useCallback(() => setChartFailed(true), []);
+  const [diagramFailed, setDiagramFailed] = useState(false);
+  const onDiagramFail = useCallback(() => setDiagramFailed(true), []);
   const hasChart = reportChart !== null && !chartFailed;
   const showChart = view === 'chart' && hasChart;
   // The chart instance is disposed when its view unmounts: never export from a stale handle.
@@ -111,6 +114,15 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
         <>
           <p className="c-card__caption">{t('chartFromRecords', { count: answer.chartFrom.records })}</p>
           <ChartView chart={answer.chart} currency={currency} onReady={onReady} onFail={onFail} />
+        </>
+      )}
+
+      {answer.diagram && !diagramFailed && (
+        <>
+          <p className="c-card__caption">{t('diagramCaption')}</p>
+          <div className="c-chart c-diagram" role="img" aria-label={t('diagramLabel')}>
+            <DiagramView diagram={answer.diagram} onFail={onDiagramFail} />
+          </div>
         </>
       )}
 

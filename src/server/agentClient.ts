@@ -15,6 +15,14 @@ const tableSchema = z.object({
   columns: z.array(z.object({ field: z.string().max(300), label: z.string().max(300), type: z.string().max(50) })).max(60),
   rows: z.array(z.array(cell).max(60)).max(50),
   truncated: z.boolean(),
+  note: z.string().max(1000).optional(),
+  kind: z.literal('object_map').optional(),
+});
+const diagramSchema = z.object({
+  nodes: z.array(z.object({ id: z.string().max(200), label: z.string().max(200), center: z.literal(true).optional() })).max(30),
+  edges: z.array(z.object({
+    from: z.string().max(200), to: z.string().max(200), label: z.string().max(300), kind: z.enum(['lookup', 'master-detail']),
+  })).max(200),
 });
 const FAIL_CODES = ['SESSION_EXPIRED', 'NO_ACCESS', 'NOT_FOUND', 'TIMEOUT', 'LLM_ERROR', 'SF_UNAVAILABLE', 'INVALID_INPUT', 'LLM_NOT_CONFIGURED'] as const;
 const resultSchema = z.discriminatedUnion('ok', [
@@ -23,6 +31,7 @@ const resultSchema = z.discriminatedUnion('ok', [
     answer: z.string().max(2000),
     tables: z.array(tableSchema).max(20),
     sources: z.array(z.object({ object: z.string().max(200), fields: z.array(z.string().max(300)).max(100) })).max(50),
+    diagram: diagramSchema.optional(),
   }),
   z.object({ ok: z.literal(false), code: z.enum(FAIL_CODES), answer: z.string().max(2000).optional() }),
 ]);

@@ -2,7 +2,7 @@
    client with a dynamic import from ChartView, so it stays out of the server bundle and the
    first page load. Canvas renderer, because PNG export needs it. */
 import { init, use as register } from 'echarts/core';
-import { BarChart, LineChart, PieChart } from 'echarts/charts';
+import { BarChart, GraphChart, LineChart, PieChart } from 'echarts/charts';
 import {
   AriaComponent, AxisPointerComponent, DataZoomInsideComponent, DataZoomSliderComponent,
   GridComponent, LegendScrollComponent, TooltipComponent,
@@ -10,7 +10,7 @@ import {
 import { CanvasRenderer } from 'echarts/renderers';
 
 register([
-  BarChart, LineChart, PieChart,
+  BarChart, GraphChart, LineChart, PieChart,
   AriaComponent, AxisPointerComponent, DataZoomInsideComponent, DataZoomSliderComponent,
   GridComponent, LegendScrollComponent, TooltipComponent,
   CanvasRenderer,

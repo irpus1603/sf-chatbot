@@ -90,7 +90,9 @@
       "analysisNote": "Calculated from the Report data above",
       "worthChecking": "Worth checking:",
       "recordNotes": "From Salesforce records",
-      "chartFromRecords": "From the {count} records shown"
+      "chartFromRecords": "From the {count} records shown",
+      "diagramCaption": "How these objects link",
+      "diagramLabel": "Relationship diagram"
     },
     "records": {
       "yes": "Yes",

@@ -12,11 +12,12 @@ import { scrubText } from './policy';
 import { buildAgentPrompt } from './prompt';
 import { readAgentSettings, type AgentSettings } from './settings';
 import { createSfTools, type Table } from './sfTools';
+import { buildDiagram, type Diagram } from './diagram';
 
 export type AskInput = { question: string; locale: 'en' | 'id'; technical?: boolean };
 type FailCode = 'SESSION_EXPIRED' | 'NO_ACCESS' | 'NOT_FOUND' | 'TIMEOUT' | 'LLM_ERROR' | 'SF_UNAVAILABLE' | 'INVALID_INPUT' | 'LLM_NOT_CONFIGURED';
 export type AgentResult =
-  | { ok: true; answer: string; tables: Table[]; sources: { object: string; fields: string[] }[] }
+  | { ok: true; answer: string; tables: Table[]; sources: { object: string; fields: string[] }[]; diagram?: Diagram }
   // `answer` is set only with NOT_FOUND: the model's own "nothing matched" text.
   | { ok: false; code: FailCode; answer?: string };
 type Tools = ReturnType<typeof createSfTools>;
@@ -285,7 +286,11 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
     }
     // NOT_FOUND only when nothing in the run found data.
     if (!picked.length && sawEmpty && !fetched.some((t) => t.rows.length > 0)) return { ok: false, code: 'NOT_FOUND', answer: text };
-    return { ok: true, answer: text, tables: picked, sources: picked.map((t) => ({ object: t.object, fields: t.columns.map((c) => c.field) })) };
+    const diagram = buildDiagram(picked);
+    return {
+      ok: true, answer: text, tables: picked, sources: picked.map((t) => ({ object: t.object, fields: t.columns.map((c) => c.field) })),
+      ...(diagram ? { diagram } : {}),
+    };
   }
 
   // Scrubs the text and checks it for numbers from numeric cells; one rewrite turn, then the text is dropped.

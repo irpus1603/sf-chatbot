@@ -1112,6 +1112,37 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
     expect(fin.inputSchema.properties.report_ids.minItems).toBe(1);
   });
 
+  describe('relationship diagram', () => {
+    const dg = (o: string) => ({ nodes: [{ id: o, label: o }, { id: 'Account', label: 'Account' }], edges: [{ from: o, to: 'Account', label: 'AccountId', kind: 'lookup' }] });
+    const withDg = (o: string): ToolOutput => {
+      const base = agentOk('Map.', [{ ...orderTable, object: o, kind: 'object_map' }]) as { data: object };
+      return { ok: true, data: { ...base.data, diagram: dg(o) } };
+    };
+
+    it('attaches the diagram when the answer lists that call\'s table, and never sends it to the model', async () => {
+      const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))], withDg('Quote'));
+      const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+      expect(last.type === 'answer' && last.answer.diagram).toEqual(dg('Quote'));
+      expect(toolContents(h).some((c) => c.includes('"diagram"') || c.includes('AccountId'))).toBe(false);
+    });
+
+    it('omits it when the answer does not list that call\'s table', async () => {
+      const h = agentHarness([turn(ask()), turn(ask('second')), turn(tc('final_answer', recFinal({ records: ['q2'] })))]);
+      const base = h.dispatch.getMockImplementation()!;
+      let i = 0;
+      h.dispatch.mockImplementation(async (c, x, name, input) =>
+        name !== 'ask_salesforce' ? base(c, x, name, input) : ++i === 1 ? withDg('Quote') : agentOk());
+      const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+      expect(last.type === 'answer' && last.answer.diagram).toBeUndefined();
+    });
+
+    it('uses the first matching diagram when several calls have one', async () => {
+      const h = agentHarness([turn(ask()), turn(ask('second')), turn(tc('final_answer', recFinal({ records: ['q1', 'q2'] })))], withDg('Quote'));
+      const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+      expect(last.type === 'answer' && last.answer.diagram).toEqual(dg('Quote'));
+    });
+  });
+
   it('a Report answer carries an agent note only when it lists that call\'s table', async () => {
     const steps = () => [turn(tc('list_reports')), turn(tc('run_report', { report_id: RID }), ask())];
     const without = agentHarness([...steps(), turn(tc('final_answer', final()))], agentOk('Order is Activated.'));

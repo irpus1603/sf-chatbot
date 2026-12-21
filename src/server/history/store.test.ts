@@ -164,6 +164,13 @@ describe('history store', () => {
     expect(toContext([{ question: 'e', at: 1, error: { code: 'NO_DATA' } }])[0].failed).toBe(true);
   });
 
+  it('toContext never carries the relationship diagram', () => {
+    const diagram = { nodes: [{ id: 'Quote', label: 'Quote' }, { id: 'Account', label: 'Account' }], edges: [{ from: 'Quote', to: 'Account', label: 'AccountId', kind: 'lookup' as const }] };
+    const ctx = toContext([turn('q', 1, { ...answer, diagram })])[0];
+    expect(JSON.stringify(ctx)).not.toContain('AccountId');
+    expect(ctx).not.toHaveProperty('diagram');
+  });
+
   it('toContext carries record ids (max 10, empty cells keep their position) and notes; old turns stay unchanged', () => {
     const rows = [['', 'x'], ...Array.from({ length: 12 }, (_, i) => [`A${i}`, `N${i}`])];
     const mk = (idColumn?: number): Answer => ({

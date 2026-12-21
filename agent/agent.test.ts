@@ -374,6 +374,22 @@ describe('buildAgentPrompt', () => {
       expect((seen[0].messages[0] as { content: string }).content).not.toContain('Troubleshooting setup');
     });
 
+    it('adds a diagram only when a picked table is an object map', async () => {
+      const link = [['outgoing', 'AccountId', 'Account', 'lookup', 'Account']];
+      const cols = ['Direction', 'Field', 'Related object', 'Relationship', 'Relationship name'].map((l) => ({ field: l, label: l, type: 'string' }));
+      const objectMap = () => ({ title: 'Order relationships', object: 'Order', columns: cols, rows: link, truncated: false, kind: 'object_map' });
+      const tools = fakeTools({ objectMap } as never);
+      const r1 = await askT(fakeLlm([call('object_map', { object: 'Order' }), answer('See the map.', ['t1'])]).llm, tools as unknown as Tools);
+      expect(r1.ok && r1.diagram).toEqual({
+        nodes: [{ id: 'Order', label: 'Order', center: true }, { id: 'Account', label: 'Account' }],
+        edges: [{ from: 'Order', to: 'Account', label: 'AccountId', kind: 'lookup' }],
+      });
+      const r2 = await askT(fakeLlm([call('object_map', { object: 'Order' }), answer('No table.', [])]).llm, fakeTools({ objectMap } as never) as unknown as Tools);
+      expect(r2.ok && 'diagram' in r2).toBe(false);
+      const r3 = await askT(fakeLlm([call('query', { object: 'Order', fields: ['OrderNumber', 'Status', 'TotalAmount'] }), answer('One.', ['t1'])]).llm, fakeTools() as unknown as Tools);
+      expect(r3.ok && 'diagram' in r3).toBe(false);
+    });
+
     it('technical: offers the three setup tools and gives every table a ref', async () => {
       const tools = fakeTools();
       const { llm, seen } = fakeLlm([

@@ -137,3 +137,18 @@ describe('askSalesforce', () => {
     expect(await p).toEqual({ ok: false, code: 'SF_UNAVAILABLE' });
   });
 });
+
+describe('askSalesforce diagram', () => {
+  const diagram = { nodes: [{ id: 'Order', label: 'Order' }, { id: 'Account', label: 'Account' }], edges: [{ from: 'Order', to: 'Account', label: 'AccountId', kind: 'lookup' }] };
+  const tbl = { ...okBody.tables[0], kind: 'object_map', note: 'n' };
+  it('accepts a diagram and keeps kind and note on tables', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { ...okBody, tables: [tbl], diagram }));
+    const r = await askSalesforce(cfg, tokens, 'q', 'en', undefined, true);
+    expect(r).toMatchObject({ ok: true, diagram, tables: [{ kind: 'object_map', note: 'n' }] });
+  });
+  it('rejects more than 30 nodes', async () => {
+    const nodes = Array.from({ length: 31 }, (_, i) => ({ id: `O${i}`, label: `O${i}` }));
+    fetchMock.mockResolvedValueOnce(json(200, { ...okBody, diagram: { nodes, edges: [] } }));
+    expect(await askSalesforce(cfg, tokens, 'q', 'en')).toEqual({ ok: false, code: 'SF_UNAVAILABLE' });
+  });
+});

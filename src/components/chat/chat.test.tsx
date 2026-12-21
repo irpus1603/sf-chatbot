@@ -19,6 +19,7 @@ import { buildCsv } from './csv';
 
 vi.mock('@/lib/chatClient', () => ({ askQuestion: vi.fn() }));
 vi.mock('@/i18n/navigation', () => ({ Link: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>, usePathname: () => '/', useRouter: () => ({ replace: vi.fn() }) }));
+vi.mock('./DiagramView', () => ({ DiagramView: vi.fn(({ diagram }: { diagram: { nodes: unknown[] } }) => <div data-testid="diagram" data-nodes={diagram.nodes.length} />) }));
 vi.mock('./ChartView', () => ({ ChartView: vi.fn(() => <div data-testid="chart" />) }));
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -54,6 +55,30 @@ describe('AnswerCard', () => {
     cleanup();
     render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />, 'id'));
     expect(screen.getByText('Dari data Salesforce')).toBeTruthy();
+  });
+
+  it('shows the relationship diagram above the record tables, with its caption and label', () => {
+    const a = answer({
+      headline: { label: '', value: null, formatted: '' }, chart: null, table: { columns: [], rows: [] }, sources: [],
+      records: [{ ref: 'q1', title: 'Quote relationships', columns: ['Field'], rows: [['AccountId']] }],
+      diagram: { nodes: [{ id: 'Quote', label: 'Quote', center: true }, { id: 'Account', label: 'Account' }], edges: [{ from: 'Quote', to: 'Account', label: 'AccountId', kind: 'lookup' }] },
+    });
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.getByText('How these objects link')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Relationship diagram' })).toBeTruthy();
+    const d = screen.getByTestId('diagram');
+    const table = screen.getByText('AccountId');
+    expect(d.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    cleanup();
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />, 'id'));
+    expect(screen.getByText('Bagaimana objek ini terhubung')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Diagram relasi' })).toBeTruthy();
+  });
+
+  it('shows no diagram block without answer.diagram', () => {
+    render(wrap(<AnswerCard answer={answer()} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.queryByTestId('diagram')).toBeNull();
+    expect(screen.queryByText('How these objects link')).toBeNull();
   });
 
   it('a records answer with chartFrom shows the chart and caption above the record tables', () => {

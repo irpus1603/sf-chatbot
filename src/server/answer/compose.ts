@@ -29,6 +29,12 @@ export { formatValue, periodLabel };
 type Locale = 'en' | 'id';
 type Note = 'chart_fallback' | 'text_fallback';
 
+/** Relationship diagram from the agent's object map: objects as nodes, links as edges. */
+export type Diagram = {
+  nodes: { id: string; label: string; center?: true }[];
+  edges: { from: string; to: string; label: string; kind: 'lookup' | 'master-detail' }[];
+};
+
 export type Answer = {
   text: string;
   headline: { label: string; value: number | null; formatted: string };
@@ -44,6 +50,8 @@ export type Answer = {
   recordNotes?: string[];
   /** Set when `chart` was built from record rows (not a Report): how many rows are charted. */
   chartFrom?: { records: number };
+  /** Object relationships from the agent's object_map; shown above the record tables, never sent to the AI. */
+  diagram?: Diagram;
 };
 /** Filled in by composeAnswer for the log (counts only, never text). */
 export type ComposeStats = { analysisDropped: number };

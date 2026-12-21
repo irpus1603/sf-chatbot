@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Config } from '@/server/config';
 import type { LlmMessage, LlmProvider } from '@/server/llm';
 import { checkToolInput, toolDefs, type dispatchTool, type ToolOutput } from '@/server/tools/tools';
-import { composeAnswer, composeRecordAnswer, leaksNumbers, parseFinalAnswer, type Answer, type ComposeStats, type Lookup, type Run } from '@/server/answer/compose';
+import { composeAnswer, composeRecordAnswer, leaksNumbers, parseFinalAnswer, type Answer, type ComposeStats, type Diagram, type Lookup, type Run } from '@/server/answer/compose';
 import { leaksNumbers as leaksTableNumbers } from '@/server/answer/numberLeak';
 import { AGENT_TIMEOUT_MS, type AgentFailCode, type AgentResult, type AgentTable } from '@/server/agentClient';
 import { readCatalog, type Catalog } from '@/server/catalog/store';
@@ -283,6 +283,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   // The agent's answer texts that passed the number-leak check, in call order.
   // refs: the lookup refs of that call's tables; notFound: a NOT_FOUND text (no tables).
   const recordNotes: { text: string; refs: string[]; notFound?: boolean }[] = [];
+  // The agent's relationship diagrams with the lookup refs of that call's tables (never sent to the AI).
+  const diagrams: { diagram: Diagram; refs: string[] }[] = [];
   const askedBefore = !!deps.context?.at(-1)?.clarify;
 
   const closest = () => listed.slice(0, 3).map((r) => r.name);
@@ -344,7 +346,9 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     const want = new Set((shown ?? []).map((r) => r.trim().toLowerCase()));
     // A note without tables (NOT_FOUND or text-only) has no table to follow: shown only when no Report is.
     const notes = recordNotes.filter((n) => (n.refs.length === 0 ? recordOnly : n.refs.some((r) => want.has(r.toLowerCase())))).map((n) => n.text);
-    return notes.length ? { ...a, recordNotes: notes } : a;
+    const out = notes.length ? { ...a, recordNotes: notes } : a;
+    const dg = diagrams.find((d) => d.refs.some((r) => want.has(r.toLowerCase())));
+    return dg ? { ...out, diagram: dg.diagram } : out;
   };
 
   // 'finding' is sent the first time the AI looks at the Reports, so small talk never shows it.
@@ -469,6 +473,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
               const forModel = tables.map((t) => (t.rows.length > MODEL_ROWS ? { ...t, rows: t.rows.slice(0, MODEL_ROWS), rowCount: t.rows.length, rowsSent: MODEL_ROWS } : t));
               const answer = screened(r.answer, r.tables);
               if (answer) recordNotes.push({ text: answer, refs: tables.map((t) => t.ref) });
+              if (r.diagram) diagrams.push({ diagram: r.diagram, refs: tables.map((t) => t.ref) });
               messages.push(tool(c.id, c.name, { ok: true, answer, tables: forModel }));
             } else {
               lastFailure = AGENT_FAILURE[r.code];
