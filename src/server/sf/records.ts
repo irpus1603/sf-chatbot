@@ -27,8 +27,8 @@ const TTL_MS = 300_000;
 const MAX_LIMIT = 25;
 const DEFAULT_LIMIT = 10;
 const MAX_IN = 20;
-const API_NAME = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
-const NUMERIC = new Set(['int', 'double', 'currency', 'percent', 'long']);
+export const API_NAME = /^[A-Za-z][A-Za-z0-9_]{0,79}$/;
+export const NUMERIC = new Set(['int', 'double', 'currency', 'percent', 'long']);
 const NUM_RE = /^-?\d+(\.\d+)?$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
@@ -36,9 +36,9 @@ const DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d
 const bad = (msg: string) => new AppError('INVALID_TOOL_INPUT', msg);
 
 // LIKE additionally treats % and _ as wildcards.
-const likeStr = (s: string) => `'%${soqlEscape(s).replace(/[%_]/g, '\\$&')}%'`;
+export const likeStr = (s: string) => `'%${soqlEscape(s).replace(/[%_]/g, '\\$&')}%'`;
 
-function literal(field: string, type: string, v: string): string {
+export function literal(field: string, type: string, v: string): string {
   if (NUMERIC.has(type)) {
     if (!NUM_RE.test(v)) throw bad(`Value for "${field}" must be a number`);
     return v;
@@ -59,7 +59,7 @@ function literal(field: string, type: string, v: string): string {
   return soqlStr(v);
 }
 
-const OPS: Record<string, string> = { equals: '=', notEqual: '!=', greaterThan: '>', lessThan: '<' };
+export const OPS: Record<string, string> = { equals: '=', notEqual: '!=', greaterThan: '>', lessThan: '<' };
 
 export function buildSoql(
   input: LookupInput,
