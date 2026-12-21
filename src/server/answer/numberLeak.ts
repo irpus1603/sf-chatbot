@@ -7,6 +7,7 @@ export type LeakTable = { columns: { field: string; type: string }[]; rows: unkn
 
 const NUMERIC_TYPES = new Set(['currency', 'percent', 'double', 'int', 'long']);
 const digits = (s: string) => s.replace(/\D/g, '');
+const TOKEN = /\d+(?:[.,]\d+)*/g;
 
 function numericValues(tables: LeakTable[]): Set<string> {
   const out = new Set<string>();
@@ -33,9 +34,11 @@ function numericValues(tables: LeakTable[]): Set<string> {
 export function leaksNumbers(text: string, tables: LeakTable[]): boolean {
   const values = numericValues(tables);
   if (!values.size) return false;
-  // Spaced thousands ("1 500 000", also with U+00A0 or U+202F) become one token.
+  // Spaced thousands ("1 500 000", also with U+00A0 or U+202F) become one token. Tokens are checked both
+  // joined and as written, so a join cannot hide a short value ("2026 500" must still match 500).
   const joined = text.replace(/(\d)[ \u00A0\u202F](?=\d{3}(?!\d))/g, '$1');
-  return (joined.match(/\d+(?:[.,]\d+)*/g) ?? []).some((tok) => {
+  const tokens = [...(joined.match(TOKEN) ?? []), ...(text.match(TOKEN) ?? [])];
+  return tokens.some((tok) => {
     if (values.has(digits(tok))) return true;
     // A last group that is not 3 digits long is a decimal part ("1,500,000.00", "1.500.000,5"): compare the integer part too.
     const m = /^(.*\d)[.,](\d{1,2}|\d{4,})$/.exec(tok);

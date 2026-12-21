@@ -37,14 +37,21 @@ const UNAVAILABLE: AgentResult = { ok: false, code: 'SF_UNAVAILABLE' };
  * Asks the agent one standalone question for this user. HTTP errors (400/401/413/500), a network
  * error, a timeout or a malformed body give SF_UNAVAILABLE. An expired session is refreshed and
  * retried once (withRefresh); a second expiry throws AppError('SESSION_EXPIRED').
+ * timeoutMs (default and cap AGENT_TIMEOUT_MS) is the budget for the whole call, retry included.
  */
-export async function askSalesforce(cfg: Config, tokens: StoredTokens, question: string, locale: 'en' | 'id'): Promise<AgentResult> {
+export async function askSalesforce(
+  cfg: Config, tokens: StoredTokens, question: string, locale: 'en' | 'id', timeoutMs?: number,
+): Promise<AgentResult> {
   const { agentUrl, agentSecret } = cfg;
   if (!agentUrl || !agentSecret) return UNAVAILABLE;
   const url = `${agentUrl.replace(/\/+$/, '')}/v1/ask`;
+  const budget = Math.min(AGENT_TIMEOUT_MS, timeoutMs ?? AGENT_TIMEOUT_MS);
+  const endAt = Date.now() + budget;
 
   return withRefresh(cfg, tokens, async (c) => {
-    const result = await post(url, agentSecret, {
+    const left = endAt - Date.now();
+    if (left <= 0) return UNAVAILABLE;
+    const result = await post(url, agentSecret, left, {
       userId: c.userId, instanceUrl: c.instanceUrl, accessToken: c.accessToken, locale, question,
     });
     if (!result.ok && result.code === 'SESSION_EXPIRED') throw new AppError('SESSION_EXPIRED', 'Agent reported an expired session');
@@ -52,9 +59,9 @@ export async function askSalesforce(cfg: Config, tokens: StoredTokens, question:
   });
 }
 
-async function post(url: string, secret: string, body: unknown): Promise<AgentResult> {
+async function post(url: string, secret: string, timeoutMs: number, body: unknown): Promise<AgentResult> {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), AGENT_TIMEOUT_MS);
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       method: 'POST',

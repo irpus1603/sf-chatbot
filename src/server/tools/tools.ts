@@ -352,7 +352,7 @@ async function authed<T>(cfg: Config, ctx: UserCtx, fn: (c: UserCtx) => Promise<
 
 /** ask_salesforce returns the agent's result as data, also when it is ok:false; the caller reads it. */
 export async function dispatchTool(
-  cfg: Config, ctx: UserCtx, name: string, input: unknown, opts: { locale?: 'en' | 'id' } = {},
+  cfg: Config, ctx: UserCtx, name: string, input: unknown, opts: { locale?: 'en' | 'id'; timeoutMs?: number } = {},
 ): Promise<ToolOutput> {
   try {
     switch (name) {
@@ -407,7 +407,7 @@ export async function dispatchTool(
         if (!cfg.agentUrl || !cfg.agentSecret) return invalid('Unknown tool: ask_salesforce');
         const tokens = await getTokens(cfg, ctx.userId);
         if (!tokens) throw new AppError('SESSION_EXPIRED', 'No stored tokens');
-        const data = await askSalesforce(cfg, tokens, p.value.question, opts.locale ?? 'en');
+        const data = await askSalesforce(cfg, tokens, p.value.question, opts.locale ?? 'en', opts.timeoutMs);
         return { ok: true, data };
       }
       case 'list_skills': {

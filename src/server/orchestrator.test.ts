@@ -930,7 +930,7 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
     expect(ev).toContainEqual({ type: 'step', step: 'agent' });
     const call = h.dispatch.mock.calls.find((c) => c[2] === 'ask_salesforce')!;
     expect(call[3]).toEqual({ question: 'What is the status of order 00012345?' });
-    expect((call as unknown[])[4]).toEqual({ locale: 'id' });
+    expect((call as unknown[])[4]).toEqual({ locale: 'id', timeoutMs: 60_000 });
     const last = ev.at(-1)!;
     expect(last.type).toBe('answer');
     if (last.type !== 'answer') return;
@@ -1058,6 +1058,72 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
     expect(rec.type === 'answer' && rec.answer.recordNotes).toEqual(['No quote matched.', 'Order is Activated.']);
     const rep = (await twoCalls(final({ records: ['q1'] })).run('q', { cfg: agentCfg })).at(-1)!;
     expect(rep.type === 'answer' && rep.answer.recordNotes).toEqual(['Order is Activated.']);
+  });
+
+  it('a lone NOT_FOUND allows a records-only answer with no refs and shows the note', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal({ records: [], text: 'Nothing matched.' })))],
+      { ok: true, data: { ok: false, code: 'NOT_FOUND', answer: 'No order matched that number.' } });
+    const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+    expect(last.type).toBe('answer');
+    if (last.type !== 'answer') return;
+    expect(last.answer.recordNotes).toEqual(['No order matched that number.']);
+    expect(last.answer.records).toEqual([]);
+  });
+
+  it('an ok text-only agent result allows a records-only answer with no refs and shows the note', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal({ records: [], text: 'See the note below.' })))], agentOk('The order has no open quote.', []));
+    const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+    expect(last.type).toBe('answer');
+    if (last.type !== 'answer') return;
+    expect(last.answer.recordNotes).toEqual(['The order has no open quote.']);
+  });
+
+  it('a records-only answer with no refs and no note is still refused', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal({ records: [] }))), turn(tc('final_answer', final({ report_ids: ['NONE'] })))],
+      { ok: true, data: { ok: false, code: 'NOT_FOUND' } });
+    const ev = await h.run('q', { cfg: agentCfg });
+    expect(ev.some((e) => e.type === 'answer')).toBe(false);
+  });
+
+  it('refuses ask_salesforce when under 15 s remain and stops offering it', async () => {
+    let t = 0;
+    const h = agentHarness([turn(tc('list_reports')), turn(ask()), turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    const base = h.dispatch.getMockImplementation()!;
+    h.dispatch.mockImplementation(async (c, x, name, input) => {
+      if (name === 'list_reports') t += 106_000;
+      return base(c, x, name, input);
+    });
+    await h.run('q', { cfg: agentCfg, now: () => t });
+    expect(h.dispatch.mock.calls.some((c) => c[2] === 'ask_salesforce')).toBe(false);
+    expect(toolContents(h).some((c) => c.includes('INVALID_TOOL_INPUT') && c.includes('time'))).toBe(true);
+    const tools = vi.mocked(h.llm.complete).mock.calls[1][1] as { name: string }[];
+    expect(tools.map((x) => x.name)).not.toContain('ask_salesforce');
+  });
+
+  it('passes a per-call timeout of the remaining deadline minus 5 s, at most 60 s', async () => {
+    let t = 0;
+    const h = agentHarness([turn(tc('list_reports')), turn(ask()), turn(tc('final_answer', recFinal()))]);
+    const base = h.dispatch.getMockImplementation()!;
+    h.dispatch.mockImplementation(async (c, x, name, input) => {
+      if (name === 'list_reports') t += 70_000;
+      return base(c, x, name, input);
+    });
+    await h.run('q', { cfg: agentCfg, now: () => t });
+    const call = h.dispatch.mock.calls.find((c) => c[2] === 'ask_salesforce')!;
+    expect((call as unknown[])[4]).toEqual({ locale: 'en', timeoutMs: 45_000 });
+  });
+
+  it('an agent SF_UNAVAILABLE that ends the turn reads as AGENT_UNAVAILABLE', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', final({ report_ids: ['NONE'] })))], { ok: true, data: { ok: false, code: 'SF_UNAVAILABLE' } });
+    expect((await h.run('q', { cfg: agentCfg })).at(-1)).toEqual({ type: 'error', code: 'AGENT_UNAVAILABLE' });
+    const thrown = agentHarness([turn(ask()), turn(tc('final_answer', final({ report_ids: ['NONE'] })))], { ok: false, code: 'SF_UNAVAILABLE', message: 'x' });
+    expect((await thrown.run('q', { cfg: agentCfg })).at(-1)).toEqual({ type: 'error', code: 'AGENT_UNAVAILABLE' });
+  });
+
+  it('a Report SF_UNAVAILABLE keeps the existing code with the agent on', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID })), turn(tc('final_answer', final({ report_ids: ['NONE'] })))],
+      { run_report: { ok: false, code: 'SF_UNAVAILABLE', message: 'x' } });
+    expect((await h.run('q', { cfg: agentCfg })).at(-1)).toEqual({ type: 'error', code: 'SF_UNAVAILABLE' });
   });
 
   it('refuses ask_salesforce in the final phase', async () => {

@@ -111,6 +111,7 @@
       "SESSION_EXPIRED_button": "Sign in with Salesforce",
       "NO_DATA": "The report returned no data for this period. Try a wider period, for example this year instead of this month.",
       "SF_UNAVAILABLE": "Salesforce could not be reached. Please try again in a moment.",
+      "AGENT_UNAVAILABLE": "Record details are unavailable right now.",
       "LLM_ERROR": "I could not prepare an answer just now. Please try again.",
       "LLM_NOT_CONFIGURED": "No AI model is set up yet. Ask an administrator.",
       "INVALID_TOOL_INPUT": "I could not understand that request well enough to run a report. Try rephrasing it.",

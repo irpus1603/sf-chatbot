@@ -111,6 +111,7 @@
       "SESSION_EXPIRED_button": "Masuk dengan Salesforce",
       "NO_DATA": "Laporan tidak mengembalikan data untuk periode ini. Coba periode yang lebih luas, misalnya tahun ini, bukan bulan ini.",
       "SF_UNAVAILABLE": "Salesforce tidak dapat dihubungi. Silakan coba lagi sebentar lagi.",
+      "AGENT_UNAVAILABLE": "Detail data saat ini tidak tersedia.",
       "LLM_ERROR": "Saya belum dapat menyiapkan jawaban saat ini. Silakan coba lagi.",
       "LLM_NOT_CONFIGURED": "Model AI belum diatur. Hubungi administrator.",
       "INVALID_TOOL_INPUT": "Saya belum cukup memahami permintaan ini untuk menjalankan laporan. Coba susun ulang pertanyaannya.",

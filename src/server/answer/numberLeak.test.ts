@@ -15,4 +15,10 @@ describe('leaksNumbers', () => {
     expect(leaksNumbers('It went from 1,000 to 2,500', [history])).toBe(true);
     expect(leaksNumbers('anything 5', [])).toBe(false);
   });
+  it('a spaced-digit join does not hide a short value next to a year', () => {
+    const tables = [t('currency', 'TotalAmount', 500)];
+    expect(leaksNumbers('In 2026 500 was billed', tables)).toBe(true);
+    expect(leaksNumbers('In 2026\u00A0500 was billed', tables)).toBe(true);
+    expect(leaksNumbers('In 2026 nothing was billed', tables)).toBe(false);
+  });
 });

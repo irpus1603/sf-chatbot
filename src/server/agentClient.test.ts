@@ -102,4 +102,32 @@ describe('askSalesforce', () => {
     expect(await p).toEqual({ ok: false, code: 'SF_UNAVAILABLE' });
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('honours a shorter per-call timeout', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation((_u: string, init: RequestInit) => new Promise((_res, rej) => {
+      init.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')));
+    }));
+    let done = false;
+    const p = askSalesforce(cfg, tokens, 'q', 'en', 10_000).then((r) => { done = true; return r; });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(done).toBe(true);
+    expect(await p).toEqual({ ok: false, code: 'SF_UNAVAILABLE' });
+  });
+
+  it('a retry after SESSION_EXPIRED gets only what is left of the budget', async () => {
+    vi.useFakeTimers();
+    fetchMock
+      .mockImplementationOnce(() => new Promise((res) => setTimeout(() => res(json(200, { ok: false, code: 'SESSION_EXPIRED' })), 8_000)))
+      .mockImplementation((_u: string, init: RequestInit) => new Promise((_res, rej) => {
+        init.signal?.addEventListener('abort', () => rej(new DOMException('aborted', 'AbortError')));
+      }));
+    let done = false;
+    const p = askSalesforce(cfg, tokens, 'q', 'en', 10_000).then((r) => { done = true; return r; });
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(done).toBe(true);
+    expect(await p).toEqual({ ok: false, code: 'SF_UNAVAILABLE' });
+  });
 });

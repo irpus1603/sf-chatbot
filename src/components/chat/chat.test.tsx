@@ -215,6 +215,13 @@ describe('ErrorNotice', () => {
       expect((screen.getByRole('alert').textContent ?? '').trim().length).toBeGreaterThan(10);
     });
   }
+  it('AGENT_UNAVAILABLE gives the exact copy in both locales', () => {
+    render(wrap(<ErrorNotice code="AGENT_UNAVAILABLE" folder="f" onAsk={vi.fn()} />));
+    expect(screen.getByRole('alert').textContent).toBe('Record details are unavailable right now.');
+    cleanup();
+    render(wrap(<ErrorNotice code="AGENT_UNAVAILABLE" folder="f" onAsk={vi.fn()} />, 'id'));
+    expect(screen.getByRole('alert').textContent).toBe('Detail data saat ini tidak tersedia.');
+  });
   it('NO_ACCESS names the folder', () => {
     render(wrap(<ErrorNotice code="NO_ACCESS" folder="AI Chatbot – Leadership" onAsk={vi.fn()} />));
     expect(screen.getByRole('alert').textContent).toContain('AI Chatbot – Leadership');

@@ -4,7 +4,7 @@ import type { LlmMessage, LlmProvider } from '@/server/llm';
 import { checkToolInput, toolDefs, type dispatchTool, type ToolOutput } from '@/server/tools/tools';
 import { composeAnswer, composeRecordAnswer, leaksNumbers, parseFinalAnswer, type Answer, type ComposeStats, type Lookup, type Run } from '@/server/answer/compose';
 import { leaksNumbers as leaksTableNumbers } from '@/server/answer/numberLeak';
-import type { AgentFailCode, AgentResult, AgentTable } from '@/server/agentClient';
+import { AGENT_TIMEOUT_MS, type AgentFailCode, type AgentResult, type AgentTable } from '@/server/agentClient';
 import { readCatalog, type Catalog } from '@/server/catalog/store';
 import { log as defaultLog, type Logger } from '@/server/log';
 import { isReportId } from '@/server/sf/reports';
@@ -45,6 +45,11 @@ export const HEARTBEAT_MS = 15_000;
 const MAX_RUNS = 3;
 const MAX_LOOKUPS = 3;
 const MAX_CONTEXT_TURNS = 5;
+// ask_salesforce gets min(AGENT_TIMEOUT_MS, time left - AGENT_MARGIN_MS) and is neither offered nor
+// run once less than AGENT_MIN_LEFT_MS of the answer deadline remains.
+const AGENT_MARGIN_MS = 5_000;
+const AGENT_MIN_LEFT_MS = 15_000;
+const AGENT_NO_TIME = 'Not enough time left for ask_salesforce. Answer now with what you have.';
 // Every run or lookup sent to the tool layer may reach Salesforce and uses up a slot. Exempt: inputs
 // rejected here before dispatch (schema, lookup allowlist) and a run refused for an unsupported
 // Report format or an unknown report_id (both NO_MATCH, raised before the report runs).
@@ -243,6 +248,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   let usedIds: string[] | null = null;
   let skill: string | undefined;
   let lastFailure: ErrorCode | null = null;
+  // lastFailure is an SF_UNAVAILABLE from an ask_salesforce call: shown as AGENT_UNAVAILABLE (Ruling R).
+  let agentDown = false;
   const filters: { field: string; operator?: string }[] = [];
   let completed = false;
   let timedOut = false;
@@ -264,10 +271,13 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       : { type: 'error', code: 'NO_MATCH', closest: closest() };
 
   async function* call(name: string, input: unknown): AsyncGenerator<ChatEvent, ToolOutput> {
-    const out = yield* wait(() => (name === 'ask_salesforce' ? dispatch(cfg, ctx, name, input, { locale }) : dispatch(cfg, ctx, name, input)));
-    if (!out.ok) lastFailure = out.code;
+    const agent = name === 'ask_salesforce';
+    const timeoutMs = Math.min(AGENT_TIMEOUT_MS, deadlineAt - now() - AGENT_MARGIN_MS);
+    const out = yield* wait(() => (agent ? dispatch(cfg, ctx, name, input, { locale, timeoutMs }) : dispatch(cfg, ctx, name, input)));
+    if (!out.ok) { lastFailure = out.code; agentDown = agent && out.code === 'SF_UNAVAILABLE'; }
     return out;
   }
+  const agentTimeLeft = () => deadlineAt - now() >= AGENT_MIN_LEFT_MS;
   const refused = (message: string): ToolOutput => ({ ok: false, code: 'INVALID_TOOL_INPUT', message });
   // Agent text shown to the user (or the model) only when it repeats no figure from that call's tables.
   const screened = (text: string | undefined, tables: AgentTable[]): string => {
@@ -283,7 +293,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     ({ role: 'tool', toolCallId: id, name, content: JSON.stringify(out) });
   // Rejected before dispatch: no Salesforce call, no step, no slot.
   const reject = (id: string, name: string, out: ToolOutput) => {
-    if (!out.ok) lastFailure = out.code;
+    if (!out.ok) { lastFailure = out.code; agentDown = false; }
     messages.push(toolMsg(id, name, out));
   };
   // Same allowlist checks lookupRecords makes before calling Salesforce.
@@ -305,7 +315,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   // note only when no Report is shown.
   const withNotes = (a: Answer, shown: string[] | undefined, recordOnly: boolean): Answer => {
     const want = new Set((shown ?? []).map((r) => r.trim().toLowerCase()));
-    const notes = recordNotes.filter((n) => (n.notFound ? recordOnly : n.refs.some((r) => want.has(r.toLowerCase())))).map((n) => n.text);
+    // A note without tables (NOT_FOUND or text-only) has no table to follow: shown only when no Report is.
+    const notes = recordNotes.filter((n) => (n.refs.length === 0 ? recordOnly : n.refs.some((r) => want.has(r.toLowerCase())))).map((n) => n.text);
     return notes.length ? { ...a, recordNotes: notes } : a;
   };
 
@@ -339,7 +350,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       llmTurns++;
       let reply;
       try {
-        reply = yield* wait(() => llm.complete(messages, tools));
+        const offered = agentEnabled && !agentTimeLeft() ? tools.filter((t) => t.name !== 'ask_salesforce') : tools;
+        reply = yield* wait(() => llm.complete(messages, offered));
       } catch (e) {
         if (e instanceof DeadlineExceeded) throw e;
         outcome = { type: 'error', code: 'LLM_ERROR' };
@@ -383,6 +395,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           }
           if (out.ok) {
             lastFailure = null;
+            agentDown = false;
             // Log only filter fields the report actually allows (never raw LLM text or values).
             const d = yield* wait(() => dispatch(cfg, ctx, 'describe_report', { report_id: input.report_id }));
             const allowed = new Set(d.ok ? (d.data as ReportInfo).filterableFields.map((f) => f.field) : []);
@@ -402,6 +415,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           const bad = checkToolInput(c.name, c.input);
           if (bad) { reject(c.id, c.name, bad); continue; }
           if (lookupSlots >= MAX_LOOKUPS) { messages.push(tool(c.id, c.name, refused('At most 3 ask_salesforce calls per answer'))); continue; }
+          if (!agentTimeLeft()) { messages.push(tool(c.id, c.name, refused(AGENT_NO_TIME))); continue; }
           yield mark({ type: 'step', step: 'agent' });
           // Sent to the agent: counts toward the cap whatever the result.
           lookupSlots++;
@@ -423,6 +437,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
               messages.push(tool(c.id, c.name, { ok: true, answer, tables }));
             } else {
               lastFailure = AGENT_FAILURE[r.code];
+              agentDown = r.code === 'SF_UNAVAILABLE';
               // A NOT_FOUND carries the agent's "nothing matched" text and no tables.
               const answer = r.code === 'NOT_FOUND' ? screened(r.answer, []) : '';
               if (answer) recordNotes.push({ text: answer, refs: [], notFound: true });
@@ -495,8 +510,10 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
         continue;
       }
       if (parsed.report_ids.length === 0) {
-        // Records only: needs at least one records ref that names a fetched table.
-        if (!(parsed.records ?? []).some((r) => lookups.some((l) => l.ref.toLowerCase() === r.trim().toLowerCase()))) {
+        // Records only: needs at least one records ref that names a fetched table, or, when no call
+        // returned a table, at least one agent note (text-only or NOT_FOUND), shown with the answer.
+        const namesTable = (parsed.records ?? []).some((r) => lookups.some((l) => l.ref.toLowerCase() === r.trim().toLowerCase()));
+        if (!namesTable && !(lookups.length === 0 && recordNotes.length > 0)) {
           messages.push(tool(fin.id, fin.name, refused(RECORDS_ONLY)));
           continue;
         }
@@ -534,6 +551,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     if (e instanceof DeadlineExceeded) timedOut = true;
     outcome = { type: 'error', code: 'LLM_ERROR' };
   }
+  if (outcome.type === 'error' && outcome.code === 'SF_UNAVAILABLE' && agentDown) outcome = { type: 'error', code: 'AGENT_UNAVAILABLE' };
   yield mark(outcome);
   completed = true;
   } finally {

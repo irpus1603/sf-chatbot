@@ -41,5 +41,6 @@ export type ErrorCode =
   | 'CHAT_FULL' // the chat already has the maximum number of turns
   | 'AUTH_ERROR' // Salesforce sign-in misconfigured (token endpoint error other than invalid_grant)
   | 'SETTINGS_CORRUPT' // the agent settings file is unreadable JSON or fails its schema
-  | 'INVALID_INPUT'; // agent settings input failed validation
+  | 'INVALID_INPUT' // agent settings input failed validation
+  | 'AGENT_UNAVAILABLE'; // chat only: an ask_salesforce call failed with SF_UNAVAILABLE and the turn ended on it
 export class AppError extends Error { constructor(public code: ErrorCode, message: string, public detail?: unknown) { super(message); } }

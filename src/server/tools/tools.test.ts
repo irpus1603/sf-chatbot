@@ -265,13 +265,13 @@ describe('ask_salesforce tool', () => {
     vi.mocked(getTokens).mockResolvedValue(tokens as never);
     const r = { ok: false as const, code: 'NOT_FOUND' as const, answer: 'none' };
     vi.mocked(askSalesforce).mockResolvedValue(r);
-    expect(await dispatchTool(agentCfg, ctx, 'ask_salesforce', { question: ' q ' }, { locale: 'id' })).toEqual({ ok: true, data: r });
-    expect(askSalesforce).toHaveBeenCalledWith(agentCfg, tokens, 'q', 'id');
+    expect(await dispatchTool(agentCfg, ctx, 'ask_salesforce', { question: ' q ' }, { locale: 'id', timeoutMs: 45_000 })).toEqual({ ok: true, data: r });
+    expect(askSalesforce).toHaveBeenCalledWith(agentCfg, tokens, 'q', 'id', 45_000);
   });
   it('maps a thrown SESSION_EXPIRED, missing tokens and an unconfigured agent', async () => {
     vi.mocked(askSalesforce).mockRejectedValue(new AppError('SESSION_EXPIRED', 'x'));
     expect(await dispatchTool(agentCfg, ctx, 'ask_salesforce', { question: 'q' })).toMatchObject({ ok: false, code: 'SESSION_EXPIRED' });
-    expect(askSalesforce).toHaveBeenCalledWith(agentCfg, expect.anything(), 'q', 'en');
+    expect(askSalesforce).toHaveBeenCalledWith(agentCfg, expect.anything(), 'q', 'en', undefined);
     vi.mocked(getTokens).mockResolvedValue(null);
     expect(await dispatchTool(agentCfg, ctx, 'ask_salesforce', { question: 'q' })).toMatchObject({ ok: false, code: 'SESSION_EXPIRED' });
     vi.mocked(askSalesforce).mockClear();
