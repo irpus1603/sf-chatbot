@@ -112,8 +112,10 @@ const digits = (s: string) => s.replace(/\D/g, '');
 function numericValues(tables: Table[]): Set<string> {
   const out = new Set<string>();
   for (const t of tables) {
+    // History rows hold old/new values of any field as text: a changed amount must not escape the check.
+    const history = t.columns.some((c) => c.field === 'OldValue') && t.columns.some((c) => c.field === 'NewValue');
     t.columns.forEach((c, i) => {
-      if (!NUMERIC_TYPES.has(c.type)) return;
+      if (!NUMERIC_TYPES.has(c.type) && !(history && (c.field === 'OldValue' || c.field === 'NewValue'))) return;
       for (const row of t.rows) {
         const v = row[i];
         if (typeof v !== 'number' && typeof v !== 'string') continue;
@@ -131,7 +133,9 @@ function numericValues(tables: Table[]): Set<string> {
 export function leaksNumbers(text: string, tables: Table[]): boolean {
   const values = numericValues(tables);
   if (!values.size) return false;
-  return (text.match(/\d+(?:[.,]\d+)*/g) ?? []).some((tok) => {
+  // Spaced thousands ("1 500 000", also with U+00A0 or U+202F) become one token.
+  const joined = text.replace(/(\d)[ \u00A0\u202F](?=\d{3}(?!\d))/g, '$1');
+  return (joined.match(/\d+(?:[.,]\d+)*/g) ?? []).some((tok) => {
     if (values.has(digits(tok))) return true;
     // A last group that is not 3 digits long is a decimal part ("1,500,000.00", "1.500.000,5"): compare the integer part too.
     const m = /^(.*\d)[.,](\d{1,2}|\d{4,})$/.exec(tok);
@@ -165,7 +169,11 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
       return fail('LLM_ERROR');
     }
     if (!sel) return fail('LLM_NOT_CONFIGURED');
-    llm = getProvider(sel);
+    try {
+      llm = getProvider(sel);
+    } catch {
+      return fail('LLM_ERROR');
+    }
   }
   // A corrupt settings file is not an expected failure: it throws (SETTINGS_CORRUPT) for the server to report.
   const settings = deps.settings ?? (await readAgentSettings(cfg));
@@ -205,7 +213,7 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
     { role: 'user', content: question },
   ];
   const fetched: Table[] = []; // ref tN is fetched[N-1]
-  let sawEmpty = false;
+  let sawEmpty = false; // a search or query came back with zero rows
   const addTable = (t: Table) => {
     fetched.push(t);
     return { ref: `t${fetched.length}`, untrusted_data: t };
@@ -244,8 +252,9 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
     } catch (e) {
       if (e instanceof Deadline) throw e;
       if (e instanceof AppError) {
-        if (e.code === 'INVALID_TOOL_INPUT' || e.code === 'NO_DATA') return toolErr(e.code, e.message);
-        if (e.code === 'SESSION_EXPIRED' || e.code === 'NO_ACCESS') throw new Fatal(e.code);
+        // Ruling J: one unreadable object should not end the question.
+        if (e.code === 'INVALID_TOOL_INPUT' || e.code === 'NO_DATA' || e.code === 'NO_ACCESS') return toolErr(e.code, e.message);
+        if (e.code === 'SESSION_EXPIRED') throw new Fatal(e.code);
       }
       throw new Fatal('SF_UNAVAILABLE');
     }
@@ -258,7 +267,8 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
       const t = m ? fetched[Number(m[1]) - 1] : undefined;
       if (t && !picked.includes(t)) picked.push(t);
     }
-    if (!picked.length && sawEmpty) return { ok: false, code: 'NOT_FOUND', answer: text };
+    // NOT_FOUND only when nothing in the run found data.
+    if (!picked.length && sawEmpty && !fetched.some((t) => t.rows.length > 0)) return { ok: false, code: 'NOT_FOUND', answer: text };
     return { ok: true, answer: text, tables: picked, sources: picked.map((t) => ({ object: t.object, fields: t.columns.map((c) => c.field) })) };
   }
 

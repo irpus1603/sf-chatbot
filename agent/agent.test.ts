@@ -3,12 +3,14 @@ import type { Config } from '@/server/config';
 import type { LlmMessage, LlmProvider, LlmTurn } from '@/server/llm';
 import type { ToolDef } from '@/server/tools/tools';
 import { AppError, type UserCtx } from '@/server/types';
+import { resolveEffectiveSelection } from '@/server/llm/settings';
 import { askAgent } from './agent';
 import { buildAgentPrompt } from './prompt';
 import { DEFAULT_SETTINGS, type AgentSettings } from './settings';
 import type { createSfTools, Table } from './sfTools';
 
 vi.mock('@/server/llm/settings', () => ({ resolveEffectiveSelection: vi.fn(async () => null) }));
+vi.mock('@/server/llm', () => ({ getProvider: vi.fn(() => { throw new Error('bad provider'); }) }));
 
 const cfg = { sfApiVersion: 'v62.0', dataDir: '/nonexistent' } as Config;
 const ctx = { userId: 'u1', instanceUrl: 'https://x.my.salesforce.com', accessToken: 'tok' } as UserCtx;
@@ -198,11 +200,49 @@ describe('askAgent', () => {
     expect(llm.complete).toHaveBeenCalledTimes(1);
   });
 
-  it('NO_ACCESS and SF_UNAVAILABLE from a tool end the loop', async () => {
-    for (const code of ['NO_ACCESS', 'SF_UNAVAILABLE'] as const) {
-      const tools = fakeTools({ query: () => { throw new AppError(code, 'x'); } });
-      const { llm } = fakeLlm([query(), answer('x')]);
-      expect(await ask(llm, tools as unknown as Tools)).toEqual({ ok: false, code });
+  it('NO_ACCESS from a tool goes back to the LLM (Ruling J)', async () => {
+    const tools = fakeTools({ describe: () => { throw new AppError('NO_ACCESS', 'No access to this object'); } });
+    const { llm, seen } = fakeLlm([call('describe_object', { object: 'Secret__c' }), answer('You cannot read that object.')]);
+    const r = await ask(llm, tools as unknown as Tools);
+    expect(JSON.parse(toolMsgs(seen[1].messages)[0].content)).toEqual({ ok: false, code: 'NO_ACCESS', error: 'No access to this object' });
+    expect(r).toMatchObject({ ok: true, answer: 'You cannot read that object.' });
+  });
+
+  it('SF_UNAVAILABLE from a tool ends the loop', async () => {
+    const tools = fakeTools({ query: () => { throw new AppError('SF_UNAVAILABLE', 'x'); } });
+    const { llm } = fakeLlm([query(), answer('x')]);
+    expect(await ask(llm, tools as unknown as Tools)).toEqual({ ok: false, code: 'SF_UNAVAILABLE' });
+    expect(llm.complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('a changed figure in a history table counts as a leak', async () => {
+    const hist: Table = {
+      title: 'Order history', object: 'OrderHistory', truncated: false,
+      columns: [
+        { field: 'Field', label: 'Field', type: 'string' },
+        { field: 'OldValue', label: 'Old value', type: 'string' },
+        { field: 'NewValue', label: 'New value', type: 'string' },
+        { field: 'CreatedDate', label: 'Changed on', type: 'datetime' },
+        { field: 'CreatedBy.Name', label: 'Changed by', type: 'string' },
+      ],
+      rows: [['TotalAmount', '1500000', '2000000', '2026-12-01T00:00:00Z', 'Sales A']],
+    };
+    const tools = fakeTools({ history: () => hist });
+    const { llm, seen } = fakeLlm([
+      call('history', { object: 'Order', record_id: '801000000000001' }),
+      answer('The amount changed from 1,500,000.', ['t1']),
+      answer('Was 1.500.000', ['t1']),
+    ]);
+    const r = await ask(llm, tools as unknown as Tools);
+    expect(seen[2].tools).toEqual(['answer']);
+    expect(r).toMatchObject({ ok: true, answer: '', tables: [hist] });
+  });
+
+  it('spaced thousands count as a leak (space, U+00A0, U+202F)', async () => {
+    for (const text of ['Total 1 500 000', 'Total 1\u00A0500\u00A0000', 'Total 1\u202F500\u202F000']) {
+      const tools = fakeTools();
+      const { llm } = fakeLlm([query(), answer(text, ['t1']), answer(text, ['t1'])]);
+      expect(await ask(llm, tools as unknown as Tools)).toMatchObject({ ok: true, answer: '' });
     }
   });
 
@@ -230,6 +270,19 @@ describe('askAgent', () => {
     const tools = fakeTools({ search: () => [] });
     const { llm } = fakeLlm([call('search', { text: '99999999' }), answer('No Order 99999999 was found.')]);
     expect(await ask(llm, tools as unknown as Tools)).toEqual({ ok: false, code: 'NOT_FOUND', answer: 'No Order 99999999 was found.' });
+  });
+
+  it('not NOT_FOUND when a later query found data', async () => {
+    const tools = fakeTools({ search: () => [] });
+    const { llm } = fakeLlm([call('search', { text: '12345678' }), query(), answer('Order 12345678 is Activated.')]);
+    expect(await ask(llm, tools as unknown as Tools)).toMatchObject({ ok: true, answer: 'Order 12345678 is Activated.', tables: [] });
+  });
+
+  it('a getProvider failure gives LLM_ERROR', async () => {
+    vi.mocked(resolveEffectiveSelection).mockResolvedValueOnce({ provider: 'openai', model: 'm', apiKey: 'k' } as never);
+    const tools = fakeTools();
+    const r = await askAgent(cfg, ctx, { question: 'hi', locale: 'en' }, { tools: tools as unknown as Tools, settings });
+    expect(r).toEqual({ ok: false, code: 'LLM_ERROR' });
   });
 
   it('not NOT_FOUND when nothing came back empty', async () => {
