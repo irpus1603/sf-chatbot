@@ -9,6 +9,6 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['src/**/*.test.{ts,tsx}', 'messages/**/*.test.ts'],
+    include: ['src/**/*.test.{ts,tsx}', 'messages/**/*.test.ts', 'agent/**/*.test.ts'],
   },
 });
