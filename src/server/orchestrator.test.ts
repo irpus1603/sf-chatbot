@@ -5,6 +5,7 @@ import type { ToolOutput } from '@/server/tools/tools';
 import { AppError, type GroupedResult, type ReportInfo, type UserCtx } from '@/server/types';
 vi.mock('@/server/catalog/store', () => ({ readCatalog: vi.fn(async () => ({ version: 1, reports: {}, skills: {}, records: { objects: {} } })) }));
 import { readCatalog } from '@/server/catalog/store';
+import { createHash } from 'node:crypto';
 import { answerQuestion, buildSystemPrompt, contextMessage, MAX_LLM_TURNS, type ChatEvent, type ContextTurn } from './orchestrator';
 
 const AMT = 's!CDF1';
@@ -44,7 +45,7 @@ function harness(turns: LlmTurn[], overrides: Record<string, ToolOutput> = {}) {
   const dispatch = vi.fn(async (_c: Config, _x: UserCtx, name: string, _input?: unknown): Promise<ToolOutput> => outs[name]);
   const lines: string[] = [];
   const logger = { info: (o: Record<string, unknown>) => void lines.push(JSON.stringify(o)) };
-  const run = async (q = 'secret question text', extra: { context?: ContextTurn[]; deadlineMs?: number; now?: () => number; cfg?: Config; locale?: 'en' | 'id' } = {}): Promise<ChatEvent[]> => {
+  const run = async (q = 'secret question text', extra: { context?: ContextTurn[]; deadlineMs?: number; now?: () => number; cfg?: Config; locale?: 'en' | 'id'; isTechnical?: () => Promise<boolean> } = {}): Promise<ChatEvent[]> => {
     const ev: ChatEvent[] = [];
     for await (const e of answerQuestion({ cfg, ctx, llm, dispatch, locale: 'en', logger, ...extra }, q)) ev.push(e);
     return ev;
@@ -1267,5 +1268,60 @@ describe('contextMessage records and notes', () => {
   });
   it('the agent prompt tells the model to use identifiers from the context', () => {
     expect(buildSystemPrompt('en', { skills: [], lookupEnabled: false, agentEnabled: true })).toContain('put its identifier from the context into your ask_salesforce question');
+  });
+});
+
+describe('setup questions for technical users (R7)', () => {
+  const SETUP = 'also for Salesforce setup: object relationships, fields, validation rules, flows, Apex triggers, workflow rules, approval processes';
+  const sha = (x: string) => createHash('sha256').update(x).digest('hex');
+  const skills = [{ slug: 's', name: 'S', whenToUse: 'w' }];
+  // SHA-256 of the prompts at base f03a4b4: non-technical prompts stay byte-identical.
+  const GOLDEN: Record<string, string> = {
+    'en-true': '94a6d563067cc3f940dd9ca6af39671712a03065dd814f04599b256b504a2378',
+    'en-false': '206198b1fa01cd59c8c785bbe4c7de5ad7fcd89814df08cffe9416366b84f618',
+    'id-true': '4475d5440dc803b0a273948b2a39c223669dbe62dab07aa3df3bc65618abd40e',
+    'id-false': '8ab2266d2326c1d21fd1f76784c6ce3fbb017e5c630f31aef59fa3525becba4a',
+  };
+  it('non-technical prompts are byte-identical to the base', () => {
+    for (const locale of ['en', 'id'] as const) {
+      for (const agentEnabled of [true, false]) {
+        const golden = GOLDEN[`${locale}-${agentEnabled}`];
+        expect(sha(buildSystemPrompt(locale, { skills, lookupEnabled: true, agentEnabled }))).toBe(golden);
+        expect(sha(buildSystemPrompt(locale, { skills, lookupEnabled: true, agentEnabled, technical: false }))).toBe(golden);
+      }
+    }
+  });
+  it('a technical user\'s Records step sends setup questions to ask_salesforce', () => {
+    const p = buildSystemPrompt('en', { skills: [], lookupEnabled: false, agentEnabled: true, technical: true });
+    expect(p).toContain(`use ask_salesforce for specific records, people, status and history; ${SETUP}. `);
+    expect(buildSystemPrompt('en', { skills: [], lookupEnabled: true, agentEnabled: false, technical: true })).not.toContain(SETUP);
+  });
+
+  const agentCfg = { ...cfg, agentUrl: 'http://127.0.0.1:4100', agentSecret: 's'.repeat(40) } as Config;
+  const first = async (isTechnical?: () => Promise<boolean>) => {
+    const h = harness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('q', { cfg: agentCfg, ...(isTechnical ? { isTechnical } : {}) });
+    const [msgs, tools] = vi.mocked(h.llm.complete).mock.calls[0] as unknown as [{ content: string }[], { name: string; description: string }[]];
+    return { prompt: msgs[0].content, ask: tools.find((t) => t.name === 'ask_salesforce')!.description, h };
+  };
+  it('answerQuestion works out technical once through deps and tells the model', async () => {
+    const isTechnical = vi.fn(async () => true);
+    const r = await first(isTechnical);
+    expect(isTechnical).toHaveBeenCalledTimes(1);
+    expect(r.prompt).toContain(SETUP);
+    expect(r.ask).toContain(SETUP);
+  });
+  it('a non-technical user, no lookup, or a lookup that throws gives the base prompt and tools', async () => {
+    for (const fn of [undefined, async () => false, async () => { throw new Error('users file unreadable'); }]) {
+      const r = await first(fn);
+      expect(r.prompt).not.toContain(SETUP);
+      expect(r.ask).not.toContain(SETUP);
+    }
+  });
+  it('without the agent the role is never looked up', async () => {
+    const isTechnical = vi.fn(async () => true);
+    const h = harness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('q', { isTechnical });
+    expect(isTechnical).not.toHaveBeenCalled();
   });
 });

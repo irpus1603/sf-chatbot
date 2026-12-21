@@ -41,6 +41,7 @@ vi.mock('@/server/llm/settings', async (importOriginal) => {
 
 import { loadConfig } from '@/server/config';
 import { saveTokens } from '@/server/auth/tokenStore';
+import { recordSignIn, setRole } from '@/server/auth/users';
 import { createSessionCookie } from '@/server/auth/session';
 import { clearReportCache } from '@/server/sf/reports';
 import { POST } from './route';
@@ -226,6 +227,18 @@ describe('POST /api/chat (in process)', () => {
     expect((await post('q', true, { conversationId: 'c'.repeat(41) })).res.status).toBe(400);
     expect((await post('q', true, { conversationId: 7 })).res.status).toBe(400);
     expect((await post('q', true, { conversationId: '' })).res.status).toBe(400);
+  });
+
+  it('gives the orchestrator the signed-in user\'s setup role (canUseSetupTools)', async () => {
+    fake.turns = [turn(call('final_answer', { report_ids: ['NONE'], text: 'x', headline_aggregate: A1, chart: null }))];
+    await post('q');
+    const deps = () => vi.mocked(orchestrator.answerQuestion).mock.calls.at(-1)![0];
+    expect(await deps().isTechnical!()).toBe(false);
+    await recordSignIn(loadConfig(), { userId: '005U', displayName: 'U' });
+    await setRole(loadConfig(), 'admin', '005U', 'technical');
+    fake.turns = [turn(call('final_answer', { report_ids: ['NONE'], text: 'x', headline_aggregate: A1, chart: null }))];
+    await post('q');
+    expect(await deps().isTechnical!()).toBe(true);
   });
 
   describe('chat history', () => {

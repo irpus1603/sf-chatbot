@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { loadConfig } from '@/server/config';
 import { getUserCtx } from '@/server/auth/userContext';
+import { canUseSetupTools } from '@/server/auth/admin';
 import { SESSION_COOKIE } from '@/server/auth/session';
 import { getProvider } from '@/server/llm';
 import { resolveEffectiveSelection } from '@/server/llm/settings';
@@ -32,8 +33,9 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) return NextResponse.json({ code: 'INVALID_TOOL_INPUT' }, { status: 400 });
 
   let ctx;
+  let tokens;
   try {
-    ({ ctx } = await getUserCtx(cfg, req.cookies.get(SESSION_COOKIE)?.value));
+    ({ ctx, tokens } = await getUserCtx(cfg, req.cookies.get(SESSION_COOKIE)?.value));
   } catch (e) {
     if (e instanceof AppError && e.code === 'SESSION_EXPIRED') return NextResponse.json({ code: 'SESSION_EXPIRED' }, { status: 401 });
     if (e instanceof AppError && e.code === 'AUTH_ERROR') return NextResponse.json({ code: 'AUTH_ERROR' }, { status: 502 });
@@ -74,6 +76,7 @@ export async function POST(req: NextRequest) {
   try {
     events = answerQuestion({
       cfg, ctx, llm: getProvider(sel), dispatch: dispatchTool, locale, context,
+      isTechnical: () => canUseSetupTools(cfg, tokens),
       logger: { info: (fields) => log.info({ ...fields, ...model }) },
     }, question);
   } catch {

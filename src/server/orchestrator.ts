@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Config } from '@/server/config';
 import type { LlmMessage, LlmProvider } from '@/server/llm';
-import { checkToolInput, toolDefs, type dispatchTool, type ToolOutput } from '@/server/tools/tools';
+import { checkToolInput, SETUP_SCOPE, toolDefs, type dispatchTool, type ToolOutput } from '@/server/tools/tools';
 import { composeAnswer, composeRecordAnswer, leaksNumbers, parseFinalAnswer, type Answer, type ComposeStats, type Diagram, type Lookup, type Run } from '@/server/answer/compose';
 import { leaksNumbers as leaksTableNumbers } from '@/server/answer/numberLeak';
 import { AGENT_TIMEOUT_MS, type AgentFailCode, type AgentResult, type AgentTable } from '@/server/agentClient';
@@ -97,7 +97,7 @@ const oneLine = (t: string, max: number) => t.replace(/\s+/g, ' ').trim().slice(
 
 export function buildSystemPrompt(
   locale: 'en' | 'id',
-  opts: { skills: PromptSkill[]; lookupEnabled: boolean; agentEnabled?: boolean },
+  opts: { skills: PromptSkill[]; lookupEnabled: boolean; agentEnabled?: boolean; technical?: boolean },
 ): string {
   const lang = locale === 'id' ? 'Bahasa Indonesia' : 'English';
   const { skills } = opts;
@@ -132,7 +132,7 @@ export function buildSystemPrompt(
   }
   if (agentEnabled) {
     lines.push(
-      `${step++}. Records: Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history. ` +
+      `${step++}. Records: Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history${opts.technical ? `; ${SETUP_SCOPE}` : ''}. ` +
         'For a question about specific records only, call ask_salesforce right away: do not list, describe or run Reports unless the question also asks for totals or trends. ' +
         `A table may show you only its first ${MODEL_ROWS} rows; rowCount is the full number and the user sees every row. Pass a standalone question (resolve 'this order' from the conversation). ` +
         'At most 3 ask_salesforce calls per answer; each returns a short answer and record tables numbered q1, q2, q3 and on, in order. ' +
@@ -180,6 +180,8 @@ type Deps = {
   context?: ContextTurn[];
   deadlineMs?: number;
   now?: () => number;
+  /** Whether the user may ask about Salesforce setup (canUseSetupTools); asked once per answer, only with the agent on. */
+  isTechnical?: () => Promise<boolean>;
 };
 type Listed = { id: string; name: string };
 
@@ -367,10 +369,15 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       logger.info({ event: 'catalog_read_failed' });
     }
     const skills = Object.entries(catalog.skills).filter(([, k]) => k.enabled).map(([slug, k]) => ({ slug, name: k.name, whenToUse: k.whenToUse }));
-    const tools = toolDefs(catalog, { agent: agentEnabled });
+    // A role lookup that fails counts as non-technical (fails closed).
+    let technical = false;
+    if (agentEnabled && deps.isTechnical) {
+      try { technical = (await deps.isTechnical()) === true; } catch { technical = false; }
+    }
+    const tools = toolDefs(catalog, { agent: agentEnabled, technical });
     const ctxMsg = contextMessage(deps.context ?? []);
     messages.push(
-      { role: 'system', content: buildSystemPrompt(locale, { skills, lookupEnabled: Object.keys(catalog.records.objects).length > 0, agentEnabled }) },
+      { role: 'system', content: buildSystemPrompt(locale, { skills, lookupEnabled: Object.keys(catalog.records.objects).length > 0, agentEnabled, technical }) },
       ...(ctxMsg ? [{ role: 'user' as const, content: ctxMsg }] : []),
       { role: 'user', content: question },
     );

@@ -258,6 +258,8 @@ const LOOKUP_DEF: ToolDef = {
   },
 };
 
+// Technical users (canUseSetupTools) may also send Salesforce setup questions to the agent.
+export const SETUP_SCOPE = 'also for Salesforce setup: object relationships, fields, validation rules, flows, Apex triggers, workflow rules, approval processes';
 const ASK_SF_DEF: ToolDef = {
   name: 'ask_salesforce',
   description:
@@ -269,6 +271,11 @@ const ASK_SF_DEF: ToolDef = {
     properties: { question: { type: 'string', minLength: 1, maxLength: MAX_AGENT_QUESTION, description: 'A standalone question, e.g. "What is the status of order 00012345?"' } },
     required: ['question'], additionalProperties: false,
   },
+};
+
+const ASK_SF_TECH_DEF: ToolDef = {
+  ...ASK_SF_DEF,
+  description: ASK_SF_DEF.description.replace('status or history (read-only', `status or history; ${SETUP_SCOPE} (read-only`),
 };
 
 const SKILL_DEFS: ToolDef[] = [
@@ -314,11 +321,14 @@ const AGENT_FINAL_DEF: ToolDef = {
 /**
  * TOOL_DEFS plus, before final_answer: ask_salesforce when the agent is configured (then
  * lookup_records is never offered), else lookup_records when an admin has allowed at least one
- * object; and list_skills/get_skill when at least one skill is enabled.
+ * object; and list_skills/get_skill when at least one skill is enabled. technical: the
+ * ask_salesforce description also names setup questions (definitions are otherwise unchanged).
  */
-export function toolDefs(catalog: Pick<Catalog, 'records'> & { skills?: Catalog['skills'] }, opts: { agent?: boolean } = {}): ToolDef[] {
+export function toolDefs(
+  catalog: Pick<Catalog, 'records'> & { skills?: Catalog['skills'] }, opts: { agent?: boolean; technical?: boolean } = {},
+): ToolDef[] {
   const extra: ToolDef[] = [];
-  if (opts.agent) extra.push(ASK_SF_DEF);
+  if (opts.agent) extra.push(opts.technical ? ASK_SF_TECH_DEF : ASK_SF_DEF);
   else if (Object.keys(catalog.records.objects).length > 0) extra.push(LOOKUP_DEF);
   if (Object.values(catalog.skills ?? {}).some((s) => s.enabled)) extra.push(...SKILL_DEFS);
   if (extra.length === 0) return TOOL_DEFS;
@@ -420,7 +430,8 @@ export async function dispatchTool(
         if (!cfg.agentUrl || !cfg.agentSecret) return invalid('Unknown tool: ask_salesforce');
         const tokens = await getTokens(cfg, ctx.userId);
         if (!tokens) throw new AppError('SESSION_EXPIRED', 'No stored tokens');
-        const technical = await canUseSetupTools(cfg, tokens);
+        // An unreadable role falls back to non-technical (fails closed) instead of failing the call.
+        const technical = await canUseSetupTools(cfg, tokens).catch(() => false);
         const data = await askSalesforce(cfg, tokens, p.value.question, opts.locale ?? 'en', opts.timeoutMs, technical);
         return { ok: true, data };
       }

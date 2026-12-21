@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Config } from '@/server/config';
 import { AppError, type ReportInfo, type UserCtx } from '@/server/types';
@@ -279,6 +280,27 @@ describe('ask_salesforce tool', () => {
     expect(askSalesforce).toHaveBeenLastCalledWith(agentCfg, tokens, 'q', 'en', undefined, true);
     expect(canUseSetupTools).toHaveBeenLastCalledWith(agentCfg, tokens);
     expect(checkToolInput('ask_salesforce', { question: 'q', technical: true })).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+  });
+  it('a role lookup that throws falls back to technical=false (R3)', async () => {
+    const tokens = { userId: 'u1', instanceUrl: 'https://x', accessToken: 't' };
+    vi.mocked(getTokens).mockResolvedValue(tokens as never);
+    vi.mocked(askSalesforce).mockResolvedValue({ ok: false, code: 'NOT_FOUND' });
+    vi.mocked(canUseSetupTools).mockRejectedValueOnce(new Error('users file unreadable'));
+    expect(await dispatchTool(agentCfg, ctx, 'ask_salesforce', { question: 'q' })).toMatchObject({ ok: true });
+    expect(askSalesforce).toHaveBeenLastCalledWith(agentCfg, tokens, 'q', 'en', undefined, false);
+  });
+  it('the ask_salesforce description mentions setup only for technical users; others are byte-identical', () => {
+    const SETUP = 'also for Salesforce setup: object relationships, fields, validation rules, flows, Apex triggers, workflow rules, approval processes';
+    const skills = { s: { name: 'S', whenToUse: 'w', instructions: 'i', reportIds: [], enabled: true } } as never;
+    const cat = { records: { objects: { Order: { fields: ['Name'] } } }, skills } as never;
+    const sha = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex');
+    // SHA-256 of the tool definitions at base f03a4b4.
+    expect(sha(toolDefs(cat, { agent: true }))).toBe('b780279c55bca92440bf3a7b37150340c90eef5a62151f3a1b488ec5c06db07f');
+    expect(sha(toolDefs(cat, { agent: true, technical: false }))).toBe('b780279c55bca92440bf3a7b37150340c90eef5a62151f3a1b488ec5c06db07f');
+    expect(sha(toolDefs(cat, { agent: false }))).toBe('b2fe3110126fb322beb50d68ef638bba6fd51aa07c9499eee7495d34234761db');
+    expect(sha(toolDefs(cat, { agent: false, technical: true }))).toBe('b2fe3110126fb322beb50d68ef638bba6fd51aa07c9499eee7495d34234761db');
+    const d = toolDefs(cat, { agent: true, technical: true }).find((t) => t.name === 'ask_salesforce')!.description;
+    expect(d).toContain(`about specific records, people, status or history; ${SETUP} (read-only`);
   });
   it('maps a thrown SESSION_EXPIRED, missing tokens and an unconfigured agent', async () => {
     vi.mocked(askSalesforce).mockRejectedValue(new AppError('SESSION_EXPIRED', 'x'));
