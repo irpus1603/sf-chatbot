@@ -57,6 +57,18 @@ describe('AnswerCard', () => {
     expect(screen.getByText('Dari data Salesforce')).toBeTruthy();
   });
 
+  it('shows a record table note as muted text under its title (I2)', () => {
+    const a = answer({
+      headline: { label: '', value: null, formatted: '' }, chart: null, table: { columns: [], rows: [] }, sources: [],
+      records: [{ ref: 'q1', title: 'Apex triggers on Order', columns: ['Name'], rows: [], note: 'not readable with your access' }],
+    });
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />));
+    const note = screen.getByText('not readable with your access');
+    expect(note.className).toContain('c-records__note');
+    const title = screen.getByText('Apex triggers on Order');
+    expect(title.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('shows the relationship diagram above the record tables, with its caption and label', () => {
     const a = answer({
       headline: { label: '', value: null, formatted: '' }, chart: null, table: { columns: [], rows: [] }, sources: [],

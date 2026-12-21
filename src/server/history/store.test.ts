@@ -171,6 +171,13 @@ describe('history store', () => {
     expect(ctx).not.toHaveProperty('diagram');
   });
 
+  it('toContext: idColumn -1 gives no ids; an object map gives its related objects (M4)', () => {
+    const setup: Answer = { ...answer, records: [{ ref: 'q1', title: 'Validation rules on Order', columns: ['Name'], rows: [['Rule_A']], idColumn: -1 }] };
+    expect('records' in toContext([turn('q', 1, setup)])[0]).toBe(false);
+    const map: Answer = { ...answer, records: [{ ref: 'q1', title: 'Quote relationships', columns: ['Direction', 'Field', 'Related object'], rows: [['outgoing', 'AccountId', 'Account']], idColumn: 2 }] };
+    expect(toContext([turn('q', 1, map)])[0].records).toEqual([{ title: 'Quote relationships', ids: ['Account'] }]);
+  });
+
   it('toContext carries record ids (max 10, empty cells keep their position) and notes; old turns stay unchanged', () => {
     const rows = [['', 'x'], ...Array.from({ length: 12 }, (_, i) => [`A${i}`, `N${i}`])];
     const mk = (idColumn?: number): Answer => ({

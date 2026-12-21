@@ -146,6 +146,10 @@ describe('askSalesforce diagram', () => {
     const r = await askSalesforce(cfg, tokens, 'q', 'en', undefined, true);
     expect(r).toMatchObject({ ok: true, diagram, tables: [{ kind: 'object_map', note: 'n' }] });
   });
+  it('accepts kind setup on tables (M4)', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { ...okBody, tables: [{ ...okBody.tables[0], kind: 'setup' }] }));
+    expect(await askSalesforce(cfg, tokens, 'q', 'en', undefined, true)).toMatchObject({ ok: true, tables: [{ kind: 'setup' }] });
+  });
   it('rejects more than 30 nodes', async () => {
     const nodes = Array.from({ length: 31 }, (_, i) => ({ id: `O${i}`, label: `O${i}` }));
     fetchMock.mockResolvedValueOnce(json(200, { ...okBody, diagram: { nodes, edges: [] } }));

@@ -3,7 +3,7 @@
 import { useLocale, useTranslations } from 'next-intl';
 import type { Answer } from '@/server/answer/compose';
 
-/* One looked-up records table: its title above, the same table styles as the results table,
+/* One looked-up records table: its title above (and the agent's note under it, muted), the same table styles as the results table,
    scrolling sideways on narrow screens. Booleans arrive as 'true'/'false' text. */
 export function RecordsTable({ records }: { records: Answer['records'][number] }) {
   const locale = useLocale();
@@ -20,6 +20,7 @@ export function RecordsTable({ records }: { records: Answer['records'][number] }
   return (
     <section className="c-records">
       <h3 className="c-card__caption">{records.title}</h3>
+      {records.note && <p className="c-records__note">{records.note}</p>}
       <div className="c-table-wrap" tabIndex={0} role="region" aria-label={records.title}>
         <table className="c-table">
           <thead>

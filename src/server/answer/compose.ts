@@ -22,7 +22,8 @@ export type FinalAnswerInput = {
 };
 
 export type Run = { ref: string; result: GroupedResult; info: ReportInfo };
-export type Lookup = { ref: string; result: LookupResult };
+// note and kind come from agent setup tables: object_map (relationships) or setup (automation lists and details).
+export type Lookup = { ref: string; result: LookupResult; note?: string; kind?: 'object_map' | 'setup' };
 
 export { formatValue, periodLabel };
 
@@ -41,7 +42,8 @@ export type Answer = {
   chart: { type: 'bar' | 'line' | 'pie'; categories: string[]; series: { key: string; name: string; data: (number | null)[] }[]; unit: 'currency' | 'number' } | null;
   table: { columns: string[]; rows: (string | number | null)[][] };
   sources: { reportId: string; reportName: string; url: string; period: string; filters: string[]; fetchedAt: string }[];
-  records: { ref: string; title: string; columns: string[]; rows: (string | number | null)[][]; idColumn?: number }[];
+  /** idColumn: the column whose cells identify rows in the chat context; -1 = none (setup tables). note: shown under the title. */
+  records: { ref: string; title: string; columns: string[]; rows: (string | number | null)[][]; idColumn?: number; note?: string }[];
   followUps: { label: string; question: string }[];
   notes: Note[];
   /** Add-on insights, every figure filled by code from the same runs; absent when none survive. */
@@ -192,13 +194,17 @@ function buildRecords(refs: string[] | undefined, lookups: Lookup[]): Answer['re
   for (const ref of [...new Set(refs ?? [])]) {
     const lk = lookups.find((l) => norm(l.ref) === norm(ref));
     if (!lk) continue;
-    const found = lk.result.columns.findIndex((c) => c.field === 'Name' || c.field === 'OrderReferenceNumber' || c.field.endsWith('Number'));
+    // An object map is identified by its related objects; automation lists and details give no context ids.
+    const found = lk.kind === 'object_map' ? lk.result.columns.findIndex((c) => c.label === 'Related object')
+      : lk.kind === 'setup' ? -1
+        : lk.result.columns.findIndex((c) => c.field === 'Name' || c.field === 'OrderReferenceNumber' || c.field.endsWith('Number'));
     records.push({
       ref: lk.ref,
       title: lk.result.objectLabel,
       columns: lk.result.columns.map((c) => c.label),
       rows: lk.result.rows.map((row) => row.map((c) => (typeof c === 'boolean' ? String(c) : c))),
-      idColumn: found < 0 ? 0 : found,
+      idColumn: lk.kind === 'setup' ? -1 : found < 0 ? 0 : found,
+      ...(lk.note ? { note: lk.note } : {}),
     });
   }
   return records;

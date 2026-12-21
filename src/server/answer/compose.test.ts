@@ -751,6 +751,26 @@ describe('record identifier column', () => {
   });
 });
 
+describe('setup tables in buildRecords', () => {
+  const cols = (labels: string[]) => labels.map((l) => ({ field: l, label: l, type: 'string' }));
+  const lk = (over: Partial<Lookup>, labels: string[]): Lookup => ({
+    ref: 'q1', ...over,
+    result: { object: 'Quote', objectLabel: 'T', droppedFields: [], total: 1, columns: cols(labels), rows: [labels.map((l) => `${l}-v`)] },
+  });
+  const rec = (l: Lookup) => composeRecordAnswer({ report_ids: [], text: 'ok', headline_aggregate: '', chart: null, records: ['q1'] }, [l], 'en').records[0];
+  it('object_map tables use the Related object column for context ids (M4)', () => {
+    expect(rec(lk({ kind: 'object_map' }, ['Direction', 'Field', 'Related object', 'Relationship', 'Relationship name'])).idColumn).toBe(2);
+  });
+  it('other setup tables give no context ids (idColumn -1) (M4)', () => {
+    expect(rec(lk({ kind: 'setup' }, ['Name', 'Active'])).idColumn).toBe(-1);
+  });
+  it('keeps a table note for the screen (I2); record tables are unchanged', () => {
+    expect(rec(lk({ kind: 'setup', note: 'not readable with your access' }, ['Name'])).note).toBe('not readable with your access');
+    const plain = rec(lk({}, ['Status', 'Name']));
+    expect(plain).toEqual({ ref: 'q1', title: 'T', columns: ['Status', 'Name'], rows: [['Status-v', 'Name-v']], idColumn: 1 });
+  });
+});
+
 describe('record charts', () => {
   const mkLk = (rows: (string | number | null)[][], valueType = 'currency', valueLabel = 'Amount'): Lookup => ({
     ref: 'q1',

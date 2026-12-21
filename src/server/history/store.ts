@@ -177,6 +177,8 @@ export function toContext(turns: StoredTurn[]): ContextTurn[] {
     if (t.reply) ctx.reply = t.reply;
     if (a) {
       const records = a.records
+        // idColumn -1: a setup table without record ids.
+        .filter((r) => r.idColumn === undefined || r.idColumn >= 0)
         .map((r) => ({
           title: r.title,
           // Empty cells keep their position (placeholder) so ordinals stay aligned with the table.

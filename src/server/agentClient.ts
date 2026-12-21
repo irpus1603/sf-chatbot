@@ -16,7 +16,7 @@ const tableSchema = z.object({
   rows: z.array(z.array(cell).max(60)).max(50),
   truncated: z.boolean(),
   note: z.string().max(1000).optional(),
-  kind: z.literal('object_map').optional(),
+  kind: z.enum(['object_map', 'setup']).optional(),
 });
 const diagramSchema = z.object({
   nodes: z.array(z.object({ id: z.string().max(200), label: z.string().max(200), center: z.literal(true).optional() })).max(30),

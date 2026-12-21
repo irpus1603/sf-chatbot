@@ -473,7 +473,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
             if (r.ok) {
               const tables = r.tables.map((t) => {
                 const ref = `q${lookups.length + 1}`;
-                lookups.push({ ref, result: toLookup(t) });
+                lookups.push({ ref, result: toLookup(t), ...(t.note ? { note: t.note } : {}), ...(t.kind ? { kind: t.kind } : {}) });
                 return { ref, ...t };
               });
               // The AI reads at most MODEL_ROWS rows per table (faster turns); the user's table keeps all rows.

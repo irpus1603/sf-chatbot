@@ -268,6 +268,7 @@
 .c-sources { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--g-hair); }
 .c-source { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--g-muted); }
 .c-records { display: flex; flex-direction: column; gap: 8px; }
+.c-records__note { margin: 0; font-size: 13px; color: var(--g-muted); }
 .c-source a { color: var(--g-ink-2); font-weight: 600; }
 .c-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .c-chip {

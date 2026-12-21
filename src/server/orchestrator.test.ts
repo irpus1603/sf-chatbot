@@ -1325,3 +1325,21 @@ describe('setup questions for technical users (R7)', () => {
     expect(isTechnical).not.toHaveBeenCalled();
   });
 });
+
+describe('agent setup tables reach the answer (I2, M4)', () => {
+  const agentCfg = { ...cfg, agentUrl: 'http://127.0.0.1:4100', agentSecret: 's'.repeat(40) } as Config;
+  const cols = (labels: string[]) => labels.map((l) => ({ field: l, label: l, type: 'string' }));
+  const map = { title: 'Quote relationships', object: 'Quote', kind: 'object_map', truncated: false,
+    columns: cols(['Direction', 'Field', 'Related object', 'Relationship', 'Relationship name']), rows: [['outgoing', 'AccountId', 'Account', 'lookup', 'Account']] };
+  const refused = { title: 'Apex triggers on Quote', object: 'Quote', kind: 'setup', truncated: false, columns: cols(['Name', 'Active', 'Events']), rows: [], note: 'not readable with your access' };
+  it('keeps the note and sets idColumn by kind', async () => {
+    const out: ToolOutput = { ok: true, data: { ok: true, answer: 'See the tables.', tables: [map, refused], sources: [] } };
+    const h = harness([
+      turn(tc('ask_salesforce', { question: 'How is Quote set up?' })),
+      turn(tc('final_answer', { report_ids: [], text: 'See the tables.', headline_aggregate: '', chart: null, records: ['q1', 'q2'] })),
+    ], { ask_salesforce: out });
+    const ev = await h.run('q', { cfg: agentCfg });
+    const a = ev.find((e) => e.type === 'answer');
+    expect(a && a.type === 'answer' && a.answer.records.map((r) => [r.idColumn, r.note])).toEqual([[2, undefined], [-1, 'not readable with your access']]);
+  });
+});
