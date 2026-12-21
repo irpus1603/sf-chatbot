@@ -758,6 +758,18 @@ describe('record charts', () => {
       expect(a.records).toHaveLength(1);
     }
   });
+  it('pie with a negative value gives no chart; bar keeps it', () => {
+    const neg = mkLk([['A', 10], ['B', -5]]);
+    expect(rec(rc({ type: 'pie' }), neg).chart).toBeNull();
+    expect(rec(rc({ type: 'bar' }), neg).chart?.categories).toEqual(['A', 'B']);
+  });
+  it('no chart when its ref is not among the shown records', () => {
+    const a = composeRecordAnswer({ report_ids: [], text: 'x {{count@q1}}', headline_aggregate: '', chart: null, records: ['q2'], record_chart: rc() } as FinalAnswerInput, [three, { ...three, ref: 'q2' }], 'en');
+    expect(a.chart).toBeNull();
+    expect(a.chartFrom).toBeUndefined();
+    const b = composeAnswer({ ...base({ chart: null }), records: [], record_chart: rc() } as FinalAnswerInput, [{ ref: 'r1', result, info }], [three], 'en', 'IDR');
+    expect(b.chart).toBeNull();
+  });
   it('a Report chart wins over a record chart', () => {
     const a = composeAnswer({ ...base(), records: ['q1'], record_chart: rc() } as FinalAnswerInput, [{ ref: 'r1', result, info }], [three], 'en', 'IDR');
     expect(a.chart?.categories).toContain('Connectivity');

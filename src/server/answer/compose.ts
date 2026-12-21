@@ -192,8 +192,10 @@ function buildRecords(refs: string[] | undefined, lookups: Lookup[]): Answer['re
  * A chart of one record table, using only values already in it: no grouping, counting or summing.
  * Null when the columns are missing or the value column is not purely numeric.
  */
-export function buildRecordChart(req: FinalAnswerInput['record_chart'], lookups: Lookup[]): { chart: NonNullable<Answer['chart']>; rows: number } | null {
+export function buildRecordChart(req: FinalAnswerInput['record_chart'], lookups: Lookup[], shownRefs: string[]): { chart: NonNullable<Answer['chart']>; rows: number } | null {
   if (!req) return null;
+  // The chart's table must be shown next to it.
+  if (!shownRefs.some((r) => norm(r) === norm(req.ref))) return null;
   const lk = lookups.find((l) => norm(l.ref) === norm(req.ref));
   if (!lk) return null;
   const { columns, rows } = lk.result;
@@ -209,6 +211,7 @@ export function buildRecordChart(req: FinalAnswerInput['record_chart'], lookups:
     points.push({ label: l === null || l === undefined || String(l) === '' ? '—' : String(l), value: v });
   }
   if (points.length < 1) return null;
+  if (req.type === 'pie' && points.some((p) => p.value < 0)) return null;
   const top = points.sort((a, b) => b.value - a.value).slice(0, Math.min(req.top_n ?? 10, 20));
   const col = columns[vi];
   return {
@@ -246,14 +249,15 @@ export function composeRecordAnswer(input: FinalAnswerInput, lookups: Lookup[], 
     text = STRINGS[locale].recordsFallback;
     notes.push('text_fallback');
   }
-  const rc = buildRecordChart(input.record_chart, lookups);
+  const records = buildRecords(input.records, lookups);
+  const rc = buildRecordChart(input.record_chart, lookups, records.map((r) => r.ref));
   return {
     text,
     headline: { label: '', value: null, formatted: '' },
     chart: rc?.chart ?? null,
     table: { columns: [], rows: [] },
     sources: [],
-    records: buildRecords(input.records, lookups),
+    records,
     followUps: [],
     notes,
     ...(rc ? { chartFrom: { records: rc.rows } } : {}),
@@ -321,8 +325,9 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
   const reportChart: Answer['chart'] = chartOk && req
     ? { type: req.type as 'bar' | 'line' | 'pie', categories, series, unit: allCurrency ? 'currency' : 'number' }
     : null;
+  const records = buildRecords(input.records, lookups);
   // A Report chart wins; otherwise a chart of one record table, if the model asked for one.
-  const recordChart = reportChart ? null : buildRecordChart(input.record_chart, lookups);
+  const recordChart = reportChart ? null : buildRecordChart(input.record_chart, lookups, records.map((r) => r.ref));
   const chart: Answer['chart'] = reportChart ?? recordChart?.chart ?? null;
 
   const table: Answer['table'] = {
@@ -520,9 +525,6 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
     }
     if (stats) stats.analysisDropped = dropped;
   }
-
-  // ---- records tables ----
-  const records = buildRecords(input.records, lookups);
 
   // ---- follow-ups (code-made, max 3) ----
   // "Show as table" is a client-side view toggle, not a question.
