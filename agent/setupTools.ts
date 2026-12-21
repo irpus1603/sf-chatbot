@@ -39,12 +39,15 @@ const synthetic = (name: string): FieldMeta => ({
 
 // A formula "names a blocked field" when any identifier token in it (string literals removed) is:
 //  - a field of the object that isBlockedField (incl. admin blockedFields), or that looks up a blocked object;
-//  - a path (Rel.Field, Rel__r.Field, $Record.Rel.Field) whose relationship or object is blocked, or whose
-//    last part is blocked by name for that object (a name check: the related object is not described);
+//  - a path (Rel.Field, Rel__r.Field, $Record.Rel.Field, $Record__Prior.Rel.Field) whose relationship or object
+//    is blocked, or whose last part is blocked for the object it ends on. A hop resolves through the object's
+//    describe (first hop only) or, later, only when it is a User relationship (Owner, CreatedBy,
+//    LastModifiedBy, any *By), which then applies the USER_FIELDS whitelist. A hop that cannot be resolved hides;
 //  - a global ($User.Email, $Organization.Phone): the last part is checked as a field of that object
 //    (User allows only USER_FIELDS);
 //  - an unknown single token that is blocked by name (functions such as ISBLANK pass).
 // Conservative on purpose: when in doubt, hide.
+const USER_REL = /^(owner|\w*by)$/i;
 export function namesBlockedField(text: string, d: Describe, extra: Set<string>): boolean {
   const code = text.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, ' ');
   const lower = new Map<string, FieldMeta>();
@@ -56,7 +59,7 @@ export function namesBlockedField(text: string, d: Describe, extra: Set<string>)
     let parts = token.split('.');
     let object = d.name;
     if (parts[0].startsWith('$')) {
-      if (parts[0].toLowerCase() === '$record') parts = parts.slice(1);
+      if (/^\$record(__prior)?$/i.test(parts[0])) parts = parts.slice(1);
       else if (parts.length === 1) continue;
       else { object = parts[0].slice(1); parts = parts.slice(1); }
     }
@@ -69,8 +72,8 @@ export function namesBlockedField(text: string, d: Describe, extra: Set<string>)
     let objects = [object];
     for (const seg of parts.slice(0, -1)) {
       const m = objects.length === 1 && objects[0] === d.name ? lower.get(seg.toLowerCase()) : undefined;
-      const targets = m?.referenceTo.length ? m.referenceTo : [seg.replace(/__r$/i, '__c')];
-      if (targets.some(isBlockedObject) || (m && isBlockedField(d.name, m, extra))) return true;
+      const targets = m?.referenceTo.length ? m.referenceTo : USER_REL.test(seg) ? ['User'] : null;
+      if (!targets || targets.some(isBlockedObject) || (m && isBlockedField(d.name, m, extra))) return true;
       objects = targets;
     }
     const last = synthetic(parts[parts.length - 1]);

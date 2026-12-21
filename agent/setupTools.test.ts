@@ -242,10 +242,31 @@ describe('automationDetail', () => {
     "$User.Email = 'x'",
     'ContactId != null',
     'Owner.ProfileId != null',
+    'ISBLANK(Account.Owner.Username)',
+    "Opportunity.Owner.Alias = 'x'",
+    'Account.CreatedBy.CommunityNickname != null',
+    'Opportunity.LastModifiedBy.FederationIdentifier != null',
+    '$Record__Prior.ContactId != null',
+    '$Record__Prior.Account.Owner.Username != null',
+    'Account.Parent.Name != null',
+    'Unknown__r.Name != null',
   ])('validation rule formula naming a blocked field is hidden: %s', async (formula) => {
     const { tools } = make(vr(formula));
     const t = await tools.automationDetail('validation_rule', 'Quote', 'Check_Discount');
     expect(t.rows.find((r) => r[0] === 'Condition')![1]).toBe(HIDDEN);
+  });
+
+  it.each([
+    'Discount__c > 0.2',
+    "ISPICKVAL(Status, 'Draft')",
+    "Owner.Title = 'x'",
+    'Account.Name != null',
+    'Account.Owner.Title != null',
+    '$Record__Prior.Discount__c != Discount__c',
+  ])('ordinary formula is shown: %s', async (formula) => {
+    const { tools } = make(vr(formula));
+    const t = await tools.automationDetail('validation_rule', 'Quote', 'Check_Discount');
+    expect(t.rows.find((r) => r[0] === 'Condition')![1]).toBe(formula);
   });
 
   it('validation rule formula naming an admin-blocked field is hidden', async () => {
