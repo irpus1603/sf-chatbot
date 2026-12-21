@@ -39,5 +39,7 @@ export type ErrorCode =
   | 'NO_MATCH' | 'NO_DATA' | 'NO_ACCESS' | 'SESSION_EXPIRED' | 'SF_UNAVAILABLE'
   | 'LLM_ERROR' | 'LLM_NOT_CONFIGURED' | 'INVALID_TOOL_INPUT'
   | 'CHAT_FULL' // the chat already has the maximum number of turns
-  | 'AUTH_ERROR'; // Salesforce sign-in misconfigured (token endpoint error other than invalid_grant)
+  | 'AUTH_ERROR' // Salesforce sign-in misconfigured (token endpoint error other than invalid_grant)
+  | 'SETTINGS_CORRUPT' // the agent settings file is unreadable JSON or fails its schema
+  | 'INVALID_INPUT'; // agent settings input failed validation
 export class AppError extends Error { constructor(public code: ErrorCode, message: string, public detail?: unknown) { super(message); } }
