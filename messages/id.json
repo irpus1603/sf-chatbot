@@ -172,6 +172,13 @@
     "test_other": "Pengujian gagal.",
     "test_session": "Sesi Anda telah berakhir. Silakan masuk lagi.",
     "baseUrlChangeHint": "Mengubah base URL akan menghapus kunci yang tersimpan. Masukkan kunci lagi.",
+    "serviceAccount": "JSON akun layanan",
+    "serviceAccountFile": "Berkas akun layanan",
+    "serviceAccountSaved": "Akun layanan tersimpan (…{last4})",
+    "region": "Wilayah",
+    "regionHint": "Gunakan global, atau wilayah seperti asia-southeast2.",
+    "saInvalid": "JSON akun layanan tidak valid: {field}.",
+    "vertexRoleHint": "Akun layanan memerlukan peran Vertex AI User.",
     "tabs": {
       "label": "Bagian pengaturan",
       "aiModel": "Model AI",

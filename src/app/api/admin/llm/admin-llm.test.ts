@@ -192,3 +192,39 @@ describe('POST /api/admin/llm/test', () => {
     expect((await post({ provider: 'openai' }, { origin: 'https://evil.example' })).status).toBe(403);
   });
 });
+
+describe('/api/admin/llm vertex', () => {
+  const sa = (extra = '') => JSON.stringify({ type: 'service_account', project_id: 'proj-one', client_email: 'a@proj-one.iam.gserviceaccount.com', private_key: `-----BEGIN PRIVATE KEY-----\nTOPSECRETKEY${extra}\n-----END PRIVATE KEY-----\n`, private_key_id: 'kid0000WXYZ' });
+
+  it('accepts a long service account for vertex, but 500 chars max for openai', async () => {
+    const long = sa('x'.repeat(2000));
+    expect(long.length).toBeGreaterThan(500);
+    const ok = await put({ provider: 'vertex', model: 'gemini-2.5-flash', apiKey: long, region: 'global' });
+    expect(ok.status).toBe(200);
+    const body = await ok.json();
+    expect(body.providers.vertex).toMatchObject({ hasKey: true, keyLast4: 'WXYZ', region: 'global' });
+    expect(JSON.stringify(body)).not.toContain('TOPSECRETKEY');
+    expect((await put({ provider: 'openai', model: 'm', apiKey: 'k'.repeat(501) })).status).toBe(400);
+    expect((await put({ provider: 'vertex', model: 'm', apiKey: 'k'.repeat(10001) })).status).toBe(400);
+  });
+
+  it('region on a non-vertex provider, or a bad region, is 400', async () => {
+    expect((await put({ provider: 'openai', model: 'm', region: 'global' })).status).toBe(400);
+    expect((await put({ provider: 'vertex', model: 'm', region: 'Mars/1' })).status).toBe(400);
+  });
+
+  it('an invalid service account gives 400 SA_INVALID with the field and no JSON text', async () => {
+    const bad = JSON.stringify({ type: 'service_account', project_id: 'p1', client_email: 'e@x', private_key: 'SECRETPEM-1234567', private_key_id: '' });
+    const res = await put({ provider: 'vertex', model: 'm', apiKey: bad });
+    expect(res.status).toBe(400);
+    const text = await res.text();
+    expect(JSON.parse(text)).toEqual({ code: 'SA_INVALID', field: 'private_key_id' });
+    expect(text).not.toContain('SECRETPEM');
+  });
+
+  it('Test uses the saved region', async () => {
+    await put({ provider: 'vertex', model: 'm', apiKey: sa(), region: 'asia-southeast2' });
+    const res = await POST(req('POST', { provider: 'vertex' }, { url: `${URL_}/test` }));
+    expect(res.status).toBe(200);
+  });
+});

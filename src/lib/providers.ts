@@ -11,7 +11,7 @@ export const PROVIDER_LABELS: Record<ProviderId, string> = {
   vertex: 'Gemini (Vertex)',
 };
 
-const VERTEX_REGION_RE = /^(global|[a-z]+-[a-z]+\d+)$/;
+export const VERTEX_REGION_RE = /^(global|[a-z]+-[a-z]+\d+)$/;
 
 export type LlmSelection = { provider: ProviderId; model: string; apiKey: string; baseUrl?: string; region?: string };
 

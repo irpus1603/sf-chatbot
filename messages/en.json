@@ -172,6 +172,13 @@
     "test_other": "The test failed.",
     "test_session": "Your session has expired. Sign in again.",
     "baseUrlChangeHint": "Changing the base URL removes the saved key. Enter the key again.",
+    "serviceAccount": "Service account JSON",
+    "serviceAccountFile": "Service account file",
+    "serviceAccountSaved": "Service account saved (…{last4})",
+    "region": "Region",
+    "regionHint": "Use global, or a region such as asia-southeast2.",
+    "saInvalid": "The service account JSON is not valid: {field}.",
+    "vertexRoleHint": "The service account needs the Vertex AI User role.",
     "tabs": {
       "label": "Settings sections",
       "aiModel": "AI model",

@@ -5,10 +5,12 @@ import { PROVIDER_IDS, isCompleteSelection, type LlmSelection, type ProviderId }
 import type { Config } from '@/server/config';
 import { open, seal } from '@/server/crypto';
 import { log } from '@/server/log';
+import { parseServiceAccount } from '@/server/llm/vertex';
 
 type StoredProvider = {
   model: string;
   baseUrl?: string;
+  region?: string;
   keySealed?: string;
   keyLast4?: string;
   updatedAt: number;
@@ -16,7 +18,7 @@ type StoredProvider = {
 };
 type StoredFile = { version: 1; active: ProviderId | null; providers: Partial<Record<ProviderId, StoredProvider>> };
 
-export type ProviderView = { model: string; baseUrl?: string; hasKey: boolean; keyLast4?: string; updatedAt?: number };
+export type ProviderView = { model: string; baseUrl?: string; region?: string; hasKey: boolean; keyLast4?: string; updatedAt?: number };
 export type SettingsView = {
   active: ProviderId | null;
   source: 'settings' | 'env' | 'none';
@@ -28,6 +30,7 @@ export type UpdateInput = {
   provider: ProviderId;
   model?: string;
   baseUrl?: string | null;
+  region?: string;
   apiKey?: string;
   clearKey?: boolean;
   makeActive?: boolean;
@@ -89,6 +92,7 @@ function toSelection(cfg: Config, id: ProviderId, p: StoredProvider | undefined)
   }
   const sel: LlmSelection = { provider: id, model: p.model, apiKey };
   if (id === 'custom' && p.baseUrl) sel.baseUrl = p.baseUrl;
+  if (id === 'vertex') sel.region = p.region ?? 'global';
   return isCompleteSelection(sel) ? { sel, problem: null } : { sel: null, problem: 'incomplete' };
 }
 
@@ -113,6 +117,7 @@ export async function readSettingsView(cfg: Config): Promise<SettingsView> {
     const p = f.providers[id];
     const v: ProviderView = { model: p?.model ?? '', hasKey: !!p?.keySealed };
     if (id === 'custom' && p?.baseUrl) v.baseUrl = p.baseUrl;
+    if (id === 'vertex' && p?.region) v.region = p.region;
     if (p?.keySealed && p.keyLast4) v.keyLast4 = p.keyLast4;
     if (p) v.updatedAt = p.updatedAt;
     providers[id] = v;
@@ -138,7 +143,7 @@ export async function readSettingsView(cfg: Config): Promise<SettingsView> {
 let chain: Promise<unknown> = Promise.resolve();
 
 /** Serialised so two concurrent saves cannot lose each other's change. */
-export function updateProvider(cfg: Config, userId: string, input: UpdateInput): Promise<{ changed: ('model' | 'baseUrl' | 'key' | 'active')[] }> {
+export function updateProvider(cfg: Config, userId: string, input: UpdateInput): Promise<{ changed: ('model' | 'baseUrl' | 'region' | 'key' | 'active')[] }> {
   const run = chain.then(() => doUpdate(cfg, userId, input));
   chain = run.catch(() => undefined);
   return run;
@@ -150,9 +155,10 @@ async function doUpdate(cfg: Config, userId: string, input: UpdateInput) {
   const prev = f.providers[id];
   const next: StoredProvider = { model: prev?.model ?? '', updatedAt: Date.now(), updatedBy: userId };
   if (prev?.baseUrl) next.baseUrl = prev.baseUrl;
+  if (prev?.region) next.region = prev.region;
   if (prev?.keySealed) next.keySealed = prev.keySealed;
   if (prev?.keyLast4) next.keyLast4 = prev.keyLast4;
-  const changed: ('model' | 'baseUrl' | 'key' | 'active')[] = [];
+  const changed: ('model' | 'baseUrl' | 'region' | 'key' | 'active')[] = [];
 
   if (input.model !== undefined && input.model !== next.model) { next.model = input.model; changed.push('model'); }
   if (id === 'custom' && input.baseUrl !== undefined) {
@@ -168,11 +174,14 @@ async function doUpdate(cfg: Config, userId: string, input: UpdateInput) {
       }
     }
   }
+  if (id === 'vertex' && input.region !== undefined && input.region !== next.region) { next.region = input.region; changed.push('region'); }
   let plainKey: string | undefined;
   if (input.apiKey) {
+    // Throws Error('SA_INVALID:<field>') before anything is stored; the message never holds values.
+    const last4 = id === 'vertex' ? parseServiceAccount(input.apiKey).private_key_id.slice(-4) : input.apiKey.slice(-4);
     plainKey = input.apiKey;
     next.keySealed = seal(input.apiKey, cfg.tokenKey);
-    next.keyLast4 = input.apiKey.slice(-4);
+    next.keyLast4 = last4;
     changed.push('key');
   } else if (input.clearKey && next.keySealed) {
     delete next.keySealed;
@@ -187,6 +196,7 @@ async function doUpdate(cfg: Config, userId: string, input: UpdateInput) {
     }
     const sel: LlmSelection = { provider: id, model: next.model, apiKey };
     if (id === 'custom' && next.baseUrl) sel.baseUrl = next.baseUrl;
+    if (id === 'vertex') sel.region = next.region ?? 'global';
     if (!isCompleteSelection(sel)) throw new Error('INCOMPLETE');
     if (f.active !== id) { f.active = id; changed.push('active'); }
   }

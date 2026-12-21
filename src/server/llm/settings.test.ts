@@ -157,4 +157,44 @@ describe('llm settings store', () => {
     await updateProvider(c, 'u1', { provider: 'custom', baseUrl: 'http://c.local/v1', apiKey: KEY });
     expect((await getSavedSelection(c, 'custom'))).toMatchObject({ baseUrl: 'http://c.local/v1', apiKey: KEY });
   });
+
+  describe('vertex', () => {
+    const SA = JSON.stringify({ type: 'service_account', project_id: 'proj-1', client_email: 'a@proj-1.iam.gserviceaccount.com', private_key: '-----BEGIN PRIVATE KEY-----\nSECRETBODY\n-----END PRIVATE KEY-----\n', private_key_id: 'abcdef123456WXYZ' });
+
+    it('seals the JSON, keeps private_key out of the file, keyLast4 is the last 4 of private_key_id', async () => {
+      const c = mk();
+      await updateProvider(c, 'u1', { provider: 'vertex', model: 'gemini-2.5-flash', apiKey: SA, region: 'asia-southeast2' });
+      const raw = await fs.readFile(file(), 'utf8');
+      expect(raw).not.toContain('private_key');
+      expect(raw).not.toContain('SECRETBODY');
+      const v = (await readSettingsView(c)).providers.vertex;
+      expect(v).toMatchObject({ hasKey: true, keyLast4: 'WXYZ', region: 'asia-southeast2', model: 'gemini-2.5-flash' });
+      expect(await getSavedSelection(c, 'vertex')).toMatchObject({ provider: 'vertex', apiKey: SA, region: 'asia-southeast2' });
+    });
+
+    it('saving only the model keeps the sealed key', async () => {
+      const c = mk();
+      await updateProvider(c, 'u1', { provider: 'vertex', model: 'm1', apiKey: SA });
+      const before = JSON.parse(await fs.readFile(file(), 'utf8')).providers.vertex.keySealed;
+      await updateProvider(c, 'u1', { provider: 'vertex', model: 'm2' });
+      await updateProvider(c, 'u1', { provider: 'vertex', region: 'us-central1' });
+      const after = JSON.parse(await fs.readFile(file(), 'utf8')).providers.vertex;
+      expect(after.keySealed).toBe(before);
+      expect(after).toMatchObject({ model: 'm2', region: 'us-central1', keyLast4: 'WXYZ' });
+    });
+
+    it('an invalid service account throws SA_INVALID:<field> and saves nothing', async () => {
+      const bad = JSON.stringify({ type: 'service_account', project_id: 'p', client_email: 'e', private_key_id: 'abcdefgh' });
+      await expect(updateProvider(mk(), 'u1', { provider: 'vertex', model: 'm', apiKey: bad })).rejects.toThrow('SA_INVALID:private_key');
+      await expect(fs.readFile(file(), 'utf8')).rejects.toThrow();
+    });
+
+    it('effective selection defaults region to global; region is ignored for other providers', async () => {
+      const c = mk();
+      await updateProvider(c, 'u1', { provider: 'vertex', model: 'm', apiKey: SA, makeActive: true });
+      expect(await resolveEffectiveSelection(c)).toMatchObject({ provider: 'vertex', region: 'global' });
+      await updateProvider(c, 'u1', { provider: 'openai', model: 'm', apiKey: KEY, region: 'us-central1' });
+      expect((await readSettingsView(c)).providers.openai.region).toBeUndefined();
+    });
+  });
 });

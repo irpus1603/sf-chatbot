@@ -17,7 +17,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const wrap = (ui: React.ReactNode) => <NextIntlClientProvider locale="en" messages={en}>{ui}</NextIntlClientProvider>;
 
-type Prov = { model: string; baseUrl?: string; hasKey: boolean; keyLast4?: string };
+type Prov = { model: string; baseUrl?: string; hasKey: boolean; keyLast4?: string; region?: string };
 const empty: Prov = { model: '', hasKey: false };
 function view(over: Record<string, unknown> = {}, providers: Record<string, Prov> = {}) {
   return {
@@ -56,6 +56,44 @@ describe('LlmSettings', () => {
     expect(groups).toEqual(['OpenAI', 'Claude', 'Gemini', 'DeepSeek', 'Sahabat', 'Custom', 'Gemini (Vertex)']);
     expect(screen.getAllByLabelText('Base URL')).toHaveLength(1);
     expect(within(card('Custom')).getByLabelText('Base URL')).toBeTruthy();
+  });
+
+  it('vertex card has a service account textarea, a file input and a region field', async () => {
+    await mount(view());
+    const c = card('Gemini (Vertex)');
+    const ta = within(c).getByLabelText('Service account JSON') as HTMLTextAreaElement;
+    expect(ta.tagName).toBe('TEXTAREA');
+    expect(ta.getAttribute('autocomplete')).toBe('off');
+    expect(ta.getAttribute('spellcheck')).toBe('false');
+    expect((within(c).getByLabelText('Service account file') as HTMLInputElement).accept).toBe('application/json,.json');
+    expect((within(c).getByLabelText('Region') as HTMLInputElement).placeholder).toBe('global');
+    expect(within(c).queryByLabelText('API key')).toBeNull();
+    expect(screen.getAllByLabelText('Service account JSON')).toHaveLength(1);
+  });
+
+  it('choosing a file fills the textarea; Save sends it with the region', async () => {
+    const fn = await mount(view());
+    const c = card('Gemini (Vertex)');
+    const file = new File(['{"type":"service_account"}'], 'sa.json', { type: 'application/json' });
+    await userEvent.upload(within(c).getByLabelText('Service account file'), file);
+    await waitFor(() => expect((within(c).getByLabelText('Service account JSON') as HTMLTextAreaElement).value).toBe('{"type":"service_account"}'));
+    await userEvent.type(within(c).getByLabelText('Model'), 'gemini-2.5-flash');
+    await userEvent.type(within(c).getByLabelText('Region'), 'asia-southeast2');
+    await userEvent.click(within(c).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fn.mock.calls.some((x) => x[1]?.method === 'PUT')).toBe(true));
+    expect(JSON.parse(fn.mock.calls.find((x) => x[1]?.method === 'PUT')![1]!.body as string))
+      .toEqual({ provider: 'vertex', model: 'gemini-2.5-flash', region: 'asia-southeast2', apiKey: '{"type":"service_account"}' });
+  });
+
+  it('saved vertex shows the service account hint; SA_INVALID shows the field', async () => {
+    await mount(view({}, { vertex: { model: 'm', hasKey: true, keyLast4: 'WXYZ', region: 'global' } }),
+      (url, init) => (init?.method === 'PUT' ? json({ code: 'SA_INVALID', field: 'private_key' }, 400) : json(view({}, { vertex: { model: 'm', hasKey: true, keyLast4: 'WXYZ', region: 'global' } }))));
+    const c = card('Gemini (Vertex)');
+    expect(within(c).getByText('Service account saved (…WXYZ)')).toBeTruthy();
+    await userEvent.click(within(c).getByRole('button', { name: 'Replace' }));
+    await userEvent.type(within(c).getByLabelText('Service account JSON'), 'junk');
+    await userEvent.click(within(c).getByRole('button', { name: 'Save' }));
+    expect(await within(c).findByText(/private_key/)).toBeTruthy();
   });
 
   it('shows a saved key as last four and leaves the input empty', async () => {
