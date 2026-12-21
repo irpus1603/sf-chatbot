@@ -168,11 +168,11 @@ export const TOOL_DEFS: ToolDef[] = [
       '{{diff@rA,rB:<aggKey>[:<groupValue>]}} (rA minus rB), {{change@rA,rB:<aggKey>[:<groupValue>]}} (percent change from rB to rA), ' +
       '{{gap@r1:<aggKey>:<groupA>|<groupB>}}, {{avg@r1:<aggKey>}}, {{rank@r1:<aggKey>:<groupValue>}}, {{topshare@r1:<aggKey>:<K>}} (top K groups, K 1-10) and {{groups@r1}}; ' +
       'never claim causes or outside facts. ' +
-      'Set report_ids to ["NONE"] when no Report fits the question, or to [] with records for an answer from records only.',
+      'Set report_ids to ["NONE"] when no Report fits the question.',
     inputSchema: {
       type: 'object',
       properties: {
-        report_ids: { type: 'array', items: { type: 'string' }, minItems: 0, maxItems: 3, description: 'The Reports used (1 to 3), ["NONE"] when no Report fits, or [] for an answer from records only (records must then list at least one ref)' },
+        report_ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 3, description: 'The Reports used (1 to 3), or ["NONE"] when no Report fits' },
         text: { type: 'string', maxLength: 2000, description: 'Answer text with placeholders instead of numbers' },
         headline_aggregate: { type: 'string', description: 'Aggregate key for the headline figure' },
         headline_ref: { type: 'string', description: 'Run (r1..r3) the headline comes from; default r1' },
@@ -277,6 +277,27 @@ const SKILL_DEFS: ToolDef[] = [
   },
 ];
 
+// With the agent on, final_answer also accepts report_ids [] for an answer from records only.
+const BASE_FINAL = TOOL_DEFS.find((t) => t.name === 'final_answer')!;
+const baseProps = BASE_FINAL.inputSchema.properties as Record<string, Record<string, unknown>>;
+const AGENT_FINAL_DEF: ToolDef = {
+  ...BASE_FINAL,
+  description: BASE_FINAL.description.replace(
+    'Set report_ids to ["NONE"] when no Report fits the question.',
+    'Set report_ids to ["NONE"] when no Report fits the question, or to [] with records for an answer from records only.',
+  ),
+  inputSchema: {
+    ...BASE_FINAL.inputSchema,
+    properties: {
+      ...baseProps,
+      report_ids: {
+        ...baseProps.report_ids, minItems: 0,
+        description: 'The Reports used (1 to 3), ["NONE"] when no Report fits, or [] for an answer from records only (records must then list at least one ref)',
+      },
+    },
+  },
+};
+
 /**
  * TOOL_DEFS plus, before final_answer: ask_salesforce when the agent is configured (then
  * lookup_records is never offered), else lookup_records when an admin has allowed at least one
@@ -289,7 +310,8 @@ export function toolDefs(catalog: Pick<Catalog, 'records'> & { skills?: Catalog[
   if (Object.values(catalog.skills ?? {}).some((s) => s.enabled)) extra.push(...SKILL_DEFS);
   if (extra.length === 0) return TOOL_DEFS;
   const i = TOOL_DEFS.findIndex((t) => t.name === 'final_answer');
-  return [...TOOL_DEFS.slice(0, i), ...extra, ...TOOL_DEFS.slice(i)];
+  const tail = TOOL_DEFS.slice(i).map((t) => (opts.agent && t.name === 'final_answer' ? AGENT_FINAL_DEF : t));
+  return [...TOOL_DEFS.slice(0, i), ...extra, ...tail];
 }
 
 const invalid = (message: string): ToolOutput => ({ ok: false, code: 'INVALID_TOOL_INPUT', message });

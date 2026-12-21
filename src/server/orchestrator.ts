@@ -253,7 +253,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   let ranAny = false; // a run_report, lookup_records or ask_salesforce was sent this turn
   const agentEnabled = !!(cfg.agentUrl && cfg.agentSecret);
   // The agent's answer texts that passed the number-leak check, in call order.
-  const recordNotes: string[] = [];
+  // refs: the lookup refs of that call's tables; notFound: a NOT_FOUND text (no tables).
+  const recordNotes: { text: string; refs: string[]; notFound?: boolean }[] = [];
   const askedBefore = !!deps.context?.at(-1)?.clarify;
 
   const closest = () => listed.slice(0, 3).map((r) => r.name);
@@ -300,7 +301,13 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     return f === undefined ? null : refused(`Field "${f}" is not available for lookup`);
   };
 
-  const withNotes = (a: Answer): Answer => (recordNotes.length ? { ...a, recordNotes: [...recordNotes] } : a);
+  // A note goes with its records: kept when the answer shows one of that call's tables; a NOT_FOUND
+  // note only when no Report is shown.
+  const withNotes = (a: Answer, shown: string[] | undefined, recordOnly: boolean): Answer => {
+    const want = new Set((shown ?? []).map((r) => r.trim().toLowerCase()));
+    const notes = recordNotes.filter((n) => (n.notFound ? recordOnly : n.refs.some((r) => want.has(r.toLowerCase())))).map((n) => n.text);
+    return notes.length ? { ...a, recordNotes: notes } : a;
+  };
 
   // 'finding' is sent the first time the AI looks at the Reports, so small talk never shows it.
   const finding = function* (): Generator<ChatEvent> {
@@ -412,12 +419,13 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
                 return { ref, ...t };
               });
               const answer = screened(r.answer, r.tables);
-              if (answer) recordNotes.push(answer);
+              if (answer) recordNotes.push({ text: answer, refs: tables.map((t) => t.ref) });
               messages.push(tool(c.id, c.name, { ok: true, answer, tables }));
             } else {
               lastFailure = AGENT_FAILURE[r.code];
               // A NOT_FOUND carries the agent's "nothing matched" text and no tables.
               const answer = r.code === 'NOT_FOUND' ? screened(r.answer, []) : '';
+              if (answer) recordNotes.push({ text: answer, refs: [], notFound: true });
               messages.push(tool(c.id, c.name, {
                 ok: false, code: r.code, message: `The Salesforce records agent could not answer (${r.code})`, ...(answer ? { answer } : {}),
               }));
@@ -481,6 +489,11 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
         messages.push(tool(fin.id, fin.name, { ok: false, code: 'INVALID_TOOL_INPUT', message: 'final_answer did not match the schema' }));
         continue;
       }
+      if (parsed.report_ids.length === 0 && !agentEnabled) {
+        // Without the agent, report_ids [] is invalid, as before.
+        messages.push(tool(fin.id, fin.name, { ok: false, code: 'INVALID_TOOL_INPUT', message: 'final_answer did not match the schema' }));
+        continue;
+      }
       if (parsed.report_ids.length === 0) {
         // Records only: needs at least one records ref that names a fetched table.
         if (!(parsed.records ?? []).some((r) => lookups.some((l) => l.ref.toLowerCase() === r.trim().toLowerCase()))) {
@@ -488,7 +501,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
           continue;
         }
         usedIds = [];
-        outcome = { type: 'answer', answer: withNotes(composeRecordAnswer(parsed, lookups, locale)) };
+        outcome = { type: 'answer', answer: withNotes(composeRecordAnswer(parsed, lookups, locale), parsed.records, true) };
         break;
       }
       if (parsed.report_ids[0] === 'NONE') { outcome = endError(); break; }
@@ -510,7 +523,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       }
       if (outcome) break;
       const stats: ComposeStats = { analysisDropped: 0 };
-      outcome = { type: 'answer', answer: withNotes(composeAnswer(parsed, runs, lookups, locale, cfg.currency, stats)) };
+      outcome = { type: 'answer', answer: withNotes(composeAnswer(parsed, runs, lookups, locale, cfg.currency, stats), parsed.records, false) };
       if (parsed.analysis) analysisDropped = stats.analysisDropped;
     }
     if (!outcome) {

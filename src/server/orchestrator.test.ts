@@ -1014,6 +1014,52 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
     expect(ev.at(-1)).toEqual({ type: 'error', code: 'SESSION_EXPIRED' });
   });
 
+  it('without the agent, report_ids [] with records is refused as before and not composed', async () => {
+    vi.mocked(readCatalog).mockResolvedValueOnce({ version: 1, reports: {}, skills: {}, records: { objects: { Opportunity: { fields: ['Name'] } } } });
+    const lookupData = { object: 'Opportunity', objectLabel: 'Opportunity', columns: [{ field: 'Name', label: 'Name', type: 'string' }], rows: [['Deal']], droppedFields: [], total: 1 };
+    const h = harness([
+      turn(tc('lookup_records', { object: 'Opportunity', fields: ['Name'] })),
+      turn(tc('final_answer', recFinal())),
+      turn(tc('final_answer', final({ report_ids: ['NONE'] }))),
+    ], { lookup_records: { ok: true, data: lookupData } });
+    const ev = await h.run();
+    expect(ev.some((e) => e.type === 'answer')).toBe(false);
+    const msgs = toolContents(h);
+    expect(msgs.some((c) => c.includes('final_answer did not match the schema'))).toBe(true);
+    expect(msgs.some((c) => c.includes('ask_salesforce'))).toBe(false);
+    const fin = (vi.mocked(h.llm.complete).mock.calls[0][1] as unknown as { name: string; inputSchema: { properties: { report_ids: { minItems: number } } } }[])
+      .find((t) => t.name === 'final_answer')!;
+    expect(fin.inputSchema.properties.report_ids.minItems).toBe(1);
+  });
+
+  it('a Report answer carries an agent note only when it lists that call\'s table', async () => {
+    const steps = () => [turn(tc('list_reports')), turn(tc('run_report', { report_id: RID }), ask())];
+    const without = agentHarness([...steps(), turn(tc('final_answer', final()))], agentOk('Order is Activated.'));
+    const a = (await without.run('q', { cfg: agentCfg })).at(-1)!;
+    expect(a.type).toBe('answer');
+    expect(a.type === 'answer' && a.answer.recordNotes).toBeUndefined();
+    const withRef = agentHarness([...steps(), turn(tc('final_answer', final({ records: ['q1'] })))], agentOk('Order is Activated.'));
+    const b = (await withRef.run('q', { cfg: agentCfg })).at(-1)!;
+    expect(b.type === 'answer' && b.answer.recordNotes).toEqual(['Order is Activated.']);
+  });
+
+  it('a NOT_FOUND note is kept only when no Report is shown', async () => {
+    const twoCalls = (fin: Record<string, unknown>) => {
+      const h = agentHarness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID }), ask(), ask()), turn(tc('final_answer', fin))]);
+      let i = 0;
+      const base = h.dispatch.getMockImplementation()!;
+      h.dispatch.mockImplementation(async (c, x, name, input) => {
+        if (name !== 'ask_salesforce') return base(c, x, name, input);
+        return ++i === 1 ? { ok: true, data: { ok: false, code: 'NOT_FOUND', answer: 'No quote matched.' } } : agentOk('Order is Activated.');
+      });
+      return h;
+    };
+    const rec = (await twoCalls(recFinal()).run('q', { cfg: agentCfg })).at(-1)!;
+    expect(rec.type === 'answer' && rec.answer.recordNotes).toEqual(['No quote matched.', 'Order is Activated.']);
+    const rep = (await twoCalls(final({ records: ['q1'] })).run('q', { cfg: agentCfg })).at(-1)!;
+    expect(rep.type === 'answer' && rep.answer.recordNotes).toEqual(['Order is Activated.']);
+  });
+
   it('refuses ask_salesforce in the final phase', async () => {
     const h = agentHarness([...Array.from({ length: MAX_LLM_TURNS - 2 }, () => turn(tc('list_reports'))), turn(ask()), turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
     await h.run('q', { cfg: agentCfg });

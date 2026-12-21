@@ -246,9 +246,13 @@ describe('ask_salesforce tool', () => {
     expect(names.at(-1)).toBe('final_answer');
     expect(toolDefs(some).map((t) => t.name)).not.toContain('ask_salesforce');
   });
-  it('final_answer allows an empty report_ids list', () => {
-    const fin = TOOL_DEFS.find((t) => t.name === 'final_answer')!;
-    expect((fin.inputSchema as { properties: { report_ids: { minItems: number } } }).properties.report_ids.minItems).toBe(0);
+  it('final_answer allows an empty report_ids list only with the agent', () => {
+    const minOf = (defs: typeof TOOL_DEFS) =>
+      (defs.find((t) => t.name === 'final_answer')!.inputSchema as { properties: { report_ids: { minItems: number } } }).properties.report_ids.minItems;
+    expect(minOf(toolDefs(some, { agent: true }))).toBe(0);
+    expect(minOf(toolDefs(some))).toBe(1);
+    expect(minOf(TOOL_DEFS)).toBe(1);
+    expect(toolDefs(some, { agent: true }).find((t) => t.name === 'final_answer')!.description).toContain('or to [] with records');
   });
   it('checks the question length (1 to 1000)', () => {
     expect(checkToolInput('ask_salesforce', { question: 'status of order 00012345' })).toBeNull();
