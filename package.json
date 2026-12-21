@@ -4,14 +4,16 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build && node scripts/build-agent.mjs",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
     "eval": "tsx --env-file-if-exists=.env scripts/eval-llm.ts",
     "cert:lan": "bash scripts/make-lan-cert.sh",
     "start:lan": "next build && node --env-file-if-exists=.env server.mjs",
-    "serve:lan": "node --env-file-if-exists=.env server.mjs"
+    "serve:lan": "node --env-file-if-exists=.env server.mjs",
+    "build:agent": "node scripts/build-agent.mjs",
+    "agent:dev": "tsx --env-file-if-exists=.env agent/main.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.22.0",
@@ -31,6 +33,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6.3.1",
+    "esbuild": "^0.28.2",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "jsdom": "^31.3.0",
