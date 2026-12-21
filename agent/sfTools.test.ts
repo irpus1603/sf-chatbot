@@ -80,6 +80,13 @@ describe('sfTools', () => {
     expect(r.map((x) => x.name)).toEqual(['Order']);
   });
 
+  it('records the time of each Salesforce call', async () => {
+    const { tools } = make();
+    await tools.findObjects('o');
+    expect(tools.sfMs()).toHaveLength(tools.calls());
+    expect(tools.calls()).toBeGreaterThan(0);
+  });
+
   it('describe removes blocked fields', async () => {
     const { tools } = make();
     const d = await tools.describe('Order');

@@ -122,6 +122,21 @@ describe('answerQuestion', () => {
     expect(line.failure).toEqual({ where: 'llm', status: 429 });
   });
 
+  it('logs the time of each AI step and tool call, names and ms only', async () => {
+    const h = harness([turn(tc('list_reports')), turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run();
+    const steps = JSON.parse(h.lines.at(-1)!).steps as { k: string; ms: number }[];
+    expect(steps.map((x) => x.k)).toEqual(['llm', 'list_reports', 'llm']);
+    for (const x of steps) expect(typeof x.ms).toBe('number');
+  });
+
+  it('logs the time of a failed AI step', async () => {
+    const h = harness([]);
+    (h.llm.complete as any).mockRejectedValueOnce(new Error('boom'));
+    await h.run();
+    expect(JSON.parse(h.lines.at(-1)!).steps.map((x: { k: string }) => x.k)).toEqual(['llm']);
+  });
+
   it('logs the network code of an AI connection failure', async () => {
     const h = harness([]);
     (h.llm.complete as any).mockRejectedValueOnce(new AppError('LLM_ERROR', 'The AI service is unavailable', { status: 0, net: 'ETIMEDOUT' }));

@@ -153,6 +153,7 @@ describe('agent server', () => {
     const lines = logSpy.mock.calls.map((c: unknown[]) => c[0] as Record<string, unknown>).filter((l: Record<string, unknown>) => l.event === 'agent_ask');
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ code: 'OK', sfCalls: 0, objects: ['Order', 'Account'] });
+    expect(lines[0]).toMatchObject({ llmMs: [], sfMs: [] });
     expect(typeof lines[0].ms).toBe('number');
     const dump = JSON.stringify(logSpy.mock.calls);
     for (const s of ['ZZQUESTIONZZ', 'tok', UID, 'acme']) expect(dump).not.toContain(s);

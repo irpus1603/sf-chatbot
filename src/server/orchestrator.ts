@@ -263,6 +263,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   let timedOut = false;
   let analysisDropped: number | undefined;
   let llmTurns = 0;
+  // Time spent in each AI step and tool call, in order, for the log: names and ms only.
+  const steps: { k: string; ms: number }[] = [];
   // Why a turn ended in LLM_ERROR: the AI service's HTTP status or the error's class name, never its message.
   let failure: { where: 'llm' | 'internal'; status?: number; net?: string; name?: string } | undefined;
   const describe = (where: 'llm' | 'internal', e: unknown) => {
@@ -288,7 +290,13 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   async function* call(name: string, input: unknown): AsyncGenerator<ChatEvent, ToolOutput> {
     const agent = name === 'ask_salesforce';
     const timeoutMs = Math.min(AGENT_TIMEOUT_MS, deadlineAt - now() - AGENT_MARGIN_MS);
-    const out = yield* wait(() => (agent ? dispatch(cfg, ctx, name, input, { locale, timeoutMs }) : dispatch(cfg, ctx, name, input)));
+    const t0 = now();
+    let out: ToolOutput;
+    try {
+      out = yield* wait(() => (agent ? dispatch(cfg, ctx, name, input, { locale, timeoutMs }) : dispatch(cfg, ctx, name, input)));
+    } finally {
+      steps.push({ k: name, ms: now() - t0 });
+    }
     if (!out.ok) { lastFailure = out.code; agentDown = agent && out.code === 'SF_UNAVAILABLE'; }
     return out;
   }
@@ -366,7 +374,12 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       let reply;
       try {
         const offered = agentEnabled && !agentTimeLeft() ? tools.filter((t) => t.name !== 'ask_salesforce') : tools;
-        reply = yield* wait(() => llm.complete(messages, offered));
+        const t0 = now();
+        try {
+          reply = yield* wait(() => llm.complete(messages, offered));
+        } finally {
+          steps.push({ k: 'llm', ms: now() - t0 });
+        }
       } catch (e) {
         if (e instanceof DeadlineExceeded) throw e;
         failure = describe('llm', e);
@@ -587,6 +600,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       reply: outcome?.type === 'reply' ? true : undefined,
       code: !completed ? 'ABORTED' : timedOut ? 'TIMEOUT' : outcome?.type === 'error' ? outcome.code : undefined,
       llmTurns,
+      steps,
       analysisDropped,
       failure,
     });

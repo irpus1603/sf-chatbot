@@ -20,7 +20,7 @@ export type AgentResult =
   // `answer` is set only with NOT_FOUND: the model's own "nothing matched" text.
   | { ok: false; code: FailCode; answer?: string };
 type Tools = ReturnType<typeof createSfTools>;
-type Deps = { llm?: LlmProvider; tools?: Tools; settings?: AgentSettings; now?: () => number };
+type Deps = { llm?: LlmProvider; tools?: Tools; settings?: AgentSettings; now?: () => number; onLlmMs?: (ms: number) => void };
 
 export const MAX_TURNS = 8;
 export const MAX_SF_CALLS = 6;
@@ -171,11 +171,14 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
     }
   }
   async function complete(defs: ToolDef[]): Promise<LlmTurn> {
+    const t0 = Date.now();
     try {
       return await wait(() => llm!.complete(messages, defs));
     } catch (e) {
       if (e instanceof Deadline) throw e;
       throw new Fatal('LLM_ERROR');
+    } finally {
+      deps.onLlmMs?.(Date.now() - t0);
     }
   }
 

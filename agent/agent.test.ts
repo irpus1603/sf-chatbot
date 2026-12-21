@@ -42,6 +42,7 @@ function fakeTools(o: Partial<Record<'findObjects' | 'describe' | 'query' | 'sea
     search: wrap(o.search ?? (() => [orderSearch([['801000000000001', '12345678']])])),
     history: wrap(o.history ?? (() => ({ ...orderSearch([]), object: 'OrderHistory' }))),
     calls: () => n,
+    sfMs: () => [],
   };
   return t;
 }
@@ -88,6 +89,14 @@ describe('askAgent', () => {
     expect(seen[0].tools.sort()).toEqual(['answer', 'describe_object', 'find_objects', 'history', 'query', 'search']);
     expect(seen[0].messages[0]).toMatchObject({ role: 'system' });
     expect(seen[0].messages[1]).toEqual({ role: 'user', content: 'Who owns order 12345678?' });
+  });
+
+  it('reports the time of each AI step', async () => {
+    const tools = fakeTools();
+    const { llm } = fakeLlm([call('search', { text: '12345678' }), query(), answer('Order 12345678 is Activated.', ['t1', 't2'])]);
+    const ms: number[] = [];
+    await askAgent(cfg, ctx, { question: 'Who owns order 12345678?', locale: 'en' }, { llm, tools: tools as unknown as Tools, settings, onLlmMs: (x) => ms.push(x) });
+    expect(ms).toHaveLength(3);
   });
 
   it('two Orders matching one number: both rows are returned', async () => {

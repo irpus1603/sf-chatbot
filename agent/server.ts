@@ -121,6 +121,8 @@ export function createAgentServer(cfg: Config & { agentPort: number }, deps: Age
 
     const ctx: UserCtx = { userId, instanceUrl: origin, accessToken };
     let sfCalls = 0;
+    let sfMs: number[] = [];
+    const llmMs: number[] = [];
     let code = 'OK';
     let objects: string[] = [];
     try {
@@ -128,9 +130,10 @@ export function createAgentServer(cfg: Config & { agentPort: number }, deps: Age
       const tools = createSfTools(cfg, ctx, { cacheKey: sha256hex(accessToken), extra: new Set(settings.blockedFields) });
       let result: AgentResult;
       try {
-        result = await ask(cfg, ctx, { question, locale }, { tools, settings });
+        result = await ask(cfg, ctx, { question, locale }, { tools, settings, onLlmMs: (ms) => llmMs.push(ms) });
       } finally {
         sfCalls = tools.calls();
+        sfMs = tools.sfMs();
       }
       code = result.ok ? 'OK' : result.code;
       if (result.ok) objects = [...new Set(result.sources.map((s) => s.object))];
@@ -144,7 +147,7 @@ export function createAgentServer(cfg: Config & { agentPort: number }, deps: Age
       log.info({ event: 'agent_error', name: e instanceof Error ? e.name : 'unknown', errCode: e instanceof AppError ? e.code : undefined });
       return { status: 500, body: { code } };
     } finally {
-      log.info({ event: 'agent_ask', ms: Date.now() - started, code, sfCalls, objects });
+      log.info({ event: 'agent_ask', ms: Date.now() - started, code, sfCalls, objects, llmMs, sfMs });
     }
   }
 

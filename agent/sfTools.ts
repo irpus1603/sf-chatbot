@@ -57,14 +57,20 @@ type RawField = {
 export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: string; extra: Set<string>; run?: typeof runSf }) {
   const run = opts.run ?? runSf;
   let count = 0;
+  // Duration of each Salesforce call in ms (sf CLI start-up included), for the timing log.
+  const sfMs: number[] = [];
+  const timed = async <T>(p: () => Promise<T>): Promise<T> => {
+    const t0 = Date.now();
+    try { return await p(); } finally { sfMs.push(Date.now() - t0); }
+  };
   const base = `/services/data/${cfg.sfApiVersion}`;
   const rest = async (path: string): Promise<unknown> => {
     count++;
-    return run(cfg, ctx, ['api', 'request', 'rest', path], { raw: true });
+    return timed(() => run(cfg, ctx, ['api', 'request', 'rest', path], { raw: true }));
   };
   const soql = async (q: string): Promise<{ records?: Record<string, unknown>[] } | null> => {
     count++;
-    return (await run(cfg, ctx, ['data', 'query', '-q', q])) as { records?: Record<string, unknown>[] } | null;
+    return (await timed(() => run(cfg, ctx, ['data', 'query', '-q', q]))) as { records?: Record<string, unknown>[] } | null;
   };
 
   // Internal describe: keeps ALL fields so buildAgentQuery applies the block rules itself.
@@ -240,5 +246,5 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
     };
   }
 
-  return { findObjects, describe, query, search, history, calls: () => count };
+  return { findObjects, describe, query, search, history, calls: () => count, sfMs: () => [...sfMs] };
 }
