@@ -24,7 +24,7 @@ const DESC: Record<string, Describe> = {
   Account: mk('Account', [
     f('Name'), f('PersonEmail', { type: 'email' }), ref('OwnerId', 'Owner', ['User']),
   ]),
-  User: mk('User', [f('Name'), f('Email', { type: 'email' }), f('Title')]),
+  User: mk('User', [ref('ManagerId', 'Manager', ['User']), ref('AccountId', 'Account', ['Account']), f('Name'), f('Email', { type: 'email' }), f('Title')]),
   Contact: mk('Contact', [f('Name')]),
 };
 const describeFn = async (o: string) => {
@@ -32,6 +32,8 @@ const describeFn = async (o: string) => {
   return DESC[o];
 };
 const run = (input: Parameters<typeof buildAgentQuery>[0]) => buildAgentQuery(input, describeFn, new Set());
+
+import { AppError } from '../src/server/types';
 
 describe('buildAgentQuery', () => {
   it('builds a 2-hop path', async () => {
@@ -46,6 +48,8 @@ describe('buildAgentQuery', () => {
     ['Owner.Email', /not available/],
     ['What.Name', /not available/],
     ['A.B.C.D', /too deep|not available/],
+    ['Owner.Manager.Name', /not available/],
+    ['Owner.Account.Name', /not available/],
     ['Account.Bogus', /Bogus/],
     ['Account;DROP', /not available/],
   ])('refuses %s', async (field, msg) => {
@@ -55,6 +59,9 @@ describe('buildAgentQuery', () => {
     await expect(run({ object: 'Contact', fields: ['Name'] })).rejects.toThrow();
     DESC.Hidden = { ...mk('Hidden', [f('Name')]), queryable: false };
     await expect(run({ object: 'Hidden', fields: ['Name'] })).rejects.toThrow();
+  });
+  it('throws AppError', async () => {
+    await expect(run({ object: 'Order', fields: ['Nope'] })).rejects.toBeInstanceOf(AppError);
   });
   it('caps limit at 50', async () => {
     expect((await run({ object: 'Order', fields: ['Id'], limit: 500 })).soql).toMatch(/LIMIT 50$/);

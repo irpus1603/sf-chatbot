@@ -1,5 +1,6 @@
 // Path-aware, read-only SOQL builder for the Salesforce agent. Structured input only.
 import { isBlockedField, isBlockedObject, USER_FIELDS, type FieldMeta } from './policy';
+import { AppError } from '../src/server/types';
 import { API_NAME, NUMERIC, OPS, likeStr, literal, type LookupOp } from '../src/server/sf/records';
 
 export type Describe = { name: string; label: string; queryable: boolean; fields: Map<string, FieldMeta> };
@@ -17,10 +18,7 @@ const DEFAULT_LIMIT = 10;
 const MAX_IN = 20;
 const MAX_SEGMENTS = 3;
 
-class QueryError extends Error {
-  code = 'INVALID_TOOL_INPUT';
-}
-const bad = (msg: string) => new QueryError(msg);
+const bad = (msg: string) => new AppError('INVALID_TOOL_INPUT', msg);
 const na = (p: unknown) => bad(`Field "${String(p).slice(0, 80)}" is not available for lookup`);
 
 type Resolved = { path: string; meta: FieldMeta };
@@ -42,6 +40,10 @@ export async function buildAgentQuery(
     return d;
   };
 
+  // One check for hop and final fields: User exposes only USER_FIELDS (none are references, so no hop leaves User).
+  const fieldAllowed = (obj: string, m: FieldMeta) =>
+    !(obj.toLowerCase() === 'user' && !USER_FIELDS.has(m.name)) && !isBlockedField(obj, m, extra);
+
   const resolve = async (token: unknown): Promise<Resolved> => {
     if (typeof token !== 'string') throw na(token);
     const segs = token.split('.');
@@ -53,7 +55,7 @@ export async function buildAgentQuery(
       const hop = [...desc.fields.values()].find((m) => m.relationshipName?.toLowerCase() === rel);
       if (!hop) throw bad(`Unknown relationship "${segs[i]}" in "${token.slice(0, 80)}"`);
       if (hop.polymorphic || hop.referenceTo.length !== 1) throw na(token);
-      if (isBlockedField(desc.name, hop, extra)) throw na(token);
+      if (!fieldAllowed(desc.name, hop)) throw na(token);
       const target = hop.referenceTo[0];
       if (isBlockedObject(target)) throw na(token);
       desc = await get(target);
@@ -61,8 +63,7 @@ export async function buildAgentQuery(
     const last = segs[segs.length - 1];
     const meta = desc.fields.get(last) ?? [...desc.fields.values()].find((m) => m.name.toLowerCase() === last.toLowerCase());
     if (!meta) throw bad(`Unknown field "${last}" in "${token.slice(0, 80)}"`);
-    if (desc.name.toLowerCase() === 'user' && !USER_FIELDS.has(meta.name)) throw na(token);
-    if (isBlockedField(desc.name, meta, extra)) throw na(token);
+    if (!fieldAllowed(desc.name, meta)) throw na(token);
     return { path: [...segs.slice(0, -1), meta.name].join('.'), meta };
   };
 
