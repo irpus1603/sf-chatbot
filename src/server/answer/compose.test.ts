@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { GroupedResult, ReportInfo } from '@/server/types';
 import { shapeFactMap } from '@/server/sf/runReport';
-import { composeAnswer, composeRecordAnswer, formatValue, leaksNumbers, parseFinalAnswer, type FinalAnswerInput, type Lookup } from './compose';
+import { composeAnswer, composeRecordAnswer, formatValue, leaksNumbers, parseFinalAnswer, TREND_DOWN, TREND_END, TREND_UP, type FinalAnswerInput, type Lookup } from './compose';
+
+// Trend marks are checked in their own test; value tests read the text without them.
+const unmark = (s: string) => s.replace(/[\u0002-\u0004]/g, '');
+const plain = (a: ReturnType<typeof composeAnswer>): ReturnType<typeof composeAnswer> => ({
+  ...a,
+  text: unmark(a.text),
+  ...(a.analysis ? { analysis: { ...a.analysis, insights: a.analysis.insights.map(unmark), ...(a.analysis.worthChecking !== undefined ? { worthChecking: unmark(a.analysis.worthChecking) } : {}) } } : {}),
+});
 
 const AMT = 's!CDF1';
 const UNQ = 'u!ACC';
@@ -496,8 +504,21 @@ describe('analysis add-on', () => {
   };
   const two = [{ ref: 'r1', result, info }, { ref: 'r2', result: prevResult, info }];
   const go = (over: Partial<FinalAnswerInput>, locale: 'en' | 'id' = 'en', stats?: { analysisDropped: number }) =>
-    composeAnswer(base(over), two, [], locale, 'IDR', stats);
+    plain(composeAnswer(base(over), two, [], locale, 'IDR', stats));
   const fill = (s: string, locale: 'en' | 'id' = 'en') => go({ text: s }, locale);
+
+  it('marks a rise green-up and a fall red-down around diff and change; zero and gap are unmarked', () => {
+    const raw = (s: string) => composeAnswer(base({ text: s }), two, [], 'en', 'IDR').text;
+    expect(raw('{{change@r1,r2:s!CDF1}}')).toBe(`${TREND_UP}+6.3%${TREND_END}`);
+    expect(raw('{{diff@r1,r2:s!CDF1:Cloud}}')).toBe(`${TREND_DOWN}-Rp 400M${TREND_END}`);
+    expect(raw('{{diff@r1,r1:u!ACC}}')).toBe('0');
+    expect(raw('{{gap@r1:s!CDF1:Cloud|Connectivity}}')).not.toMatch(/[\u0002-\u0004]/);
+  });
+
+  it('a trend mark typed by the model is removed, never shown as a colour', () => {
+    const t = composeAnswer(base({ text: `\u0002up\u0004 {{change@r1,r2:s!CDF1}}` }), two, [], 'en', 'IDR').text;
+    expect(t).toBe(`up ${TREND_UP}+6.3%${TREND_END}`);
+  });
 
   it('diff: total and per group, signed, in the aggregate unit, en and id', () => {
     expect(fill('{{diff@r1,r2:s!CDF1}}').text).toBe('+Rp 500M');
@@ -632,7 +653,7 @@ describe('analysis placeholders refuse ambiguous groups', () => {
   const r2 = mk([['APAC', 'Alice', 30], ['APAC', 'Bob', 10]], 40);
   const leaf = { type: 'bar' as const, group_level: 1, aggregates: [AMT], sort: 'desc' as const };
   const go = (text: string, extra: Partial<FinalAnswerInput> = {}, stats?: { analysisDropped: number }) =>
-    composeAnswer(base({ text, chart: leaf, ...extra }), [{ ref: 'r1', result: r1, info: OWN }, { ref: 'r2', result: r2, info: OWN }], [], 'en', 'IDR', stats);
+    plain(composeAnswer(base({ text, chart: leaf, ...extra }), [{ ref: 'r1', result: r1, info: OWN }, { ref: 'r2', result: r2, info: OWN }], [], 'en', 'IDR', stats));
 
   it('a name under several parents is uncomputable for diff, change, gap and rank', () => {
     for (const text of ['{{diff@r1,r2:s!CDF1:Alice}}', '{{change@r1,r2:s!CDF1:Alice}}', '{{gap@r1:s!CDF1:Alice|Bob}}', '{{gap@r1:s!CDF1:Bob|Alice}}', '{{rank@r1:s!CDF1:Alice}}']) {

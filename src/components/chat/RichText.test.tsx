@@ -7,6 +7,23 @@ afterEach(cleanup);
 const html = (text: string) => render(<RichText text={text} />).container.innerHTML;
 
 describe('RichText', () => {
+  it('shows a server trend mark green with ▲ for a rise and red with ▼ for a fall', () => {
+    const { container } = render(<RichText text={'Up \u0002+6.3%\u0004 and down \u0003-Rp 400M\u0004.'} />);
+    const up = container.querySelector('.c-rt__up')!;
+    const down = container.querySelector('.c-rt__down')!;
+    expect(up.textContent).toBe('▲ +6.3%');
+    expect(down.textContent).toBe('▼ -Rp 400M');
+    expect(up.querySelector('[aria-hidden="true"]')!.textContent).toBe('▲ ');
+  });
+  it('drops unpaired trend marks', () => {
+    const { container } = render(<RichText text={'a \u0002b c\u0003'} />);
+    expect(container.textContent).toBe('a b c');
+    expect(container.querySelector('.c-rt__up, .c-rt__down')).toBeNull();
+  });
+  it('trend marks work inside bold and list items', () => {
+    const { container } = render(<RichText text={'- **\u0002+5%\u0004** growth'} />);
+    expect(container.querySelector('li strong .c-rt__up')!.textContent).toBe('▲ +5%');
+  });
   it('renders links underlined with safe attributes', () => {
     render(<RichText text="See [the report](https://example.com/r?a=1) now" />);
     const a = screen.getByRole('link', { name: 'the report' });

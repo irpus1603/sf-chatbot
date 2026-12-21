@@ -6,9 +6,12 @@ import { Fragment, type ReactNode } from 'react';
 const SAFE_URL = /^https?:\/\/[^\s<>"]+$/i;
 const isSafe = (u: string) => SAFE_URL.test(u);
 
-// One alternation, tried left to right at each position: code, [text](url), **bold**, *italic*, _italic_, bare URL.
+// One alternation, tried left to right at each position: trend mark, code, [text](url), **bold**, *italic*, _italic_, bare URL.
+// A trend mark (\u0002 up or \u0003 down, then the value, then \u0004) is set by the server around a
+// period-over-period value: shown green with ▲ or red with ▼, so colour is never the only signal.
 const INLINE = new RegExp(
   [
+    '([\u0002\u0003])([^\u0002-\u0004\n]*)\u0004',
     '`([^`\\n]+)`',
     '\\[([^\\]\\n]+)\\]\\(([^()\\s]*(?:\\([^()\\s]*\\)[^()\\s]*)*)\\)',
     '\\*\\*(?=\\S)([^\\n]+?)(?<=\\S)\\*\\*',
@@ -35,15 +38,18 @@ function inline(text: string, keyPrefix: string, inLink = false): ReactNode[] {
     if (m.index > 0) out.push(rest.slice(0, m.index));
     const key = `${keyPrefix}-${n++}`;
     let consumed = m[0].length;
-    if (m[1] !== undefined) out.push(<code key={key}>{m[1]}</code>);
-    else if (m[2] !== undefined) {
-      if (!inLink && isSafe(m[3])) out.push(link(m[3], inline(m[2], key, true), key));
-      else out.push(...inline(m[2], key, true));
-    } else if (m[4] !== undefined) out.push(<strong key={key}>{inline(m[4], key, inLink)}</strong>);
-    else if (m[5] !== undefined) out.push(<em key={key}>{inline(m[5], key, inLink)}</em>);
-    else if (m[6] !== undefined) out.push(<em key={key}>{inline(m[6], key, inLink)}</em>);
+    if (m[1] !== undefined) {
+      const up = m[1] === '\u0002';
+      out.push(<span key={key} className={up ? 'c-rt__up' : 'c-rt__down'}><span aria-hidden="true">{up ? '▲ ' : '▼ '}</span>{m[2]}</span>);
+    } else if (m[3] !== undefined) out.push(<code key={key}>{m[3]}</code>);
+    else if (m[4] !== undefined) {
+      if (!inLink && isSafe(m[5])) out.push(link(m[5], inline(m[4], key, true), key));
+      else out.push(...inline(m[4], key, true));
+    } else if (m[6] !== undefined) out.push(<strong key={key}>{inline(m[6], key, inLink)}</strong>);
+    else if (m[7] !== undefined) out.push(<em key={key}>{inline(m[7], key, inLink)}</em>);
+    else if (m[8] !== undefined) out.push(<em key={key}>{inline(m[8], key, inLink)}</em>);
     else {
-      const url = m[7].replace(TRAILING, '');
+      const url = m[9].replace(TRAILING, '');
       consumed = url.length;
       if (!inLink && isSafe(url)) out.push(link(url, url, key));
       else out.push(url);
@@ -68,7 +74,9 @@ function lines(ls: string[], key: string): ReactNode[] {
 }
 
 export function RichText({ text, className = 'c-rt' }: { text: string; className?: string }) {
-  const blocks = text.replace(/\r\n?/g, '\n').trim().split(/\n{2,}/);
+  // Drop trend marks that are not a complete pair, so they never show as odd characters.
+  const paired = text.replace(/[\u0002\u0003][^\u0002-\u0004\n]*\u0004|[\u0002-\u0004]/g, (x) => (x.length > 1 ? x : ''));
+  const blocks = paired.replace(/\r\n?/g, '\n').trim().split(/\n{2,}/);
   const nodes: ReactNode[] = [];
   blocks.forEach((block, bi) => {
     const ls = block.split('\n');

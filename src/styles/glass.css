@@ -383,3 +383,7 @@
   flex: 1; min-width: 0; padding: 6px 8px; border-radius: 8px;
   border: 1px solid var(--g-border, currentColor); background: var(--g-glass-thin); color: inherit; font: inherit;
 }
+
+/* Period-over-period values in answer text: green up, red down (with an arrow, never colour alone). */
+.c-rt__up { color: var(--ok-text); font-weight: 600; white-space: nowrap; }
+.c-rt__down { color: var(--fail-text); font-weight: 600; white-space: nowrap; }

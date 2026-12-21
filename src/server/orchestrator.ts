@@ -163,7 +163,7 @@ export function buildSystemPrompt(
       'Only facts visible in the data: never claim causes, reasons or outside business facts. worth_checking is one neutral question or suggestion to look into, based only on the data. ' +
       'Skip analysis for single-value answers. To compare periods, run the same Report for both periods (two runs). ' +
       'You may name the top and bottom group by its name (you see the rows); when naming the leader or the lowest group, prefer adding {{rank@rN:<agg>:<group>}} or {{share@rN:<agg>:<group>}} so the claim is backed by a server value. The analysis follows the same placeholder and digit rules as the text, and may also use: ' +
-      '{{diff@r1,r2:<agg>}} or {{diff@r1,r2:<agg>:<group>}} (r1 minus r2), {{change@r1,r2:<agg>}} or {{change@r1,r2:<agg>:<group>}} (percent change from r2 to r1), ' +
+      '{{diff@r1,r2:<agg>}} or {{diff@r1,r2:<agg>:<group>}} (r1 minus r2), {{change@r1,r2:<agg>}} or {{change@r1,r2:<agg>:<group>}} (percent change from r2 to r1; the screen shows a rise in green and a fall in red, so prefer these for growth or decline), ' +
       '{{gap@r1:<agg>:<groupA>|<groupB>}} (groupA minus groupB), {{avg@r1:<agg>}} (mean per group), {{rank@r1:<agg>:<group>}} (position, highest first), ' +
       '{{topshare@r1:<agg>:<K>}} (share of the top K groups) and {{groups@r1}} (number of groups). These work in the text too. The digit K is the only digit allowed inside a placeholder besides rN.',
     'Write periods only as {{period}} or {{period@rN}}. Outside placeholders, never write digits except Q1-Q4, H1/H2 and FYxx.',

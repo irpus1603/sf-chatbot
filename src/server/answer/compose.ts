@@ -115,6 +115,12 @@ const NUMBER_WORDS = /(?<!\p{L})(?:millions?|billions?|trillions?|thousands?|per
 const norm = (s: string) => s.trim().toLowerCase();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SENTINEL = '\u0001';
+// Trend marks around a period-over-period value (diff/change): up or down, then END. Added only here,
+// after clean() has removed control characters from the model's text, so the model cannot forge them.
+export const TREND_UP = '\u0002';
+export const TREND_DOWN = '\u0003';
+export const TREND_END = '\u0004';
+const trend = (shown: string) => (/^\+/.test(shown) ? TREND_UP : /^[-\u2212]/.test(shown) ? TREND_DOWN : '');
 
 /**
  * Number-leak check for text the model writes outside an answer (clarifying question and choices):
@@ -407,9 +413,10 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
         const va = valueOf(a, key, g);
         const vb = valueOf(b, key, g);
         if (va === null || vb === null) return miss();
-        if (kind.toLowerCase() === 'diff') return wrap(signed(va - vb, agg.dataType ?? 'number'));
-        if (vb === 0) return miss();
-        return wrap(pctFmt.format(((va - vb) / Math.abs(vb)) * 100) + '%');
+        const shown = kind.toLowerCase() === 'diff' ? signed(va - vb, agg.dataType ?? 'number') : vb === 0 ? null : pctFmt.format(((va - vb) / Math.abs(vb)) * 100) + '%';
+        if (shown === null) return miss();
+        const mark = trend(shown);
+        return mark ? mark + wrap(shown) + TREND_END : wrap(shown);
       })
       .replace(re(`gap\\s*${OPT_REF}:\\s*${KEY}\\s*:\\s*([^|}]+?)\\s*\\|\\s*([^}]+?)`), (_m, ref: string | undefined, key: string, ga: string, gb: string) => {
         const run = findRun(ref);

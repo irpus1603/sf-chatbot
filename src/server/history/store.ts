@@ -189,7 +189,8 @@ export function toContext(turns: StoredTurn[]): ContextTurn[] {
       if (records.length > 0) ctx.records = records;
       if (a.recordNotes && a.recordNotes.length > 0) ctx.notes = a.recordNotes;
     }
-    if (a) ctx.answerText = a.text;
+    // Trend marks (\u0002-\u0004) are for the screen only.
+    if (a) ctx.answerText = a.text.replace(/[\u0002-\u0004]/g, '');
     else if (t.error) ctx.failed = true;
     return ctx;
   });
