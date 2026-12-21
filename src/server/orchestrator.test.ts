@@ -987,6 +987,35 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
     for (const s of ['secret question', 'Activated', '00012345', '1500000']) expect(h.lines[0]).not.toContain(s);
   });
 
+  it('sends the AI at most 20 rows of an agent table with the full row count; the user still gets every row', async () => {
+    const rows = Array.from({ length: 50 }, (_, i) => [`A${i + 1}`, 'Activated', i]);
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))], agentOk('ok', [{ ...orderTable, rows }]));
+    const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+    const msg = JSON.parse(toolContents(h).find((c) => c.includes('"ref":"q1"'))!);
+    expect(msg.tables[0].rows).toHaveLength(20);
+    expect(msg.tables[0].rowCount).toBe(50);
+    expect(msg.tables[0].rowsSent).toBe(20);
+    expect(last.type === 'answer' && last.answer.records?.[0].rows).toHaveLength(50);
+    expect(last.type === 'answer' && last.answer.text).toBe('Here is 50 order.');
+  });
+
+  it('a small agent table is sent whole, without the row-count fields', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))]);
+    await h.run('q', { cfg: agentCfg });
+    const msg = JSON.parse(toolContents(h).find((c) => c.includes('"ref":"q1"'))!);
+    expect(msg.tables[0].rows).toHaveLength(1);
+    expect(msg.tables[0].rowCount).toBeUndefined();
+  });
+
+  it('with the agent, record questions go straight to ask_salesforce; list_reports is for totals and trends', async () => {
+    const h = agentHarness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('q', { cfg: agentCfg });
+    const sys = (vi.mocked(h.llm.complete).mock.calls[0][0] as { content: string }[])[0].content;
+    expect(sys).toContain('For a question about specific records only, call ask_salesforce right away');
+    expect(sys).toContain('Reports: for totals and trends, call list_reports first.');
+    expect(buildSystemPrompt('en', { skills: [], lookupEnabled: false })).toContain('Reports: call list_reports first.');
+  });
+
   it('a records-only final_answer with a valid record_chart yields a chart; an invalid one yields none', async () => {
     const tbl = { ...orderTable, rows: [['A1', 'Activated', 100], ['A2', 'Draft', 300]] };
     const rcOk = { ref: 'q1', label_column: 'Order Number', value_column: 'Total', type: 'bar' };
@@ -1187,7 +1216,8 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
 describe('buildSystemPrompt with the agent', () => {
   it('tells the model when to use Reports and when to use ask_salesforce', () => {
     const p = buildSystemPrompt('en', { skills: [], lookupEnabled: false, agentEnabled: true });
-    expect(p).toContain("Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history. Pass a standalone question (resolve 'this order' from the conversation).");
+    expect(p).toContain('Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history. ');
+    expect(p).toContain("Pass a standalone question (resolve 'this order' from the conversation).");
     expect(p).toContain('{{count@q1}}');
     expect(p).not.toContain('lookup_records');
   });

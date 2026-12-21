@@ -39,6 +39,8 @@ const REPLY_FALLBACK = {
 } as const;
 const ANSWER_NOW = 'Answer now with your best assumption';
 
+// Rows of each agent table the AI reads; more rows make each AI step slower.
+export const MODEL_ROWS = 20;
 export const MAX_LLM_TURNS = 10;
 export const ANSWER_DEADLINE_MS = 120_000;
 export const HEARTBEAT_MS = 15_000;
@@ -119,7 +121,7 @@ export function buildSystemPrompt(
     );
   }
   lines.push(
-    `${step++}. Reports: call list_reports first. Copy report_id values exactly from its result; never guess or make up an id. Read each Report's name, description and admin notes; business terms are defined there. Use describe_report for the filterable fields.`,
+    `${step++}. Reports: ${agentEnabled ? 'for totals and trends, call list_reports first' : 'call list_reports first'}. Copy report_id values exactly from its result; never guess or make up an id. Read each Report's name, description and admin notes; business terms are defined there. Use describe_report for the filterable fields.`,
     `${step++}. Run the Reports that fit with run_report, at most 3 per answer. Runs are numbered r1, r2, r3 in the order of your run_report calls.`,
   );
   if (lookupEnabled) {
@@ -130,7 +132,9 @@ export function buildSystemPrompt(
   }
   if (agentEnabled) {
     lines.push(
-      `${step++}. Records: Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history. Pass a standalone question (resolve 'this order' from the conversation). ` +
+      `${step++}. Records: Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history. ` +
+        'For a question about specific records only, call ask_salesforce right away: do not list, describe or run Reports unless the question also asks for totals or trends. ' +
+        `A table may show you only its first ${MODEL_ROWS} rows; rowCount is the full number and the user sees every row. Pass a standalone question (resolve 'this order' from the conversation). ` +
         'At most 3 ask_salesforce calls per answer; each returns a short answer and record tables numbered q1, q2, q3 and on, in order. ' +
         'You may mention record names in text, but never write figures taken from records; use {{count@qN}} for the number of rows shown (it reads "at least N" when the limit was reached; it is not a total). ' +
         'For a question about records only, finish with report_ids [] and records listing the refs to show. ' +
@@ -461,9 +465,11 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
                 lookups.push({ ref, result: toLookup(t) });
                 return { ref, ...t };
               });
+              // The AI reads at most MODEL_ROWS rows per table (faster turns); the user's table keeps all rows.
+              const forModel = tables.map((t) => (t.rows.length > MODEL_ROWS ? { ...t, rows: t.rows.slice(0, MODEL_ROWS), rowCount: t.rows.length, rowsSent: MODEL_ROWS } : t));
               const answer = screened(r.answer, r.tables);
               if (answer) recordNotes.push({ text: answer, refs: tables.map((t) => t.ref) });
-              messages.push(tool(c.id, c.name, { ok: true, answer, tables }));
+              messages.push(tool(c.id, c.name, { ok: true, answer, tables: forModel }));
             } else {
               lastFailure = AGENT_FAILURE[r.code];
               agentDown = r.code === 'SF_UNAVAILABLE';
