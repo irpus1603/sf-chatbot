@@ -215,6 +215,26 @@ describe('askAgent', () => {
     expect(llm.complete).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['MALFORMED_QUERY', 'INVALID_FIELD', 'INVALID_TYPE', 'INVALID_QUERY_FILTER_OPERATOR', 'INVALID_SEARCH'])(
+    'a Salesforce %s rejection goes back to the LLM as INVALID_TOOL_INPUT without the query',
+    async (code) => {
+      const tools = fakeTools({ query: () => { throw new AppError('SF_UNAVAILABLE', "SELECT Secret__c FROM Order WHERE x = 'y'", { code }); } });
+      const { llm, seen } = fakeLlm([query(), answer('That field cannot be read.')]);
+      const r = await ask(llm, tools as unknown as Tools);
+      const msg = toolMsgs(seen[1].messages)[0].content;
+      expect(JSON.parse(msg)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+      expect(msg).not.toContain('SELECT');
+      expect(msg).not.toContain('Secret__c');
+      expect(r).toMatchObject({ ok: true, answer: 'That field cannot be read.' });
+    },
+  );
+
+  it('a non-AppError throw from a tool is rethrown for the server to log', async () => {
+    const tools = fakeTools({ query: () => { throw new TypeError('boom'); } });
+    const { llm } = fakeLlm([query(), answer('x')]);
+    await expect(ask(llm, tools as unknown as Tools)).rejects.toBeInstanceOf(TypeError);
+  });
+
   it('a changed figure in a history table counts as a leak', async () => {
     const hist: Table = {
       title: 'Order history', object: 'OrderHistory', truncated: false,

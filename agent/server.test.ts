@@ -110,6 +110,7 @@ describe('agent server', () => {
     r = await post(goodBody());
     expect([r.status, await r.json()]).toEqual([500, { code: 'SF_UNAVAILABLE' }]);
     expect(JSON.stringify(logSpy.mock.calls)).not.toContain('secret record data');
+    expect(logSpy.mock.calls.map((c: unknown[]) => c[0])).toContainEqual({ event: 'agent_error', name: 'Error', errCode: undefined });
   });
 
   it('GET settings: 500 when corrupt, 200 otherwise', async () => {

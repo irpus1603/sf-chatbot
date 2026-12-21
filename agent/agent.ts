@@ -113,6 +113,14 @@ class Fatal extends Error {
 }
 type ToolResult = Record<string, unknown>;
 const toolErr = (code: string, error: string): ToolResult => ({ ok: false, code, error });
+// Salesforce rejected a well-formed call (bad field, type, operator or search): the LLM can fix it.
+// cli.ts puts the Salesforce error code in AppError.detail.code. The message never echoes the query.
+const REJECTED = /^(?:MALFORMED_(?:QUERY|SEARCH)|INVALID_(?!SESSION_ID$)[A-Z_]+)$/;
+const QUERY_REJECTED = 'Salesforce rejected this call (unknown field, wrong type or bad filter). Check the object with describe_object and try again.';
+const rejectedBySf = (e: AppError): boolean => {
+  const code = (e.detail as { code?: unknown } | undefined)?.code;
+  return typeof code === 'string' && REJECTED.test(code);
+};
 const issues = (e: z.ZodError) => e.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ').slice(0, 500);
 
 export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps: Deps = {}): Promise<AgentResult> {
@@ -214,11 +222,12 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
       return await exec(name, parsed.data);
     } catch (e) {
       if (e instanceof Deadline) throw e;
-      if (e instanceof AppError) {
-        // Ruling J: one unreadable object should not end the question.
-        if (e.code === 'INVALID_TOOL_INPUT' || e.code === 'NO_DATA' || e.code === 'NO_ACCESS') return toolErr(e.code, e.message);
-        if (e.code === 'SESSION_EXPIRED') throw new Fatal(e.code);
-      }
+      // Not an AppError: a bug, not a Salesforce answer. Rethrown so the server logs it (name only) and answers SF_UNAVAILABLE.
+      if (!(e instanceof AppError)) throw e;
+      // Ruling J: one unreadable object should not end the question.
+      if (e.code === 'INVALID_TOOL_INPUT' || e.code === 'NO_DATA' || e.code === 'NO_ACCESS') return toolErr(e.code, e.message);
+      if (e.code === 'SESSION_EXPIRED') throw new Fatal(e.code);
+      if (rejectedBySf(e)) return toolErr('INVALID_TOOL_INPUT', QUERY_REJECTED);
       throw new Fatal('SF_UNAVAILABLE');
     }
   }
