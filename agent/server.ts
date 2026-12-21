@@ -154,7 +154,7 @@ export function createAgentServer(cfg: Config & { agentPort: number }, deps: Age
       throw new HttpError(400, { code: 'INVALID_INPUT', message: 'actorUserId must be a string of 1-64 characters' });
     }
     const saved = await store.write(cfg, raw.actorUserId, raw.settings);
-    log.info({ event: 'agent_settings_saved' });
+    log.info({ event: 'agent_settings_saved', actor: raw.actorUserId });
     return { status: 200, body: saved };
   }
 

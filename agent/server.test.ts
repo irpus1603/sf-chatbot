@@ -136,7 +136,7 @@ describe('agent server', () => {
     await new Promise((r) => server.close(r));
     await start({ settings: { read: async () => DEFAULT_SETTINGS, write: ok } });
     expect((await put({ actorUserId: 'u1', settings: { instructions: 'SECRETTEXT', rules: [], blockedFields: [] } })).status).toBe(200);
-    expect(logSpy).toHaveBeenCalledWith({ event: 'agent_settings_saved' });
+    expect(logSpy).toHaveBeenCalledWith({ event: 'agent_settings_saved', actor: 'u1' });
   });
 
   it('serves healthz and 404s everything else', async () => {
@@ -155,5 +155,60 @@ describe('agent server', () => {
     expect(typeof lines[0].ms).toBe('number');
     const dump = JSON.stringify(logSpy.mock.calls);
     for (const s of ['ZZQUESTIONZZ', 'tok', UID, 'acme']) expect(dump).not.toContain(s);
+  });
+  it('rejects malformed JSON with a JSON content type as 400 INVALID_INPUT', async () => {
+    await start({ ask: vi.fn(), whoami: async () => UID });
+    const r = await call('/v1/ask', { method: 'POST', body: '{not json' });
+    expect([r.status, await r.json()]).toEqual([400, { code: 'INVALID_INPUT' }]);
+  });
+});
+
+describe('default identity lookup', () => {
+  const realFetch = globalThis.fetch;
+  const sf = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>();
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+  const ask = vi.fn(async (..._a: unknown[]) => okResult);
+  beforeEach(async () => {
+    sf.mockReset(); ask.mockClear();
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (String(url).startsWith('http://127.0.0.1') ? realFetch(url, init) : sf(String(url), init)));
+    await start({ ask });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const result = async () => (await post(goodBody())).json();
+
+  it('calls userinfo on the instance with the bearer token and uses the id', async () => {
+    sf.mockResolvedValue(json(200, { user_id: UID }));
+    expect((await post(goodBody())).status).toBe(200);
+    expect(sf).toHaveBeenCalledTimes(1);
+    expect(sf.mock.calls[0][0]).toBe('https://acme.my.salesforce.com/services/oauth2/userinfo');
+    expect((sf.mock.calls[0][1]?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(ask.mock.calls[0][1]).toMatchObject({ userId: UID });
+  });
+
+  it('maps 401 to SESSION_EXPIRED', async () => {
+    sf.mockResolvedValue(json(401, {}));
+    expect(await result()).toEqual({ ok: false, code: 'SESSION_EXPIRED' });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['network error', () => Promise.reject(new Error('down'))],
+    ['500', () => Promise.resolve(json(500, {}))],
+    ['missing user_id', () => Promise.resolve(json(200, {}))],
+    ['non-string user_id', () => Promise.resolve(json(200, { user_id: 5 }))],
+    ['non-Id user_id', () => Promise.resolve(json(200, { user_id: '../x' }))],
+    ['non-JSON body', () => Promise.resolve(new Response('<html>', { status: 200 }))],
+  ])('fails closed with SF_UNAVAILABLE on %s', async (_n, impl) => {
+    sf.mockImplementation(impl);
+    expect(await result()).toEqual({ ok: false, code: 'SF_UNAVAILABLE' });
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('caches a success but not a failure', async () => {
+    sf.mockResolvedValueOnce(json(500, {})).mockResolvedValue(json(200, { user_id: UID }));
+    expect(await result()).toEqual({ ok: false, code: 'SF_UNAVAILABLE' });
+    expect((await post(goodBody())).status).toBe(200);
+    expect((await post(goodBody())).status).toBe(200);
+    expect(sf).toHaveBeenCalledTimes(2);
   });
 });
