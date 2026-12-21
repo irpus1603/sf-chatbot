@@ -1,6 +1,7 @@
 import type { ToolDef } from '../tools/tools';
 
-export type LlmToolCall = { id: string; name: string; input: unknown };
+// extra: opaque provider data that must be sent back with the call (Gemini's thought signature).
+export type LlmToolCall = { id: string; name: string; input: unknown; extra?: unknown };
 export type LlmMessage =
   | { role: 'system' | 'user' | 'assistant'; content: string }
   | { role: 'assistant'; toolCalls: LlmToolCall[] }

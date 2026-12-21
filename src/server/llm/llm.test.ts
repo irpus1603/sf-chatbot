@@ -45,6 +45,17 @@ describe('OpenAI adapter', () => {
     expect(turn).toEqual({ text: null, toolCalls: [{ id: 'c1', name: 'get_report', input: { report_id: 'x' } }] });
   });
 
+  it('keeps a tool call extra_content (Gemini thought signature) and sends it back unchanged', async () => {
+    const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
+    const extra = { google: { thought_signature: 'SIG123' } };
+    const resp = { choices: [{ message: { content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{}' }, extra_content: extra }] } }] };
+    const p = getProvider(cfg('openai'), { openai: fakeOpenAi(resp, rec) });
+    const turn = await p.complete([{ role: 'user', content: 'q' }], tools);
+    expect(turn.toolCalls[0].extra).toEqual(extra);
+    await p.complete([{ role: 'user', content: 'q' }, { role: 'assistant', toolCalls: turn.toolCalls }, { role: 'tool', toolCallId: 'c1', name: 'get_report', content: '{}' }], tools);
+    expect(rec.reqs[1].messages[1].tool_calls[0]).toEqual({ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{}' }, extra_content: extra });
+  });
+
   it('flags invalid JSON arguments instead of throwing, and returns text', async () => {
     const rec: { args?: unknown[]; reqs: any[] } = { reqs: [] };
     const resp = { choices: [{ message: { content: 'ok', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_report', arguments: '{bad' } }] } }] };
