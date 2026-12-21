@@ -23,7 +23,8 @@ const RECORD_ID = /^[a-zA-Z0-9]{15,18}$/;
 const SOSL_RESERVED = /[?&|!{}[\]()^~*:\\"'+-]/g;
 const HISTORY_LIMIT = 20;
 
-const cache = new Map<string, { at: number; value: Describe }>();
+const cache = new Map<string, { at: number; value: Describe & { searchable: boolean } }>();
+const globalCache = new Map<string, { at: number; value: { name?: unknown; label?: unknown; queryable?: unknown }[] }>();
 const bad = (msg: string) => new AppError('INVALID_TOOL_INPUT', msg);
 
 const cell = (v: unknown): Cell =>
@@ -50,12 +51,12 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
   };
 
   // Internal describe: keeps ALL fields so buildAgentQuery applies the block rules itself.
-  async function describeAll(object: string): Promise<Describe> {
+  async function describeAll(object: string): Promise<Describe & { searchable: boolean }> {
     if (!API_NAME.test(object)) throw bad('Invalid object');
     const key = `${opts.cacheKey}\n${object}`;
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
-    const body = (await rest(`${base}/sobjects/${object}/describe`)) as { name?: unknown; label?: unknown; queryable?: unknown; fields?: RawField[] } | null;
+    const body = (await rest(`${base}/sobjects/${object}/describe`)) as { name?: unknown; label?: unknown; queryable?: unknown; searchable?: unknown; fields?: RawField[] } | null;
     const fields = new Map<string, FieldMeta>();
     for (const f of body?.fields ?? []) {
       if (typeof f.name !== 'string') continue;
@@ -72,10 +73,11 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
         nameField: f.nameField === true,
       });
     }
-    const value: Describe = {
+    const value: Describe & { searchable: boolean } = {
       name: typeof body?.name === 'string' ? body.name : object,
       label: typeof body?.label === 'string' ? body.label : object,
       queryable: body?.queryable === true,
+      searchable: body?.searchable !== false,
       fields,
     };
     cache.set(key, { at: Date.now(), value });
@@ -84,8 +86,12 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
 
   type Sobject = { name?: unknown; label?: unknown; queryable?: unknown };
   const globalList = async (): Promise<Sobject[]> => {
+    const hit = globalCache.get(opts.cacheKey);
+    if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
     const body = (await rest(`${base}/sobjects`)) as { sobjects?: Sobject[] } | null;
-    return body?.sobjects ?? [];
+    const value = body?.sobjects ?? [];
+    globalCache.set(opts.cacheKey, { at: Date.now(), value });
+    return value;
   };
 
   async function findObjects(text: string): Promise<{ name: string; label: string }[]> {
@@ -124,6 +130,7 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
   async function search(text: string, objects?: string[]): Promise<Table[]> {
     const raw = String(text ?? '').trim();
     if (raw.length < 2 || raw.length > 100) throw bad('Search text must be 2 to 100 characters');
+    if (scrubText(raw) !== raw) throw bad('Searching by email or phone is not allowed');
     const names = objects && objects.length ? objects : DEFAULT_SEARCH_OBJECTS;
     if (names.length > MAX_SEARCH_OBJECTS) throw bad(`At most ${MAX_SEARCH_OBJECTS} objects per search`);
     // Blocked objects are dropped from the default list and refused when asked for explicitly.
@@ -131,15 +138,21 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
     for (const n of names) {
       if (typeof n !== 'string' || !API_NAME.test(n)) throw bad('Invalid object');
       if (isBlockedObject(n)) continue;
-      const d = await describeAll(n);
-      if (!d.queryable) continue;
+      let d: Describe & { searchable: boolean };
+      try {
+        d = await describeAll(n);
+      } catch (e) {
+        if (e instanceof AppError && e.code === 'NO_ACCESS') continue;
+        throw e;
+      }
+      if (!d.queryable || !d.searchable) continue;
       const nf = [...d.fields.values()].find((f) => f.nameField && !isBlockedField(d.name, f, opts.extra));
       if (!nf) continue;
       targets.push({ name: d.name, nameField: nf.name, label: d.label, fields: d.fields });
     }
-    if (!targets.length) return [];
+    if (!targets.length) throw bad('None of these objects can be searched');
     const escaped = raw.replace(SOSL_RESERVED, (c) => `\\${c}`);
-    const sosl = `FIND {${escaped}} IN ALL FIELDS RETURNING ${targets.map((t) => `${t.name}(Id, ${t.nameField})`).join(', ')} LIMIT 10`;
+    const sosl = `FIND {${escaped}} IN ALL FIELDS RETURNING ${targets.map((t) => `${t.name}(Id, ${t.nameField} LIMIT 10)`).join(', ')}`;
     const body = (await rest(`${base}/search?q=${encodeURIComponent(sosl)}`)) as { searchRecords?: Record<string, unknown>[] } | null;
     const recs = body?.searchRecords ?? [];
     const tables: Table[] = [];
@@ -175,7 +188,11 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
     const q = `SELECT Field, OldValue, NewValue, CreatedDate, CreatedBy.Name FROM ${hd.name} WHERE ${parentField.name} = '${recordId}' ORDER BY CreatedDate DESC LIMIT ${HISTORY_LIMIT}`;
     const res = await soql(q);
     const recs = res?.records ?? [];
-    const lower = new Map([...parent.fields.values()].map((f) => [f.name.toLowerCase(), f]));
+    const lower = new Map<string, FieldMeta>();
+    for (const f of parent.fields.values()) {
+      if (f.relationshipName) lower.set(f.relationshipName.toLowerCase(), f);
+    }
+    for (const f of parent.fields.values()) lower.set(f.name.toLowerCase(), f);
     const allowed = (field: unknown): boolean => {
       if (typeof field !== 'string') return false;
       if (field === 'created') return true;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Config } from '@/server/config';
 import type { UserCtx } from '@/server/types';
+import { AppError } from '@/server/types';
 import { createSfTools } from './sfTools';
 
 const cfg = { sfApiVersion: 'v62.0' } as Config;
@@ -33,12 +34,13 @@ const DESCRIBES: Record<string, unknown> = {
   },
 };
 
-function fake() {
+function fake(o: { missing?: string[]; sobjects?: string[]; histRecords?: Record<string, unknown>[]; describes?: Record<string, unknown> } = {}) {
   const log: string[][] = [];
   const run = (async (_c: unknown, _x: unknown, args: string[]) => {
     log.push(args);
     if (args[0] === 'data') {
       const q = args[3];
+      if (o.histRecords) return { records: o.histRecords };
       if (q.includes('FROM OrderHistory')) {
         return { records: [
           { Field: 'Status', OldValue: 'Draft', NewValue: 'Activated', CreatedDate: '2026-01-02T00:00:00Z', CreatedBy: { Name: 'Sales A' } },
@@ -49,6 +51,7 @@ function fake() {
     }
     const path = args[3];
     if (path.endsWith('/sobjects')) {
+      if (o.sobjects) return { sobjects: o.sobjects.map((name) => ({ name, label: name, queryable: true })) };
       return { sobjects: [
         { name: 'Order', label: 'Order', queryable: true }, { name: 'Contact', label: 'Contact', queryable: true },
         { name: 'OrderHistory', label: 'Order History', queryable: true }, { name: 'Hidden__c', label: 'Hidden', queryable: false },
@@ -58,14 +61,16 @@ function fake() {
       return { searchRecords: [{ attributes: { type: 'Order' }, Id: '801', OrderNumber: '0001' }] };
     }
     const m = /sobjects\/(\w+)\/describe/.exec(path);
-    return m && DESCRIBES[m[1]] ? DESCRIBES[m[1]] : { name: m?.[1], label: m?.[1], queryable: false, fields: [] };
+    if (m && o.missing?.includes(m[1])) throw new AppError('NO_ACCESS', 'No access');
+    const D = { ...DESCRIBES, ...o.describes };
+    return m && D[m[1]] ? D[m[1]] : { name: m?.[1], label: m?.[1], queryable: false, fields: [] };
   }) as never;
   return { run, log };
 }
 let n = 0;
-const make = (key = `k${n++}`) => {
-  const t = fake();
-  return { ...t, tools: createSfTools(cfg, ctx, { cacheKey: key, extra: new Set(), run: t.run }) };
+const make = (key = `k${n++}`, o: Parameters<typeof fake>[0] = {}, extra = new Set<string>()) => {
+  const t = fake(o);
+  return { ...t, tools: createSfTools(cfg, ctx, { cacheKey: key, extra, run: t.run }) };
 };
 
 describe('sfTools', () => {
@@ -96,7 +101,7 @@ describe('sfTools', () => {
     const tables = await tools.search('PT Maju (Jaya)', ['Order', 'Contact']);
     const q = decodeURIComponent(log.find((a) => a[3].includes('/search?q='))![3].split('q=')[1]);
     expect(q).not.toContain('Contact');
-    expect(q).toContain('RETURNING Order(Id, OrderNumber)');
+    expect(q).toContain('RETURNING Order(Id, OrderNumber LIMIT 10)');
     expect(q).toContain('PT Maju \\(Jaya\\)');
     expect(tables[0].rows).toEqual([['801', '0001']]);
   });
@@ -136,5 +141,111 @@ describe('sfTools', () => {
     const c = make('other');
     await c.tools.describe('Order');
     expect(c.tools.calls()).toBe(1);
+  });
+
+  it('describe hides an extra-blocked field', async () => {
+    const { tools } = make(undefined, {}, new Set(['Order.Status']));
+    expect((await tools.describe('Order')).fields.map((x) => x.name)).not.toContain('Status');
+  });
+
+  it('search escapes } and uses a per-object LIMIT', async () => {
+    const { tools, log } = make();
+    await tools.search('ab}c', ['Order', 'Account']);
+    const q = decodeURIComponent(log.find((a) => a[3].includes('/search?q='))![3].split('q=')[1]);
+    expect(q).toContain('ab\\}c');
+    expect(q).toContain('Order(Id, OrderNumber LIMIT 10)');
+    expect(q).toContain('Account(Id, Name LIMIT 10)');
+    expect(q).not.toMatch(/\) LIMIT 10$/);
+  });
+
+  it('search marks truncated per object at 10 rows', async () => {
+    const t = fake();
+    const run = (async (c: unknown, x: unknown, args: string[]) => {
+      if (args[3]?.includes('/search?q=')) {
+        return { searchRecords: Array.from({ length: 10 }, (_, i) => ({ attributes: { type: 'Order' }, Id: `i${i}`, OrderNumber: `${i}` })) };
+      }
+      return (t.run as never as (...a: unknown[]) => unknown)(c, x, args);
+    }) as never;
+    const tools = createSfTools(cfg, ctx, { cacheKey: `k${n++}`, extra: new Set(), run });
+    expect((await tools.search('abc', ['Order']))[0].truncated).toBe(true);
+  });
+
+  it('search skips a missing default object', async () => {
+    const { tools } = make(undefined, { missing: ['Quote'] });
+    const r = await tools.search('abc');
+    expect(r.map((x) => x.object)).toEqual(['Order']);
+  });
+
+  it('search fails when every object is skipped', async () => {
+    const { tools } = make(undefined, { missing: ['Order'] });
+    await expect(tools.search('abc', ['Order'])).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+  });
+
+  it('search skips a non-searchable object', async () => {
+    const { tools } = make(undefined, { describes: { Quote: { ...(DESCRIBES.Quote as object), searchable: false } } });
+    expect((await tools.search('abc')).map((x) => x.object)).toEqual(['Order']);
+  });
+
+  it('search refuses email or phone text', async () => {
+    const { tools } = make();
+    await expect(tools.search('bob@example.com')).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    await expect(tools.search('+62 812 3456 7890')).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    expect(tools.calls()).toBe(0);
+  });
+
+  it('query sets truncated when rows equal the limit', async () => {
+    const { tools } = make();
+    const t = await tools.query({ object: 'Order', fields: ['Status'], limit: 1 });
+    expect(t.truncated).toBe(true);
+  });
+
+  it('findObjects matches on name', async () => {
+    const { tools } = make();
+    expect((await tools.findObjects('hidden')).length).toBe(0);
+    expect((await tools.findObjects('ORDERH')).map((x) => x.name)).toEqual(['OrderHistory']);
+  });
+
+  it('history uses FieldHistory for standard objects', async () => {
+    const { tools, log } = make(undefined, {
+      sobjects: ['Opportunity', 'OpportunityFieldHistory'],
+      describes: { OpportunityFieldHistory: { name: 'OpportunityFieldHistory', label: 'H', queryable: true, fields: [f('OpportunityId', { type: 'reference', referenceTo: ['Opportunity'] }), f('Field')] } },
+      histRecords: [],
+    });
+    await tools.history('Opportunity', '006000000000001AAA');
+    expect(log.some((a) => a[3]?.includes('FROM OpportunityFieldHistory'))).toBe(true);
+  });
+
+  it('history uses __History for custom objects', async () => {
+    const { tools, log } = make(undefined, {
+      sobjects: ['Foo__c', 'Foo__History'],
+      describes: {
+        Foo__c: { name: 'Foo__c', label: 'Foo', queryable: true, fields: [f('Id', { type: 'id' })] },
+        Foo__History: { name: 'Foo__History', label: 'H', queryable: true, fields: [f('ParentId', { type: 'reference', referenceTo: ['Foo__c'] }), f('Field')] },
+      },
+      histRecords: [],
+    });
+    await tools.history('Foo__c', 'a00000000000001AAA');
+    expect(log.some((a) => a[3]?.includes('FROM Foo__History WHERE ParentId'))).toBe(true);
+  });
+
+  it('history fails clearly when no history object exists', async () => {
+    const { tools } = make(undefined, { sobjects: ['Order'] });
+    await expect(tools.history('Order', '801000000000001AAA')).rejects.toBeInstanceOf(AppError);
+  });
+
+  it('history keeps a lookup row reported as Owner', async () => {
+    const { tools } = make(undefined, {
+      describes: { Order: { ...(DESCRIBES.Order as { fields: unknown[] }), fields: [...(DESCRIBES.Order as { fields: unknown[] }).fields, f('OwnerId', { type: 'reference', referenceTo: ['User'], relationshipName: 'Owner' })] } },
+      histRecords: [{ Field: 'Owner', OldValue: 'A', NewValue: 'B', CreatedDate: '2026-01-01T00:00:00Z', CreatedBy: { Name: 'X' } }, { Field: 'Mystery', OldValue: 'a', NewValue: 'b', CreatedDate: '2026-01-01T00:00:00Z', CreatedBy: { Name: 'X' } }],
+    });
+    const t = await tools.history('Order', '801000000000001AAA');
+    expect(t.rows.map((r) => r[0])).toEqual(['Owner']);
+  });
+
+  it('history caches the global sobject list', async () => {
+    const { tools, log } = make();
+    await tools.history('Order', '801000000000001AAA');
+    await tools.history('Order', '801000000000001AAA');
+    expect(log.filter((a) => a[3]?.endsWith('/sobjects')).length).toBe(1);
   });
 });
