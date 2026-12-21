@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GroupedResult, ReportInfo } from '@/server/types';
 import { shapeFactMap } from '@/server/sf/runReport';
-import { composeAnswer, formatValue, leaksNumbers, parseFinalAnswer, type FinalAnswerInput } from './compose';
+import { composeAnswer, composeRecordAnswer, formatValue, leaksNumbers, parseFinalAnswer, type FinalAnswerInput, type Lookup } from './compose';
 
 const AMT = 's!CDF1';
 const UNQ = 'u!ACC';
@@ -345,6 +345,7 @@ describe('parseFinalAnswer', () => {
   const ok = { report_ids: ['R1'], text: 'hi', headline_aggregate: AMT, chart: { type: 'bar', group_level: 0, aggregates: [AMT], sort: 'desc', top_n: 5 } };
   it('accepts valid input and null chart', () => {
     expect(parseFinalAnswer(ok)).toEqual(ok);
+    expect(parseFinalAnswer({ ...ok, report_ids: [], records: ['q1'] })?.report_ids).toEqual([]);
     expect(parseFinalAnswer({ ...ok, chart: null })?.chart).toBeNull();
   });
   it('rejects invalid shapes', () => {
@@ -456,10 +457,11 @@ describe('multi-report composition', () => {
     expect(go({ text: 'Zone 5 leads.' }, rs).notes).not.toContain('text_fallback');
     expect(go({ text: 'Zone 5 leads with 3 deals.' }, rs).notes).toContain('text_fallback');
   });
-  it('parseFinalAnswer enforces report_ids 1-3 and records <= 3', () => {
+  it('parseFinalAnswer enforces report_ids 0-3 and records <= 3', () => {
     const ok = { report_ids: ['R1'], text: 'x', headline_aggregate: AMT, chart: null };
     expect(parseFinalAnswer({ ...ok, records: ['q1'], headline_ref: 'r1' })).not.toBeNull();
-    expect(parseFinalAnswer({ ...ok, report_ids: [] })).toBeNull();
+    // [] is a record-only answer; the orchestrator requires a records ref for it.
+    expect(parseFinalAnswer({ ...ok, report_ids: [] })).not.toBeNull();
     expect(parseFinalAnswer({ ...ok, report_ids: ['a', 'b', 'c', 'd'] })).toBeNull();
     expect(parseFinalAnswer({ ...ok, records: ['a', 'b', 'c', 'd'] })).toBeNull();
   });
@@ -673,5 +675,39 @@ describe('analysis fixes', () => {
     expect(c('{{groups@r1}}')).toBe('2');
     expect(c('{{rank@r1:s!CDF1:Connectivity}}')).toBe('1 of 1');
     expect(composeAnswer(base({ text: '{{groups@r1:s!NOPE}}' }), [{ ref: 'r1', result: r, info }], [], 'en', 'IDR').notes).toContain('text_fallback');
+  });
+});
+
+describe('composeRecordAnswer', () => {
+  const lk: Lookup = {
+    ref: 'q1',
+    result: {
+      object: 'Order', objectLabel: 'Order', droppedFields: [], total: 10, limit: 10,
+      columns: [{ field: 'Name', label: 'Name', type: 'string' }, { field: 'TotalAmount', label: 'Total', type: 'currency' }],
+      rows: Array.from({ length: 10 }, (_, i) => [`Order SO-${i}`, 1000 + i]),
+    },
+  };
+  const input = (text: string, records = ['q1']): FinalAnswerInput => ({ report_ids: [], text, headline_aggregate: '', chart: null, records });
+
+  it('fills count placeholders and shows the records with an empty headline, chart, table and sources', () => {
+    const a = composeRecordAnswer(input('Found {{count@q1}} orders, e.g. Order SO-1.'), [lk], 'en');
+    expect(a.text).toBe('Found at least 10 orders, e.g. Order SO-1.');
+    expect(a.headline).toEqual({ label: '', value: null, formatted: '' });
+    expect(a.chart).toBeNull();
+    expect(a.table).toEqual({ columns: [], rows: [] });
+    expect(a.sources).toEqual([]);
+    expect(a.followUps).toEqual([]);
+    expect(a.notes).toEqual([]);
+    expect(a.records).toHaveLength(1);
+    expect(a.records[0]).toMatchObject({ ref: 'q1', title: 'Order', columns: ['Name', 'Total'] });
+  });
+
+  it('falls back when the text has a typed figure or an unknown placeholder', () => {
+    for (const t of ['The total is 1000.', 'Total {{total:s!X}}', 'Two million in orders']) {
+      const a = composeRecordAnswer(input(t), [lk], 'id');
+      expect(a.text).toBe('Berikut data Salesforce yang ditemukan.');
+      expect(a.notes).toEqual(['text_fallback']);
+    }
+    expect(composeRecordAnswer(input('1000'), [lk], 'en').text).toBe('Here are the Salesforce records found.');
   });
 });

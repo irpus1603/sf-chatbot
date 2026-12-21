@@ -30,7 +30,7 @@ function isKnownEvent(e: unknown): e is ClientEvent {
   if (o.type === 'error') return typeof o.code === 'string';
   if (o.type !== 'step') return false;
   if (o.step === 'lookup') return typeof o.object === 'string';
-  return o.step === 'finding' || o.step === 'running' || o.step === 'thinking';
+  return o.step === 'finding' || o.step === 'running' || o.step === 'thinking' || o.step === 'agent';
 }
 
 /* Sends one question and reads the NDJSON stream, one ChatEvent per line. A 401 means the

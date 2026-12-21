@@ -8,6 +8,8 @@ vi.mock('@/server/sf/records', () => ({ lookupRecords: vi.fn() }));
 vi.mock('@/server/sf/runReport', () => ({ runReport: vi.fn() }));
 vi.mock('@/server/auth/tokenStore', () => ({ getTokens: vi.fn() }));
 vi.mock('@/server/sf/cli', () => ({ withRefresh: vi.fn() }));
+vi.mock('@/server/agentClient', () => ({ askSalesforce: vi.fn() }));
+import { askSalesforce } from '@/server/agentClient';
 import { listReports, resolveAllowedReport } from '@/server/sf/reports';
 import { runReport } from '@/server/sf/runReport';
 import { getTokens } from '@/server/auth/tokenStore';
@@ -231,5 +233,45 @@ describe('skills tools', () => {
     expect(toolDefs({ ...base, skills: { off: sk(false) } })).toBe(TOOL_DEFS);
     const names = toolDefs({ ...base, skills: catalog.skills }).map((t) => t.name);
     expect(names.slice(-3)).toEqual(['list_skills', 'get_skill', 'final_answer']);
+  });
+});
+
+describe('ask_salesforce tool', () => {
+  const some = { records: { objects: { Opportunity: { fields: ['Name'] } } } };
+  const agentCfg = { agentUrl: 'http://127.0.0.1:4100', agentSecret: 's'.repeat(40) } as Config;
+  it('is offered instead of lookup_records when the agent is on, before final_answer', () => {
+    const names = toolDefs(some, { agent: true }).map((t) => t.name);
+    expect(names).toContain('ask_salesforce');
+    expect(names).not.toContain('lookup_records');
+    expect(names.at(-1)).toBe('final_answer');
+    expect(toolDefs(some).map((t) => t.name)).not.toContain('ask_salesforce');
+  });
+  it('final_answer allows an empty report_ids list', () => {
+    const fin = TOOL_DEFS.find((t) => t.name === 'final_answer')!;
+    expect((fin.inputSchema as { properties: { report_ids: { minItems: number } } }).properties.report_ids.minItems).toBe(0);
+  });
+  it('checks the question length (1 to 1000)', () => {
+    expect(checkToolInput('ask_salesforce', { question: 'status of order 00012345' })).toBeNull();
+    for (const bad of [{}, { question: '' }, { question: '   ' }, { question: 'x'.repeat(1001) }, { question: 'q', extra: 1 }]) {
+      expect(checkToolInput('ask_salesforce', bad)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+    }
+  });
+  it('sends the stored tokens, question and locale to the agent and returns its result as data', async () => {
+    const tokens = { userId: 'u1', instanceUrl: 'https://x', accessToken: 't' };
+    vi.mocked(getTokens).mockResolvedValue(tokens as never);
+    const r = { ok: false as const, code: 'NOT_FOUND' as const, answer: 'none' };
+    vi.mocked(askSalesforce).mockResolvedValue(r);
+    expect(await dispatchTool(agentCfg, ctx, 'ask_salesforce', { question: ' q ' }, { locale: 'id' })).toEqual({ ok: true, data: r });
+    expect(askSalesforce).toHaveBeenCalledWith(agentCfg, tokens, 'q', 'id');
+  });
+  it('maps a thrown SESSION_EXPIRED, missing tokens and an unconfigured agent', async () => {
+    vi.mocked(askSalesforce).mockRejectedValue(new AppError('SESSION_EXPIRED', 'x'));
+    expect(await dispatchTool(agentCfg, ctx, 'ask_salesforce', { question: 'q' })).toMatchObject({ ok: false, code: 'SESSION_EXPIRED' });
+    expect(askSalesforce).toHaveBeenCalledWith(agentCfg, expect.anything(), 'q', 'en');
+    vi.mocked(getTokens).mockResolvedValue(null);
+    expect(await dispatchTool(agentCfg, ctx, 'ask_salesforce', { question: 'q' })).toMatchObject({ ok: false, code: 'SESSION_EXPIRED' });
+    vi.mocked(askSalesforce).mockClear();
+    expect(await dispatchTool(cfg, ctx, 'ask_salesforce', { question: 'q' })).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+    expect(askSalesforce).not.toHaveBeenCalled();
   });
 });

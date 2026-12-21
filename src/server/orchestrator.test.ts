@@ -44,7 +44,7 @@ function harness(turns: LlmTurn[], overrides: Record<string, ToolOutput> = {}) {
   const dispatch = vi.fn(async (_c: Config, _x: UserCtx, name: string, _input?: unknown): Promise<ToolOutput> => outs[name]);
   const lines: string[] = [];
   const logger = { info: (o: Record<string, unknown>) => void lines.push(JSON.stringify(o)) };
-  const run = async (q = 'secret question text', extra: { context?: ContextTurn[]; deadlineMs?: number; now?: () => number } = {}): Promise<ChatEvent[]> => {
+  const run = async (q = 'secret question text', extra: { context?: ContextTurn[]; deadlineMs?: number; now?: () => number; cfg?: Config; locale?: 'en' | 'id' } = {}): Promise<ChatEvent[]> => {
     const ev: ChatEvent[] = [];
     for await (const e of answerQuestion({ cfg, ctx, llm, dispatch, locale: 'en', logger, ...extra }, q)) ev.push(e);
     return ev;
@@ -880,5 +880,152 @@ describe('buildSystemPrompt analysis rule', () => {
 describe('buildSystemPrompt backs leader claims', () => {
   it('asks for rank or share next to a named leader or lowest group', () => {
     expect(buildSystemPrompt('en', { skills: [], lookupEnabled: false })).toContain('prefer adding {{rank@rN:<agg>:<group>}} or {{share@rN:<agg>:<group>}}');
+  });
+});
+
+describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
+  const agentCfg = { ...cfg, agentUrl: 'http://127.0.0.1:4100', agentSecret: 's'.repeat(40) } as Config;
+  const orderTable = {
+    title: 'Order', object: 'Order',
+    columns: [{ field: 'OrderNumber', label: 'Order Number', type: 'string' }, { field: 'Status', label: 'Status', type: 'picklist' }, { field: 'TotalAmount', label: 'Total', type: 'currency' }],
+    rows: [['00012345', 'Activated', 1500000]], truncated: false,
+  };
+  const agentOk = (answer = 'Order 00012345 is Activated.', tables: unknown[] = [orderTable]): ToolOutput =>
+    ({ ok: true, data: { ok: true, answer, tables, sources: [{ object: 'Order', fields: ['OrderNumber', 'Status', 'TotalAmount'] }] } });
+  const ask = (question = 'What is the status of order 00012345?') => tc('ask_salesforce', { question });
+  const recFinal = (over: Record<string, unknown> = {}) => ({ report_ids: [], text: 'Here is {{count@q1}} order.', headline_aggregate: '', chart: null, records: ['q1'], ...over });
+  const agentHarness = (turns: LlmTurn[], agent: ToolOutput = agentOk()) => harness(turns, { ask_salesforce: agent });
+  const toolContents = (h: ReturnType<typeof harness>) =>
+    (vi.mocked(h.llm.complete).mock.calls.at(-1)![0] as { role: string; content: string }[]).filter((m) => m.role === 'tool').map((m) => m.content);
+
+  it('offers ask_salesforce and not lookup_records when the agent is configured', async () => {
+    vi.mocked(readCatalog).mockResolvedValueOnce({ version: 1, reports: {}, skills: {}, records: { objects: { Opportunity: { fields: ['Name'] } } } });
+    const h = agentHarness([turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('q', { cfg: agentCfg });
+    const [msgs, tools] = vi.mocked(h.llm.complete).mock.calls[0] as unknown as [{ content: string }[], { name: string }[]];
+    expect(tools.map((t) => t.name)).toContain('ask_salesforce');
+    expect(tools.map((t) => t.name)).not.toContain('lookup_records');
+    expect(msgs[0].content).toContain('use ask_salesforce for specific records, people, status and history');
+    expect(msgs[0].content).not.toContain('lookup_records');
+  });
+
+  it('without the agent, ask_salesforce is not offered and a call to it is refused without dispatch', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run();
+    const tools = vi.mocked(h.llm.complete).mock.calls[0][1] as { name: string }[];
+    expect(tools.map((t) => t.name)).not.toContain('ask_salesforce');
+    expect(h.dispatch.mock.calls.some((c) => c[2] === 'ask_salesforce')).toBe(false);
+  });
+
+  it('with the agent, a lookup_records call is refused without dispatch', async () => {
+    vi.mocked(readCatalog).mockResolvedValueOnce({ version: 1, reports: {}, skills: {}, records: { objects: { Opportunity: { fields: ['Name'] } } } });
+    const h = agentHarness([turn(tc('lookup_records', { object: 'Opportunity', fields: ['Name'] })), turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('q', { cfg: agentCfg });
+    expect(h.dispatch.mock.calls.some((c) => c[2] === 'lookup_records')).toBe(false);
+  });
+
+  it('emits the agent step, passes the locale, and composes a record-only answer with records and recordNotes', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))]);
+    const ev = await h.run('what about this order? secret question', { cfg: agentCfg, locale: 'id' });
+    expect(ev).toContainEqual({ type: 'step', step: 'agent' });
+    const call = h.dispatch.mock.calls.find((c) => c[2] === 'ask_salesforce')!;
+    expect(call[3]).toEqual({ question: 'What is the status of order 00012345?' });
+    expect((call as unknown[])[4]).toEqual({ locale: 'id' });
+    const last = ev.at(-1)!;
+    expect(last.type).toBe('answer');
+    if (last.type !== 'answer') return;
+    expect(last.answer.headline).toEqual({ label: '', value: null, formatted: '' });
+    expect(last.answer.chart).toBeNull();
+    expect(last.answer.table).toEqual({ columns: [], rows: [] });
+    expect(last.answer.sources).toEqual([]);
+    expect(last.answer.records).toEqual([{ ref: 'q1', title: 'Order', columns: ['Order Number', 'Status', 'Total'], rows: [['00012345', 'Activated', 1500000]] }]);
+    expect(last.answer.recordNotes).toEqual(['Order 00012345 is Activated.']);
+    expect(last.answer.text).toBe('Here is 1 order.');
+    // The tool message carries the answer text and the refs.
+    const msg = toolContents(h).find((c) => c.includes('"ref":"q1"'))!;
+    expect(msg).toContain('Order 00012345 is Activated.');
+    // Logs: object and count only, never the question, the answer text or record values.
+    expect(h.lines[0]).toContain('"lookups":[{"object":"Order","count":1}]');
+    for (const s of ['secret question', 'Activated', '00012345', '1500000']) expect(h.lines[0]).not.toContain(s);
+  });
+
+  it('drops an agent answer text that repeats a number from a numeric cell', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))], agentOk('The order total is 1,500,000.'));
+    const ev = await h.run('q', { cfg: agentCfg });
+    const last = ev.at(-1)!;
+    expect(last.type === 'answer' && last.answer.recordNotes).toBeUndefined();
+  });
+
+  it('turns history tables into lookups too', async () => {
+    const hist = {
+      title: 'Order History', object: 'OrderHistory',
+      columns: [{ field: 'Field', label: 'Field', type: 'string' }, { field: 'OldValue', label: 'Old', type: 'anyType' }, { field: 'NewValue', label: 'New', type: 'anyType' }],
+      rows: [['Status', 'Draft', 'Activated']], truncated: false,
+    };
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal({ records: ['q1', 'q2'] })))], agentOk('It was activated.', [orderTable, hist]));
+    const ev = await h.run('q', { cfg: agentCfg });
+    const last = ev.at(-1)!;
+    expect(last.type === 'answer' && last.answer.records.map((r) => r.title)).toEqual(['Order', 'Order History']);
+  });
+
+  it('refuses a final answer with no report_ids and no records', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal({ records: [] }))), turn(tc('final_answer', recFinal()))]);
+    const ev = await h.run('q', { cfg: agentCfg });
+    expect(ev.at(-1)?.type).toBe('answer');
+    expect(toolContents(h).some((c) => c.includes('INVALID_TOOL_INPUT') && c.includes('records'))).toBe(true);
+  });
+
+  it('refuses a 4th ask_salesforce; failures count toward the cap', async () => {
+    const h = agentHarness([turn(ask(), ask()), turn(ask(), ask()), turn(tc('final_answer', recFinal()))]);
+    let i = 0;
+    const base = h.dispatch.getMockImplementation()!;
+    h.dispatch.mockImplementation(async (c, x, name, input) => {
+      if (name !== 'ask_salesforce') return base(c, x, name, input);
+      return ++i === 1 ? { ok: true, data: { ok: false, code: 'SF_UNAVAILABLE' } } : agentOk();
+    });
+    const ev = await h.run('q', { cfg: agentCfg });
+    expect(h.dispatch.mock.calls.filter((c) => c[2] === 'ask_salesforce')).toHaveLength(3);
+    expect(ev.filter((e) => e.type === 'step' && e.step === 'agent')).toHaveLength(3);
+    const msgs = toolContents(h);
+    expect(msgs.filter((c) => c.includes('At most 3'))).toHaveLength(1);
+    expect(msgs.some((c) => c.includes('"code":"SF_UNAVAILABLE"'))).toBe(true);
+    expect(ev.at(-1)?.type).toBe('answer');
+  });
+
+  it('a NOT_FOUND result goes back to the model as a tool error with its code and text', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', final({ report_ids: ['NONE'] })))],
+      { ok: true, data: { ok: false, code: 'NOT_FOUND', answer: 'No order matched that number.' } });
+    await h.run('q', { cfg: agentCfg });
+    const msg = toolContents(h).find((c) => c.includes('NOT_FOUND'))!;
+    expect(msg).toContain('"ok":false');
+    expect(msg).toContain('No order matched that number.');
+  });
+
+  it('refuses ask_user after ask_salesforce', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('ask_user', { reason: 'ambiguous', question: 'Which order?' })), turn(tc('final_answer', recFinal()))]);
+    const ev = await h.run('q', { cfg: agentCfg });
+    expect(ev.some((e) => e.type === 'clarify')).toBe(false);
+    expect(toolContents(h).some((c) => c.includes('Answer now with your best assumption'))).toBe(true);
+  });
+
+  it('a session that stays expired ends with SESSION_EXPIRED, like run_report', async () => {
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))], { ok: false, code: 'SESSION_EXPIRED', message: 'expired' });
+    const ev = await h.run('q', { cfg: agentCfg });
+    expect(ev.at(-1)).toEqual({ type: 'error', code: 'SESSION_EXPIRED' });
+  });
+
+  it('refuses ask_salesforce in the final phase', async () => {
+    const h = agentHarness([...Array.from({ length: MAX_LLM_TURNS - 2 }, () => turn(tc('list_reports'))), turn(ask()), turn(tc('final_answer', final({ report_ids: ['NONE'] })))]);
+    await h.run('q', { cfg: agentCfg });
+    expect(h.dispatch.mock.calls.some((c) => c[2] === 'ask_salesforce')).toBe(false);
+  });
+});
+
+describe('buildSystemPrompt with the agent', () => {
+  it('tells the model when to use Reports and when to use ask_salesforce', () => {
+    const p = buildSystemPrompt('en', { skills: [], lookupEnabled: false, agentEnabled: true });
+    expect(p).toContain("Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history. Pass a standalone question (resolve 'this order' from the conversation).");
+    expect(p).toContain('{{count@q1}}');
+    expect(p).not.toContain('lookup_records');
   });
 });

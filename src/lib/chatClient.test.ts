@@ -30,6 +30,7 @@ describe('askQuestion', () => {
       { type: 'step', step: 'running', reportName: 'R', ref: 'a' },
       { type: 'step', step: 'lookup', object: 'Opportunity' },
       { type: 'step', step: 'thinking' },
+      { type: 'step', step: 'agent' },
     ];
     const lines = [...known, { type: 'mystery' }, { type: 'step', step: 'future' }, { type: 'step', step: 'lookup' }, null, 5];
     const text = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';

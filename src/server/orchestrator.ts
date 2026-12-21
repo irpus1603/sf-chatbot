@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import type { Config } from '@/server/config';
 import type { LlmMessage, LlmProvider } from '@/server/llm';
 import { checkToolInput, toolDefs, type dispatchTool, type ToolOutput } from '@/server/tools/tools';
-import { composeAnswer, leaksNumbers, parseFinalAnswer, type Answer, type ComposeStats, type Lookup, type Run } from '@/server/answer/compose';
+import { composeAnswer, composeRecordAnswer, leaksNumbers, parseFinalAnswer, type Answer, type ComposeStats, type Lookup, type Run } from '@/server/answer/compose';
+import { leaksNumbers as leaksTableNumbers } from '@/server/answer/numberLeak';
+import type { AgentFailCode, AgentResult, AgentTable } from '@/server/agentClient';
 import { readCatalog, type Catalog } from '@/server/catalog/store';
 import { log as defaultLog, type Logger } from '@/server/log';
 import { isReportId } from '@/server/sf/reports';
@@ -15,6 +17,8 @@ export type ChatEvent =
   | { type: 'step'; step: 'finding' }
   | { type: 'step'; step: 'running'; reportName?: string; ref?: string }
   | { type: 'step'; step: 'lookup'; object: string }
+  // An ask_salesforce call to the Salesforce records agent.
+  | { type: 'step'; step: 'agent' }
   // Heartbeat: sent when a model or tool call has run for HEARTBEAT_MS without another event.
   | { type: 'step'; step: 'thinking' }
   | { type: 'answer'; answer: Answer }
@@ -68,6 +72,12 @@ const FINAL_TURNS = 2;
 const ID_PREFIX = 15; // canonical Salesforce report id length
 const PASSTHROUGH: ErrorCode[] = ['NO_ACCESS', 'NO_DATA', 'SESSION_EXPIRED', 'SF_UNAVAILABLE', 'AUTH_ERROR'];
 const FILTER_OPS = new Set(['equals', 'notEqual', 'contains', 'greaterThan', 'lessThan']);
+// An agent failure as the answer's error code, if the model gives up after it.
+const AGENT_FAILURE: Record<AgentFailCode, ErrorCode> = {
+  SESSION_EXPIRED: 'SESSION_EXPIRED', NO_ACCESS: 'NO_ACCESS', NOT_FOUND: 'NO_DATA', TIMEOUT: 'SF_UNAVAILABLE', SF_UNAVAILABLE: 'SF_UNAVAILABLE',
+  LLM_ERROR: 'LLM_ERROR', LLM_NOT_CONFIGURED: 'LLM_NOT_CONFIGURED', INVALID_INPUT: 'INVALID_TOOL_INPUT',
+};
+const RECORDS_ONLY = 'A final answer with report_ids [] must list at least one records ref (q1, q2, ...) from your ask_salesforce or lookup results';
 
 export type PromptSkill = { slug: string; name: string; whenToUse: string };
 const MAX_INDEXED_SKILLS = 30;
@@ -76,10 +86,14 @@ const oneLine = (t: string, max: number) => t.replace(/\s+/g, ' ').trim().slice(
 
 export function buildSystemPrompt(
   locale: 'en' | 'id',
-  opts: { skills: PromptSkill[]; lookupEnabled: boolean },
+  opts: { skills: PromptSkill[]; lookupEnabled: boolean; agentEnabled?: boolean },
 ): string {
   const lang = locale === 'id' ? 'Bahasa Indonesia' : 'English';
-  const { skills, lookupEnabled } = opts;
+  const { skills } = opts;
+  const agentEnabled = opts.agentEnabled === true;
+  // The agent replaces lookup_records: never both.
+  const lookupEnabled = opts.lookupEnabled && !agentEnabled;
+  const recordsEnabled = lookupEnabled || agentEnabled;
   const lines = [
     'You answer leadership questions about Salesforce data using only the provided tools.',
     'Answer only from tool results. Never use outside knowledge or guess.',
@@ -105,6 +119,14 @@ export function buildSystemPrompt(
         'You may mention record names in text, but never write figures taken from records; use {{count@qN}} for the number of rows shown (it reads "at least N" when the limit was reached; it is not a total).',
     );
   }
+  if (agentEnabled) {
+    lines.push(
+      `${step++}. Records: Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history. Pass a standalone question (resolve 'this order' from the conversation). ` +
+        'At most 3 ask_salesforce calls per answer; each returns a short answer and record tables numbered q1, q2, q3 and on, in order. ' +
+        'You may mention record names in text, but never write figures taken from records; use {{count@qN}} for the number of rows shown (it reads "at least N" when the limit was reached; it is not a total). ' +
+        'For a question about records only, finish with report_ids [] and records listing the refs to show.',
+    );
+  }
   lines.push(
     `${step++}. Clarifying: ask first, before running anything. Call ask_user (ends your turn) only when the answer would differ a lot depending on something the question and the chat do not settle ` +
       '(which period, segment or product, which measure, what "that" refers to) and no sensible default exists: reason "ambiguous". ' +
@@ -115,10 +137,10 @@ export function buildSystemPrompt(
       'Never write digits in the question or choices.',
     `${step++}. Small talk: if the message is a greeting, thanks, a request for help or a question about what you can do (not a data question), call reply with one or two short sentences. ` +
       'You may call list_reports first and name a few Reports. Never put numbers in a reply, and never state any business fact, trend or result in a reply. For any data question, use the Reports.',
-    `${step}. Finish with final_answer: report_ids lists the Reports you used (["NONE"] when no Report fits)` +
-      `${lookupEnabled ? ', records lists the lookup refs (q1..) to show as tables' : ''}; chart.ref says which run the chart uses (default r1).`,
+    `${step}. Finish with final_answer: report_ids lists the Reports you used (["NONE"] when no Report fits${agentEnabled ? ', [] when the answer comes from records only' : ''})` +
+      `${recordsEnabled ? ', records lists the lookup refs (q1..) to show as tables' : ''}; chart.ref says which run the chart uses (default r1).`,
     'Never write digits or figures yourself outside placeholders. Placeholders: {{total@r1:<agg>}}, {{value@r2:<agg>:<group>}}, {{share@r2:<agg>:<group>}}, {{period@r2}}' +
-      `${lookupEnabled ? ', {{count@q1}}' : ''}.`,
+      `${recordsEnabled ? ', {{count@q1}}' : ''}.`,
     'Format the text of final_answer in simple Markdown: short paragraphs, \'- \' bullet lists when naming several items, and **bold** around the key result placeholder. No tables (the app shows tables and charts itself). Placeholders still replace every number, also inside lists and bold.',
     'The @rN part picks the run; without it a placeholder means r1.',
     'After the answer text, add an analysis (final_answer.analysis) when a run has two or more groups or two runs are compared: 2-4 short insights, each one sentence, about the leader and the lowest group, ' +
@@ -228,7 +250,10 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   let llmTurns = 0;
   let outcome: ChatEvent | null = null;
   let found = false; // the 'finding' step was sent
-  let ranAny = false; // a run_report or lookup_records was sent this turn
+  let ranAny = false; // a run_report, lookup_records or ask_salesforce was sent this turn
+  const agentEnabled = !!(cfg.agentUrl && cfg.agentSecret);
+  // The agent's answer texts that passed the number-leak check, in call order.
+  const recordNotes: string[] = [];
   const askedBefore = !!deps.context?.at(-1)?.clarify;
 
   const closest = () => listed.slice(0, 3).map((r) => r.name);
@@ -238,11 +263,21 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       : { type: 'error', code: 'NO_MATCH', closest: closest() };
 
   async function* call(name: string, input: unknown): AsyncGenerator<ChatEvent, ToolOutput> {
-    const out = yield* wait(() => dispatch(cfg, ctx, name, input));
+    const out = yield* wait(() => (name === 'ask_salesforce' ? dispatch(cfg, ctx, name, input, { locale }) : dispatch(cfg, ctx, name, input)));
     if (!out.ok) lastFailure = out.code;
     return out;
   }
   const refused = (message: string): ToolOutput => ({ ok: false, code: 'INVALID_TOOL_INPUT', message });
+  // Agent text shown to the user (or the model) only when it repeats no figure from that call's tables.
+  const screened = (text: string | undefined, tables: AgentTable[]): string => {
+    const t = (text ?? '').trim();
+    return t && !leaksTableNumbers(t, tables) ? t : '';
+  };
+  const toLookup = (t: AgentTable): LookupResult => ({
+    object: t.object, objectLabel: t.title, columns: t.columns, rows: t.rows, droppedFields: [], total: t.rows.length,
+    // A truncated table holds exactly the query's row limit, so {{count@qN}} reads "at least N".
+    ...(t.truncated ? { limit: t.rows.length } : {}),
+  });
   const toolMsg = (id: string, name: string, out: unknown): LlmMessage =>
     ({ role: 'tool', toolCallId: id, name, content: JSON.stringify(out) });
   // Rejected before dispatch: no Salesforce call, no step, no slot.
@@ -265,6 +300,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     return f === undefined ? null : refused(`Field "${f}" is not available for lookup`);
   };
 
+  const withNotes = (a: Answer): Answer => (recordNotes.length ? { ...a, recordNotes: [...recordNotes] } : a);
+
   // 'finding' is sent the first time the AI looks at the Reports, so small talk never shows it.
   const finding = function* (): Generator<ChatEvent> {
     if (found) return;
@@ -281,10 +318,10 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       logger.info({ event: 'catalog_read_failed' });
     }
     const skills = Object.entries(catalog.skills).filter(([, k]) => k.enabled).map(([slug, k]) => ({ slug, name: k.name, whenToUse: k.whenToUse }));
-    const tools = toolDefs(catalog);
+    const tools = toolDefs(catalog, { agent: agentEnabled });
     const ctxMsg = contextMessage(deps.context ?? []);
     messages.push(
-      { role: 'system', content: buildSystemPrompt(locale, { skills, lookupEnabled: Object.keys(catalog.records.objects).length > 0 }) },
+      { role: 'system', content: buildSystemPrompt(locale, { skills, lookupEnabled: Object.keys(catalog.records.objects).length > 0, agentEnabled }) },
       ...(ctxMsg ? [{ role: 'user' as const, content: ctxMsg }] : []),
       { role: 'user', content: question },
     );
@@ -314,7 +351,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
 
       for (const c of others) {
         const input = rec(c.input);
-        if (finalPhase && (c.name === 'run_report' || c.name === 'lookup_records')) {
+        if (finalPhase && (c.name === 'run_report' || c.name === 'lookup_records' || c.name === 'ask_salesforce')) {
           messages.push(tool(c.id, c.name, refused(FINAL_NUDGE)));
           continue;
         }
@@ -351,6 +388,40 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
             messages.push(tool(c.id, c.name, { ...out, ref }));
           } else {
             messages.push(tool(c.id, c.name, out));
+          }
+        } else if (c.name === 'ask_salesforce' || (c.name === 'lookup_records' && agentEnabled)) {
+          // Only the tool on offer runs: ask_salesforce with the agent, lookup_records without it.
+          if (!agentEnabled || c.name !== 'ask_salesforce') { reject(c.id, c.name, refused(`Unknown tool: ${c.name}`)); continue; }
+          const bad = checkToolInput(c.name, c.input);
+          if (bad) { reject(c.id, c.name, bad); continue; }
+          if (lookupSlots >= MAX_LOOKUPS) { messages.push(tool(c.id, c.name, refused('At most 3 ask_salesforce calls per answer'))); continue; }
+          yield mark({ type: 'step', step: 'agent' });
+          // Sent to the agent: counts toward the cap whatever the result.
+          lookupSlots++;
+          ranAny = true;
+          const out = yield* call(c.name, c.input);
+          if (!out.ok) {
+            // Thrown before or after the agent (a session that stayed expired, no tokens): as for run_report.
+            messages.push(tool(c.id, c.name, out));
+          } else {
+            const r = out.data as AgentResult;
+            if (r.ok) {
+              const tables = r.tables.map((t) => {
+                const ref = `q${lookups.length + 1}`;
+                lookups.push({ ref, result: toLookup(t) });
+                return { ref, ...t };
+              });
+              const answer = screened(r.answer, r.tables);
+              if (answer) recordNotes.push(answer);
+              messages.push(tool(c.id, c.name, { ok: true, answer, tables }));
+            } else {
+              lastFailure = AGENT_FAILURE[r.code];
+              // A NOT_FOUND carries the agent's "nothing matched" text and no tables.
+              const answer = r.code === 'NOT_FOUND' ? screened(r.answer, []) : '';
+              messages.push(tool(c.id, c.name, {
+                ok: false, code: r.code, message: `The Salesforce records agent could not answer (${r.code})`, ...(answer ? { answer } : {}),
+              }));
+            }
           }
         } else if (c.name === 'lookup_records') {
           const bad = checkToolInput(c.name, c.input) ?? notAllowed(input);
@@ -410,6 +481,16 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
         messages.push(tool(fin.id, fin.name, { ok: false, code: 'INVALID_TOOL_INPUT', message: 'final_answer did not match the schema' }));
         continue;
       }
+      if (parsed.report_ids.length === 0) {
+        // Records only: needs at least one records ref that names a fetched table.
+        if (!(parsed.records ?? []).some((r) => lookups.some((l) => l.ref.toLowerCase() === r.trim().toLowerCase()))) {
+          messages.push(tool(fin.id, fin.name, refused(RECORDS_ONLY)));
+          continue;
+        }
+        usedIds = [];
+        outcome = { type: 'answer', answer: withNotes(composeRecordAnswer(parsed, lookups, locale)) };
+        break;
+      }
       if (parsed.report_ids[0] === 'NONE') { outcome = endError(); break; }
       // Only runs of the Reports the answer names, in run order, with their original refs.
       const wanted = new Set(parsed.report_ids.map(key));
@@ -429,7 +510,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       }
       if (outcome) break;
       const stats: ComposeStats = { analysisDropped: 0 };
-      outcome = { type: 'answer', answer: composeAnswer(parsed, runs, lookups, locale, cfg.currency, stats) };
+      outcome = { type: 'answer', answer: withNotes(composeAnswer(parsed, runs, lookups, locale, cfg.currency, stats)) };
       if (parsed.analysis) analysisDropped = stats.analysisDropped;
     }
     if (!outcome) {

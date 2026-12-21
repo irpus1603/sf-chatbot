@@ -67,6 +67,9 @@
       "looked": "Looked up {object}",
       "ranNoPeriod": "Ran <b>{report}</b>"
     },
+    "progress": {
+      "agent": "Checking Salesforce records…"
+    },
     "answer": {
       "viewChart": "Chart",
       "viewTable": "Table",

@@ -67,6 +67,9 @@
       "looked": "Data {object} dicari",
       "ranNoPeriod": "Dijalankan: <b>{report}</b>"
     },
+    "progress": {
+      "agent": "Memeriksa data Salesforce…"
+    },
     "answer": {
       "viewChart": "Grafik",
       "viewTable": "Tabel",

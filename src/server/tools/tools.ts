@@ -7,6 +7,7 @@ import { listReports, resolveAllowedReport } from '@/server/sf/reports';
 import { runReport } from '@/server/sf/runReport';
 import { lookupRecords } from '@/server/sf/records';
 import { readCatalog, type Catalog } from '@/server/catalog/store';
+import { askSalesforce } from '@/server/agentClient';
 
 export type ToolDef = { name: string; description: string; inputSchema: Record<string, unknown> };
 export type ToolOutput = { ok: true; data: unknown } | { ok: false; code: ErrorCode; message: string };
@@ -64,6 +65,9 @@ const askInput = z.strictObject({
 });
 
 const replyInput = z.strictObject({ text: z.string().min(1).max(600) });
+
+export const MAX_AGENT_QUESTION = 1000;
+const agentInput = z.strictObject({ question: z.string().trim().min(1).max(MAX_AGENT_QUESTION) });
 
 const reportIdProp = { type: 'string', description: 'Salesforce Report ID taken from list_reports' };
 
@@ -164,11 +168,11 @@ export const TOOL_DEFS: ToolDef[] = [
       '{{diff@rA,rB:<aggKey>[:<groupValue>]}} (rA minus rB), {{change@rA,rB:<aggKey>[:<groupValue>]}} (percent change from rB to rA), ' +
       '{{gap@r1:<aggKey>:<groupA>|<groupB>}}, {{avg@r1:<aggKey>}}, {{rank@r1:<aggKey>:<groupValue>}}, {{topshare@r1:<aggKey>:<K>}} (top K groups, K 1-10) and {{groups@r1}}; ' +
       'never claim causes or outside facts. ' +
-      'Set report_ids to ["NONE"] when no Report fits the question.',
+      'Set report_ids to ["NONE"] when no Report fits the question, or to [] with records for an answer from records only.',
     inputSchema: {
       type: 'object',
       properties: {
-        report_ids: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 3, description: 'The Reports used (1 to 3), or ["NONE"] when no Report fits' },
+        report_ids: { type: 'array', items: { type: 'string' }, minItems: 0, maxItems: 3, description: 'The Reports used (1 to 3), ["NONE"] when no Report fits, or [] for an answer from records only (records must then list at least one ref)' },
         text: { type: 'string', maxLength: 2000, description: 'Answer text with placeholders instead of numbers' },
         headline_aggregate: { type: 'string', description: 'Aggregate key for the headline figure' },
         headline_ref: { type: 'string', description: 'Run (r1..r3) the headline comes from; default r1' },
@@ -241,6 +245,19 @@ const LOOKUP_DEF: ToolDef = {
   },
 };
 
+const ASK_SF_DEF: ToolDef = {
+  name: 'ask_salesforce',
+  description:
+    'Ask the Salesforce records agent one standalone question about specific records, people, status or history (read-only, with the user\'s own access), ' +
+    'e.g. the status of an order or the sales PIC of a customer. Not for totals or trends: use the Reports. Write a complete question that needs no chat context. ' +
+    'Returns a short answer and record tables, each with a ref (q1, q2, ...) for final_answer.records and {{count@qN}}.',
+  inputSchema: {
+    type: 'object',
+    properties: { question: { type: 'string', minLength: 1, maxLength: MAX_AGENT_QUESTION, description: 'A standalone question, e.g. "What is the status of order 00012345?"' } },
+    required: ['question'], additionalProperties: false,
+  },
+};
+
 const SKILL_DEFS: ToolDef[] = [
   {
     name: 'list_skills',
@@ -261,12 +278,14 @@ const SKILL_DEFS: ToolDef[] = [
 ];
 
 /**
- * TOOL_DEFS plus, before final_answer: lookup_records when an admin has allowed at least one object,
- * and list_skills/get_skill when at least one skill is enabled.
+ * TOOL_DEFS plus, before final_answer: ask_salesforce when the agent is configured (then
+ * lookup_records is never offered), else lookup_records when an admin has allowed at least one
+ * object; and list_skills/get_skill when at least one skill is enabled.
  */
-export function toolDefs(catalog: Pick<Catalog, 'records'> & { skills?: Catalog['skills'] }): ToolDef[] {
+export function toolDefs(catalog: Pick<Catalog, 'records'> & { skills?: Catalog['skills'] }, opts: { agent?: boolean } = {}): ToolDef[] {
   const extra: ToolDef[] = [];
-  if (Object.keys(catalog.records.objects).length > 0) extra.push(LOOKUP_DEF);
+  if (opts.agent) extra.push(ASK_SF_DEF);
+  else if (Object.keys(catalog.records.objects).length > 0) extra.push(LOOKUP_DEF);
   if (Object.values(catalog.skills ?? {}).some((s) => s.enabled)) extra.push(...SKILL_DEFS);
   if (extra.length === 0) return TOOL_DEFS;
   const i = TOOL_DEFS.findIndex((t) => t.name === 'final_answer');
@@ -287,7 +306,8 @@ function parse<T extends z.ZodType>(schema: T, input: unknown): { ok: true; valu
  * lookup_records before it counts toward the per-answer caps. null = the input is well formed.
  */
 export function checkToolInput(name: string, input: unknown): ToolOutput | null {
-  const schema = name === 'run_report' ? runInput : name === 'lookup_records' ? lookupInput : name === 'ask_user' ? askInput : name === 'reply' ? replyInput : null;
+  const schema = name === 'run_report' ? runInput : name === 'lookup_records' ? lookupInput : name === 'ask_user' ? askInput
+    : name === 'reply' ? replyInput : name === 'ask_salesforce' ? agentInput : null;
   if (!schema) return null;
   const p = parse(schema, input);
   return p.ok ? null : p.out;
@@ -308,7 +328,10 @@ async function authed<T>(cfg: Config, ctx: UserCtx, fn: (c: UserCtx) => Promise<
   return withRefresh(cfg, tokens, fn);
 }
 
-export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, input: unknown): Promise<ToolOutput> {
+/** ask_salesforce returns the agent's result as data, also when it is ok:false; the caller reads it. */
+export async function dispatchTool(
+  cfg: Config, ctx: UserCtx, name: string, input: unknown, opts: { locale?: 'en' | 'id' } = {},
+): Promise<ToolOutput> {
   try {
     switch (name) {
       case 'list_reports': {
@@ -354,6 +377,15 @@ export async function dispatchTool(cfg: Config, ctx: UserCtx, name: string, inpu
         const p = parse(lookupInput, input);
         if (!p.ok) return p.out;
         const data = await authed(cfg, ctx, (c) => lookupRecords(cfg, c, p.value));
+        return { ok: true, data };
+      }
+      case 'ask_salesforce': {
+        const p = parse(agentInput, input);
+        if (!p.ok) return p.out;
+        if (!cfg.agentUrl || !cfg.agentSecret) return invalid('Unknown tool: ask_salesforce');
+        const tokens = await getTokens(cfg, ctx.userId);
+        if (!tokens) throw new AppError('SESSION_EXPIRED', 'No stored tokens');
+        const data = await askSalesforce(cfg, tokens, p.value.question, opts.locale ?? 'en');
         return { ok: true, data };
       }
       case 'list_skills': {

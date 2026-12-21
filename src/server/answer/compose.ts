@@ -38,12 +38,15 @@ export type Answer = {
   notes: Note[];
   /** Add-on insights, every figure filled by code from the same runs; absent when none survive. */
   analysis?: { insights: string[]; worthChecking?: string };
+  /** The Salesforce agent's answer texts, in call order, that passed the number-leak check. */
+  recordNotes?: string[];
 };
 /** Filled in by composeAnswer for the log (counts only, never text). */
 export type ComposeStats = { analysisDropped: number };
 
 const finalAnswerSchema = z.strictObject({
-  report_ids: z.array(z.string()).min(1).max(3),
+  // [] = an answer from records only (the orchestrator then requires at least one records ref).
+  report_ids: z.array(z.string()).min(0).max(3),
   text: z.string().max(2000),
   headline_aggregate: z.string(),
   headline_ref: z.string().optional(),
@@ -71,12 +74,14 @@ export function parseFinalAnswer(input: unknown): FinalAnswerInput | null {
 // stateless and the client sends only the question.
 const STRINGS = {
   en: {
+    recordsFallback: 'Here are the Salesforce records found.',
     fallback: (report: string, period: string) => `Here are the results from ${report} for ${period}.`,
     previous: (report: string, prev: string) => ({ label: `Same for ${prev}`, question: `Show ${report} for ${prev}.` }),
     drill: (report: string, period: string | null, g: string) =>
       ({ label: `Drill into ${g}`, question: `Break down ${report}${period ? ` for ${period}` : ''} by ${g}.` }),
   },
   id: {
+    recordsFallback: 'Berikut data Salesforce yang ditemukan.',
     fallback: (report: string, period: string) => `Berikut hasil dari ${report} untuk ${period}.`,
     previous: (report: string, prev: string) => ({ label: `Sama untuk ${prev}`, question: `Tampilkan ${report} untuk ${prev}.` }),
     drill: (report: string, period: string | null, g: string) =>
@@ -132,6 +137,81 @@ function poolOf(result: GroupedResult, info: ReportInfo, level: number, deepest:
   return level === deepest && info.format !== 'MATRIX' ? result.rows : result.subtotals.filter((r) => r.groups.length === level + 1);
 }
 const deepestOf = (info: ReportInfo) => Math.max(info.groupings.filter((g) => g.axis === 'down').length - 1, 0);
+
+// {{count@qN}}: the rows shown, "at least N" when the row limit was reached or the total is higher.
+function countText(lk: Lookup, locale: Locale, numFmt: Intl.NumberFormat): string {
+  const shown = lk.result.rows.length;
+  const capped = shown >= (lk.result.limit ?? Number.POSITIVE_INFINITY) || lk.result.total > shown;
+  return (capped ? (locale === 'id' ? 'setidaknya ' : 'at least ') : '') + numFmt.format(shown);
+}
+
+// Only the object label and the Name column may be quoted in text; other cells (descriptions, datetimes) never excuse digits.
+function recordTextsOf(lookups: Lookup[]): Set<string> {
+  const out = new Set<string>();
+  for (const l of lookups) {
+    out.add(l.result.objectLabel);
+    const nameCol = l.result.columns.findIndex((c) => c.field === 'Name');
+    if (nameCol >= 0) for (const row of l.result.rows) { const c = row[nameCol]; if (typeof c === 'string' && c.trim()) out.add(c); }
+  }
+  return out;
+}
+
+// Whole-token patterns for labels with a letter, longest first, so a label "9" cannot excuse a stray 9.
+const labelPatterns = (values: Iterable<string>) => [...new Set(values)].filter((v) => /\p{L}/u.test(v)).sort((x, y) => y.length - x.length)
+  .map((v) => `(?<![\\p{L}\\p{Nd}])${escapeRe(v)}(?![\\p{L}\\p{Nd}])`);
+
+const clean = (s: string) => s.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '');
+
+function buildRecords(refs: string[] | undefined, lookups: Lookup[]): Answer['records'] {
+  const records: Answer['records'] = [];
+  for (const ref of [...new Set(refs ?? [])]) {
+    const lk = lookups.find((l) => norm(l.ref) === norm(ref));
+    if (!lk) continue;
+    records.push({
+      ref: lk.ref,
+      title: lk.result.objectLabel,
+      columns: lk.result.columns.map((c) => c.label),
+      rows: lk.result.rows.map((row) => row.map((c) => (typeof c === 'boolean' ? String(c) : c))),
+    });
+  }
+  return records;
+}
+
+/**
+ * An answer from records only (final_answer with report_ids []): no headline, chart, table or
+ * sources; the text may use {{count@qN}} only, and falls back to a fixed line when it has any other
+ * placeholder or a figure the model typed itself.
+ */
+export function composeRecordAnswer(input: FinalAnswerInput, lookups: Lookup[], locale: Locale): Answer {
+  const notes: Note[] = [];
+  const numFmt = new Intl.NumberFormat(locale === 'id' ? 'id-ID' : 'en-US', { maximumFractionDigits: 1 });
+  let unknown = false;
+  const filled = clean(input.text).replace(/\{\{\s*count\s*@\s*([A-Za-z0-9_]+)\s*\}\}/gi, (_m, ref: string) => {
+    const lk = lookups.find((l) => norm(l.ref) === norm(ref));
+    if (!lk) { unknown = true; return ''; }
+    return SENTINEL + countText(lk, locale, numFmt) + SENTINEL;
+  });
+  if (/\{\{|\}\}/.test(filled)) unknown = true;
+  const labels = labelPatterns(recordTextsOf(lookups));
+  let stripped = filled.replace(new RegExp(`${SENTINEL}[^${SENTINEL}]*${SENTINEL}`, 'g'), ' ');
+  if (labels.length) stripped = stripped.replace(new RegExp(labels.join('|'), 'giu'), ' ');
+  stripped = stripped.replace(/\bFY(?:\d{2}|20\d{2})\b/gi, ' ').replace(/\b(?:Q[1-4]|H[12])\b/gi, ' ');
+  let text = filled.split(SENTINEL).join('');
+  if (unknown || /\p{N}/u.test(stripped) || NUMBER_WORDS.test(stripped) || !text.trim()) {
+    text = STRINGS[locale].recordsFallback;
+    notes.push('text_fallback');
+  }
+  return {
+    text,
+    headline: { label: '', value: null, formatted: '' },
+    chart: null,
+    table: { columns: [], rows: [] },
+    sources: [],
+    records: buildRecords(input.records, lookups),
+    followUps: [],
+    notes,
+  };
+}
 
 export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Lookup[], locale: Locale, currency: string, stats?: ComposeStats): Answer {
   if (runs.length === 0) throw new Error('composeAnswer needs at least one run');
@@ -211,7 +291,6 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
 
   // ---- text: fill placeholders, then number-leak check ----
   const headUnknown = !headRunFound;
-  const clean = (s: string) => s.replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, '');
   const intlLocale = locale === 'id' ? 'id-ID' : 'en-US';
   const numFmt = new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 });
   const pctFmt = new Intl.NumberFormat(intlLocale, { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
@@ -260,9 +339,7 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
       .replace(/\{\{\s*count\s*@\s*([A-Za-z0-9_]+)\s*\}\}/gi, (_m, ref: string) => {
         const lk = lookups.find((l) => norm(l.ref) === norm(ref));
         if (!lk) return miss();
-        const shown = lk.result.rows.length;
-        const capped = shown >= (lk.result.limit ?? Number.POSITIVE_INFINITY) || lk.result.total > shown;
-        return wrap((capped ? (locale === 'id' ? 'setidaknya ' : 'at least ') : '') + numFmt.format(shown));
+        return wrap(countText(lk, locale, numFmt));
       })
       .replace(re(`(diff|change)\\s*@\\s*${REF}\\s*,\\s*${REF}\\s*:\\s*${KEY}\\s*(?::([^}]*))?`), (_m, kind: string, refA: string, refB: string, key: string, group?: string) => {
         const a = findRun(refA);
@@ -344,17 +421,10 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
 
   const groupValues = new Set<string>();
   for (const run of runs) for (const r of [...run.result.rows, ...run.result.subtotals]) for (const gr of r.groups) if (gr.value.trim()) groupValues.add(gr.value);
-  // Only the object label and the Name column may be quoted in text; other cells (descriptions, datetimes) never excuse digits.
-  const recordTexts = new Set<string>();
-  for (const l of lookups) {
-    recordTexts.add(l.result.objectLabel);
-    const nameCol = l.result.columns.findIndex((c) => c.field === 'Name');
-    if (nameCol >= 0) for (const row of l.result.rows) { const c = row[nameCol]; if (typeof c === 'string' && c.trim()) recordTexts.add(c); }
-  }
+  const recordTexts = recordTextsOf(lookups);
   const names = runs.flatMap((r) => [r.info.name, r.result.reportName]).filter((s) => s.trim() !== '').map(escapeRe);
   // Group values are Salesforce labels ("5G", "Tier 1"); only ones with a letter, whole-token, so a label "9" cannot excuse a stray 9.
-  const labels = [...new Set([...groupValues, ...recordTexts])].filter((v) => /\p{L}/u.test(v)).sort((x, y) => y.length - x.length)
-    .map((v) => `(?<![\\p{L}\\p{Nd}])${escapeRe(v)}(?![\\p{L}\\p{Nd}])`);
+  const labels = labelPatterns([...groupValues, ...recordTexts]);
   const stripWith = [...new Set(names), ...labels];
   const stripRe = stripWith.length ? new RegExp(stripWith.join('|'), 'giu') : null;
   // True when the filled string has a digit or number word the model wrote itself.
@@ -402,17 +472,7 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
   }
 
   // ---- records tables ----
-  const records: Answer['records'] = [];
-  for (const ref of [...new Set(input.records ?? [])]) {
-    const lk = lookups.find((l) => norm(l.ref) === norm(ref));
-    if (!lk) continue;
-    records.push({
-      ref: lk.ref,
-      title: lk.result.objectLabel,
-      columns: lk.result.columns.map((c) => c.label),
-      rows: lk.result.rows.map((row) => row.map((c) => (typeof c === 'boolean' ? String(c) : c))),
-    });
-  }
+  const records = buildRecords(input.records, lookups);
 
   // ---- follow-ups (code-made, max 3) ----
   // "Show as table" is a client-side view toggle, not a question.

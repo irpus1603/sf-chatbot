@@ -278,6 +278,17 @@ describe('several sources and records', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(1);
   });
 
+  it('progress shows a Salesforce records line for each agent step, without the report-finding line', () => {
+    render(wrap(<ProgressSteps state="busy" locale="en" steps={[{ type: 'step', step: 'agent' }]} />));
+    const items = screen.getAllByRole('listitem').map((li) => li.textContent);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toContain('Checking Salesforce records…');
+    expect(screen.getByRole('status').textContent).not.toContain('Finding the right report');
+    cleanup();
+    render(wrap(<ProgressSteps state="done" locale="id" steps={[{ type: 'step', step: 'agent' }, { type: 'step', step: 'agent' }]} />, 'id'));
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['✓ Memeriksa data Salesforce…', '✓ Memeriksa data Salesforce…']);
+  });
+
   it('done progress shows each run with its own period', () => {
     render(wrap(<ProgressSteps state="done" locale="en"
       sources={[{ reportName: 'Revenue per Service', period: 'THIS_YEAR' }, { reportName: 'Revenue per Service', period: 'LAST_YEAR' }]}
