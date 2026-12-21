@@ -5,7 +5,7 @@ import type { ToolOutput } from '@/server/tools/tools';
 import { AppError, type GroupedResult, type ReportInfo, type UserCtx } from '@/server/types';
 vi.mock('@/server/catalog/store', () => ({ readCatalog: vi.fn(async () => ({ version: 1, reports: {}, skills: {}, records: { objects: {} } })) }));
 import { readCatalog } from '@/server/catalog/store';
-import { answerQuestion, buildSystemPrompt, MAX_LLM_TURNS, type ChatEvent, type ContextTurn } from './orchestrator';
+import { answerQuestion, buildSystemPrompt, contextMessage, MAX_LLM_TURNS, type ChatEvent, type ContextTurn } from './orchestrator';
 
 const AMT = 's!CDF1';
 const RID = '00OAAAAAAAAAAAA'; // 15-char id
@@ -445,7 +445,7 @@ describe('answerQuestion runs, lookups, deadline, context', () => {
     const last = ev.at(-1)!;
     expect(last.type).toBe('answer');
     if (last.type !== 'answer') return;
-    expect(last.answer.records).toEqual([{ ref: 'q1', title: 'Opportunity', columns: ['Name'], rows: [['Deal SecretCo'], ['Deal Other']] }]);
+    expect(last.answer.records).toEqual([{ ref: 'q1', title: 'Opportunity', columns: ['Name'], rows: [['Deal SecretCo'], ['Deal Other']], idColumn: 0 }]);
     expect(last.answer.text).toBe('Found 2 deals.');
     expect(h.lines[0]).toContain('"lookups":[{"object":"Opportunity","count":2}]');
     expect(h.lines[0]).not.toContain('SecretCo');
@@ -961,7 +961,7 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
     expect(last.answer.chart).toBeNull();
     expect(last.answer.table).toEqual({ columns: [], rows: [] });
     expect(last.answer.sources).toEqual([]);
-    expect(last.answer.records).toEqual([{ ref: 'q1', title: 'Order', columns: ['Order Number', 'Status', 'Total'], rows: [['00012345', 'Activated', 1500000]] }]);
+    expect(last.answer.records).toEqual([{ ref: 'q1', title: 'Order', columns: ['Order Number', 'Status', 'Total'], rows: [['00012345', 'Activated', 1500000]], idColumn: 0 }]);
     expect(last.answer.recordNotes).toEqual(['Order 00012345 is Activated.']);
     expect(last.answer.text).toBe('Here is 1 order.');
     // The tool message carries the answer text and the refs.
@@ -1175,5 +1175,21 @@ describe('buildSystemPrompt with the agent', () => {
     expect(p).toContain("Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history. Pass a standalone question (resolve 'this order' from the conversation).");
     expect(p).toContain('{{count@q1}}');
     expect(p).not.toContain('lookup_records');
+  });
+});
+
+describe('contextMessage records and notes', () => {
+  const base: ContextTurn = { question: 'q', reports: [], periods: [], filters: [], lookups: ['Order'] };
+  it('renders Records and Record notes after Lookups, and omits them when absent', () => {
+    const msg = contextMessage([{ ...base, records: [{ title: 'Order', ids: ['SO-1', 'SO-2'] }, { title: 'Quote', ids: ['Q-9'] }], notes: ['Latest update:\n  shipped'] }])!;
+    const lines = msg.split('\n');
+    const at = lines.indexOf('   Lookups: Order');
+    expect(lines.slice(at + 1)).toEqual(['   Records: Order: SO-1, SO-2', '   Records: Quote: Q-9', '   Record notes: Latest update: shipped']);
+    const plain = contextMessage([base])!;
+    expect(plain).not.toContain('Records:');
+    expect(plain).not.toContain('Record notes:');
+  });
+  it('the agent prompt tells the model to use identifiers from the context', () => {
+    expect(buildSystemPrompt('en', { skills: [], lookupEnabled: false, agentEnabled: true })).toContain('put its identifier from the context into your ask_salesforce question');
   });
 });

@@ -161,6 +161,8 @@ export async function deleteChat(cfg: Config, userId: string, id: string): Promi
   await removeFiles(cfg, userId, [id]);
 }
 
+const MAX_CONTEXT_IDS = 10;
+
 export function toContext(turns: StoredTurn[]): ContextTurn[] {
   return turns.slice(-MAX_CONTEXT).map((t) => {
     const a = t.answer;
@@ -173,6 +175,16 @@ export function toContext(turns: StoredTurn[]): ContextTurn[] {
     };
     if (t.clarify) ctx.clarify = { question: t.clarify.question, choices: t.clarify.choices };
     if (t.reply) ctx.reply = t.reply;
+    if (a) {
+      const records = a.records
+        .map((r) => ({
+          title: r.title,
+          ids: r.rows.map((row) => row[r.idColumn ?? 0]).filter((c) => c !== null && c !== undefined && String(c) !== '').slice(0, MAX_CONTEXT_IDS).map((c) => String(c).slice(0, 80)),
+        }))
+        .filter((r) => r.ids.length > 0);
+      if (records.length > 0) ctx.records = records;
+      if (a.recordNotes && a.recordNotes.length > 0) ctx.notes = a.recordNotes;
+    }
     if (a) ctx.answerText = a.text;
     else if (t.error) ctx.failed = true;
     return ctx;

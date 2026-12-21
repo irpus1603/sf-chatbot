@@ -413,7 +413,7 @@ describe('multi-report composition', () => {
   });
   it('records builds a table with column labels; count@q1 gives the row count', () => {
     const a = go({ records: ['q1'], text: 'Found {{count@q1}} deals: Deal Alpha.' });
-    expect(a.records).toEqual([{ ref: 'q1', title: 'Opportunity', columns: ['Name', 'Amount'], rows: [['Deal Alpha', 100], ['Deal Beta', null]] }]);
+    expect(a.records).toEqual([{ ref: 'q1', title: 'Opportunity', columns: ['Name', 'Amount'], rows: [['Deal Alpha', 100], ['Deal Beta', null]], idColumn: 0 }]);
     expect(a.text).toBe('Found 2 deals: Deal Alpha.');
     expect(go({ text: '{{count@q2}}' }).notes).toContain('text_fallback');
   });
@@ -709,6 +709,24 @@ describe('composeRecordAnswer', () => {
       expect(a.notes).toEqual(['text_fallback']);
     }
     expect(composeRecordAnswer(input('1000'), [lk], 'en').text).toBe('Here are the Salesforce records found.');
+  });
+});
+
+describe('record identifier column', () => {
+  const mk = (fields: string[]): Lookup => ({
+    ref: 'q1',
+    result: {
+      object: 'X', objectLabel: 'X', droppedFields: [], total: 1, limit: 10,
+      columns: fields.map((f) => ({ field: f, label: f, type: 'string' as const })),
+      rows: [fields.map(() => 'v')],
+    },
+  });
+  const idx = (fields: string[]) => composeRecordAnswer({ report_ids: [], text: 'ok', headline_aggregate: '', chart: null, records: ['q1'] }, [mk(fields)], 'en').records[0].idColumn;
+  it('picks Name, *Number or OrderReferenceNumber over column 0, else column 0', () => {
+    expect(idx(['Status', 'OrderNumber', 'Name'])).toBe(1);
+    expect(idx(['Status', 'Name'])).toBe(1);
+    expect(idx(['Status', 'OrderReferenceNumber'])).toBe(1);
+    expect(idx(['Status', 'Amount'])).toBe(0);
   });
 });
 

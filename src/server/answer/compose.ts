@@ -35,7 +35,7 @@ export type Answer = {
   chart: { type: 'bar' | 'line' | 'pie'; categories: string[]; series: { key: string; name: string; data: (number | null)[] }[]; unit: 'currency' | 'number' } | null;
   table: { columns: string[]; rows: (string | number | null)[][] };
   sources: { reportId: string; reportName: string; url: string; period: string; filters: string[]; fetchedAt: string }[];
-  records: { ref: string; title: string; columns: string[]; rows: (string | number | null)[][] }[];
+  records: { ref: string; title: string; columns: string[]; rows: (string | number | null)[][]; idColumn?: number }[];
   followUps: { label: string; question: string }[];
   notes: Note[];
   /** Add-on insights, every figure filled by code from the same runs; absent when none survive. */
@@ -178,11 +178,13 @@ function buildRecords(refs: string[] | undefined, lookups: Lookup[]): Answer['re
   for (const ref of [...new Set(refs ?? [])]) {
     const lk = lookups.find((l) => norm(l.ref) === norm(ref));
     if (!lk) continue;
+    const found = lk.result.columns.findIndex((c) => c.field === 'Name' || c.field === 'OrderReferenceNumber' || c.field.endsWith('Number'));
     records.push({
       ref: lk.ref,
       title: lk.result.objectLabel,
       columns: lk.result.columns.map((c) => c.label),
       rows: lk.result.rows.map((row) => row.map((c) => (typeof c === 'boolean' ? String(c) : c))),
+      idColumn: found < 0 ? 0 : found,
     });
   }
   return records;

@@ -69,6 +69,10 @@ export type ContextTurn = {
   clarify?: { question: string; choices: string[] };
   /** This turn was a direct reply to small talk (no answer). */
   reply?: string;
+  /** Identifiers of the records shown in this turn, per table. */
+  records?: { title: string; ids: string[] }[];
+  /** The agent's notes about those records. */
+  notes?: string[];
 };
 const NUDGE = 'Use the tools and finish with final_answer.';
 // Sent once before the last two LLM turns, so a model that keeps calling tools still answers.
@@ -130,7 +134,8 @@ export function buildSystemPrompt(
         'At most 3 ask_salesforce calls per answer; each returns a short answer and record tables numbered q1, q2, q3 and on, in order. ' +
         'You may mention record names in text, but never write figures taken from records; use {{count@qN}} for the number of rows shown (it reads "at least N" when the limit was reached; it is not a total). ' +
         'For a question about records only, finish with report_ids [] and records listing the refs to show. ' +
-        'To compare records by one number (amount, value, days), you may add record_chart with a label column and a number column from one ask_salesforce table. Never use it for totals or counts.',
+        'To compare records by one number (amount, value, days), you may add record_chart with a label column and a number column from one ask_salesforce table. Never use it for totals or counts. ' +
+        'When the user refers to a record from earlier in this chat (the second one, that order), put its identifier from the context into your ask_salesforce question.',
     );
   }
   lines.push(
@@ -195,6 +200,8 @@ export function contextMessage(turns: ContextTurn[]): string | null {
       `   Periods: ${list(t.periods)}`,
       `   Filters: ${list(t.filters)}`,
       `   Lookups: ${list(t.lookups)}`,
+      ...(t.records ?? []).map((r) => `   Records: ${oneLine(r.title, 80)}: ${r.ids.map((x) => oneLine(x, 80)).join(', ')}`),
+      ...(t.notes ?? []).map((n) => `   Record notes: ${oneLine(n, 400)}`),
     );
   });
   return lines.join('\n');

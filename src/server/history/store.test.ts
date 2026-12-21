@@ -163,4 +163,21 @@ describe('history store', () => {
       .toEqual({ question: 'h', reports: [], periods: [], filters: [], lookups: [], reply: 'Hello!' });
     expect(toContext([{ question: 'e', at: 1, error: { code: 'NO_DATA' } }])[0].failed).toBe(true);
   });
+
+  it('toContext carries record ids (max 10, no empty cells) and notes; old turns stay unchanged', () => {
+    const rows = [['', 'x'], ...Array.from({ length: 12 }, (_, i) => [`A${i}`, `N${i}`])];
+    const mk = (idColumn?: number): Answer => ({
+      ...answer, recordNotes: ['note one'],
+      records: [{ ref: 'q1', title: 'Order', columns: ['Name', 'Num'], rows, ...(idColumn === undefined ? {} : { idColumn }) }],
+    });
+    const withCol = toContext([turn('q', 1, mk(1))])[0];
+    expect(withCol.records).toEqual([{ title: 'Order', ids: ['x', 'N0', 'N1', 'N2', 'N3', 'N4', 'N5', 'N6', 'N7', 'N8'] }]);
+    expect(withCol.notes).toEqual(['note one']);
+    // old turn without idColumn uses column 0 (the empty first cell is skipped)
+    expect(toContext([turn('q', 1, mk())])[0].records?.[0].ids).toEqual(['A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9']);
+    const old = toContext([turn('q', 1, { ...answer, records: [] })])[0];
+    expect('records' in old).toBe(false);
+    expect('notes' in old).toBe(false);
+    expect('records' in toContext([turn('q', 1, answer)])[0]).toBe(false);
+  });
 });
