@@ -17,6 +17,8 @@ export type FinalAnswerInput = {
   headline_ref?: string;
   chart: { type: 'bar' | 'line' | 'pie' | 'table'; group_level: number; aggregates: string[]; sort: 'desc' | 'asc' | 'report'; top_n?: number; ref?: string } | null;
   records?: string[];
+  // Optional chart of one record table: one bar per row, from a label column and a number column.
+  record_chart?: { ref: string; label_column: string; value_column: string; type: 'bar' | 'pie'; top_n?: number };
 };
 
 export type Run = { ref: string; result: GroupedResult; info: ReportInfo };
@@ -40,6 +42,8 @@ export type Answer = {
   analysis?: { insights: string[]; worthChecking?: string };
   /** The Salesforce agent's answer texts, in call order, that passed the number-leak check. */
   recordNotes?: string[];
+  /** Set when `chart` was built from record rows (not a Report): how many rows are charted. */
+  chartFrom?: { records: number };
 };
 /** Filled in by composeAnswer for the log (counts only, never text). */
 export type ComposeStats = { analysisDropped: number };
@@ -59,6 +63,13 @@ const finalAnswerSchema = z.strictObject({
     ref: z.string().optional(),
   }).nullable(),
   records: z.array(z.string()).max(3).optional(),
+  record_chart: z.strictObject({
+    ref: z.string(),
+    label_column: z.string(),
+    value_column: z.string(),
+    type: z.enum(['bar', 'pie']),
+    top_n: z.number().int().min(1).max(20).optional(),
+  }).optional(),
   analysis: z.strictObject({
     insights: z.array(z.string().max(300)).max(4),
     worth_checking: z.string().max(200).optional(),
@@ -178,6 +189,40 @@ function buildRecords(refs: string[] | undefined, lookups: Lookup[]): Answer['re
 }
 
 /**
+ * A chart of one record table, using only values already in it: no grouping, counting or summing.
+ * Null when the columns are missing or the value column is not purely numeric.
+ */
+export function buildRecordChart(req: FinalAnswerInput['record_chart'], lookups: Lookup[]): { chart: NonNullable<Answer['chart']>; rows: number } | null {
+  if (!req) return null;
+  const lk = lookups.find((l) => norm(l.ref) === norm(req.ref));
+  if (!lk) return null;
+  const { columns, rows } = lk.result;
+  const li = columns.findIndex((c) => norm(c.label) === norm(req.label_column));
+  const vi = columns.findIndex((c) => norm(c.label) === norm(req.value_column));
+  if (li < 0 || vi < 0) return null;
+  const points: { label: string; value: number }[] = [];
+  for (const row of rows) {
+    const v = row[vi];
+    if (v === null || v === undefined || v === '') continue;
+    if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+    const l = row[li];
+    points.push({ label: l === null || l === undefined || String(l) === '' ? '—' : String(l), value: v });
+  }
+  if (points.length < 1) return null;
+  const top = points.sort((a, b) => b.value - a.value).slice(0, Math.min(req.top_n ?? 10, 20));
+  const col = columns[vi];
+  return {
+    chart: {
+      type: req.type,
+      categories: top.map((p) => p.label),
+      series: [{ key: col.field, name: col.label, data: top.map((p) => p.value) }],
+      unit: col.type === 'currency' ? 'currency' : 'number',
+    },
+    rows: top.length,
+  };
+}
+
+/**
  * An answer from records only (final_answer with report_ids []): no headline, chart, table or
  * sources; the text may use {{count@qN}} only, and falls back to a fixed line when it has any other
  * placeholder or a figure the model typed itself.
@@ -201,15 +246,17 @@ export function composeRecordAnswer(input: FinalAnswerInput, lookups: Lookup[], 
     text = STRINGS[locale].recordsFallback;
     notes.push('text_fallback');
   }
+  const rc = buildRecordChart(input.record_chart, lookups);
   return {
     text,
     headline: { label: '', value: null, formatted: '' },
-    chart: null,
+    chart: rc?.chart ?? null,
     table: { columns: [], rows: [] },
     sources: [],
     records: buildRecords(input.records, lookups),
     followUps: [],
     notes,
+    ...(rc ? { chartFrom: { records: rc.rows } } : {}),
   };
 }
 
@@ -271,9 +318,12 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
   }
   if (req && req.type !== 'table' && !chartOk) notes.push('chart_fallback');
 
-  const chart: Answer['chart'] = chartOk && req
+  const reportChart: Answer['chart'] = chartOk && req
     ? { type: req.type as 'bar' | 'line' | 'pie', categories, series, unit: allCurrency ? 'currency' : 'number' }
     : null;
+  // A Report chart wins; otherwise a chart of one record table, if the model asked for one.
+  const recordChart = reportChart ? null : buildRecordChart(input.record_chart, lookups);
+  const chart: Answer['chart'] = reportChart ?? recordChart?.chart ?? null;
 
   const table: Answer['table'] = {
     columns: [...down.slice(0, level + 1).map((g) => g.label), ...aggKeys.map((k) => aggByKey.get(k)?.label ?? k)],
@@ -498,5 +548,6 @@ export function composeAnswer(input: FinalAnswerInput, runs: Run[], lookups: Loo
     followUps: followUps.slice(0, 3),
     notes,
     ...(analysis ? { analysis } : {}),
+    ...(recordChart ? { chartFrom: { records: recordChart.rows } } : {}),
   };
 }

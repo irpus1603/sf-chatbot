@@ -89,7 +89,8 @@
       "analysisTitle": "Analysis",
       "analysisNote": "Calculated from the Report data above",
       "worthChecking": "Worth checking:",
-      "recordNotes": "From Salesforce records"
+      "recordNotes": "From Salesforce records",
+      "chartFromRecords": "From the {count} records shown"
     },
     "records": {
       "yes": "Yes",

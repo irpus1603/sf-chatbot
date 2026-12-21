@@ -89,7 +89,8 @@
       "analysisTitle": "Analisis",
       "analysisNote": "Dihitung dari data Report di atas",
       "worthChecking": "Perlu dicek:",
-      "recordNotes": "Dari data Salesforce"
+      "recordNotes": "Dari data Salesforce",
+      "chartFromRecords": "Dari {count} record yang ditampilkan"
     },
     "records": {
       "yes": "Ya",

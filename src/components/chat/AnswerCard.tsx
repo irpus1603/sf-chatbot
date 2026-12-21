@@ -26,13 +26,15 @@ const fileName = (answer: Answer, ext: string) =>
 
 export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { answer: Answer; model?: { provider: ProviderId; model: string }; currency: string; onAsk: (q: string) => void; busy?: boolean }) {
   const t = useTranslations('chat.answer');
-  const [view, setView] = useState<'chart' | 'table'>(answer.chart ? 'chart' : 'table');
+  // A chart built from record rows is shown above the record tables, not in the Report chart/table toggle.
+  const reportChart = answer.chartFrom ? null : answer.chart;
+  const [view, setView] = useState<'chart' | 'table'>(reportChart ? 'chart' : 'table');
   const chartRef = useRef<ChartHandle | null>(null);
   const onReady = useCallback((c: ChartHandle) => { chartRef.current = c; }, []);
   const [pngFailed, setPngFailed] = useState(false);
   const [chartFailed, setChartFailed] = useState(false);
   const onFail = useCallback(() => setChartFailed(true), []);
-  const hasChart = answer.chart !== null && !chartFailed;
+  const hasChart = reportChart !== null && !chartFailed;
   const showChart = view === 'chart' && hasChart;
   // The chart instance is disposed when its view unmounts: never export from a stale handle.
   useEffect(() => { if (!showChart) chartRef.current = null; }, [showChart]);
@@ -100,10 +102,17 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
       </div>}
 
       {pngFailed && <p className="c-card__note" role="status">{t('pngFailed')}</p>}
-      {((answer.notes.includes('chart_fallback') && !answer.chart) || chartFailed) && <p className="c-card__note">{t('chartUnavailable')}</p>}
-      {showChart && answer.chart
-        ? <ChartView chart={answer.chart} currency={currency} onReady={onReady} onFail={onFail} />
+      {((answer.notes.includes('chart_fallback') && !reportChart) || chartFailed) && <p className="c-card__note">{t('chartUnavailable')}</p>}
+      {showChart && reportChart
+        ? <ChartView chart={reportChart} currency={currency} onReady={onReady} onFail={onFail} />
         : hasReportData && <ResultTable table={answer.table} label={t('tableLabel')} />}
+
+      {answer.chartFrom && answer.chart && !chartFailed && (
+        <>
+          <p className="c-card__caption">{t('chartFromRecords', { count: answer.chartFrom.records })}</p>
+          <ChartView chart={answer.chart} currency={currency} onReady={onReady} onFail={onFail} />
+        </>
+      )}
 
       {answer.records.map((r) => <RecordsTable key={r.ref} records={r} />)}
 

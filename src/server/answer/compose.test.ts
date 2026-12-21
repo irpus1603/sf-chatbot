@@ -711,3 +711,67 @@ describe('composeRecordAnswer', () => {
     expect(composeRecordAnswer(input('1000'), [lk], 'en').text).toBe('Here are the Salesforce records found.');
   });
 });
+
+describe('record charts', () => {
+  const mkLk = (rows: (string | number | null)[][], valueType = 'currency', valueLabel = 'Amount'): Lookup => ({
+    ref: 'q1',
+    result: {
+      object: 'Quote', objectLabel: 'Quote', droppedFields: [], total: rows.length, limit: 50,
+      columns: [{ field: 'Name', label: 'Name', type: 'string' }, { field: 'GrandTotal', label: valueLabel, type: valueType }],
+      rows,
+    },
+  });
+  const three = mkLk([['A', 10], ['B', 30], ['C', 20]]);
+  const rc = (over: Record<string, unknown> = {}) => ({ ref: 'q1', label_column: 'Name', value_column: 'Amount', type: 'bar', ...over });
+  const rec = (record_chart: unknown, lk: Lookup = three) =>
+    composeRecordAnswer({ report_ids: [], text: 'Found {{count@q1}}.', headline_aggregate: '', chart: null, records: ['q1'], record_chart } as FinalAnswerInput, [lk], 'en');
+
+  it('valid chart: bar, desc order, currency unit, chartFrom', () => {
+    const a = rec(rc({ ref: 'Q1', label_column: ' name ', value_column: 'AMOUNT' }));
+    expect(a.chart).toEqual({ type: 'bar', categories: ['B', 'C', 'A'], series: [{ key: 'GrandTotal', name: 'Amount', data: [30, 20, 10] }], unit: 'currency' });
+    expect(a.chartFrom).toEqual({ records: 3 });
+  });
+  it('top_n and the default 10', () => {
+    expect(rec(rc({ top_n: 2 })).chart?.categories).toEqual(['B', 'C']);
+    expect(rec(rc({ type: 'pie' })).chart?.type).toBe('pie');
+    const big = mkLk(Array.from({ length: 25 }, (_, i) => [`N${i}`, i]), 'double');
+    const a = rec(rc(), big);
+    expect(a.chart?.categories).toHaveLength(10);
+    expect(a.chart?.unit).toBe('number');
+    expect(a.chartFrom).toEqual({ records: 10 });
+  });
+  it('empty label becomes a dash; null values are skipped', () => {
+    expect(rec(rc(), mkLk([['', 5], ['X', null]])).chart?.categories).toEqual(['—']);
+  });
+  it('no chart for mixed values, all nulls, missing column or unknown ref', () => {
+    for (const [r, lk] of [
+      [rc(), mkLk([['A', 1], ['B', 'n/a']])],
+      [rc(), mkLk([['A', null], ['B', null]])],
+      [rc({ value_column: 'Nope' }), three],
+      [rc({ label_column: 'Nope' }), three],
+      [rc({ ref: 'q9' }), three],
+    ] as const) {
+      const a = rec(r, lk);
+      expect(a.chart).toBeNull();
+      expect(a.chartFrom).toBeUndefined();
+      expect(a.notes).toEqual([]);
+      expect(a.records).toHaveLength(1);
+    }
+  });
+  it('a Report chart wins over a record chart', () => {
+    const a = composeAnswer({ ...base(), records: ['q1'], record_chart: rc() } as FinalAnswerInput, [{ ref: 'r1', result, info }], [three], 'en', 'IDR');
+    expect(a.chart?.categories).toContain('Connectivity');
+    expect(a.chartFrom).toBeUndefined();
+  });
+  it('a Report answer without a Report chart uses the record chart', () => {
+    const a = composeAnswer({ ...base({ chart: null }), records: ['q1'], record_chart: rc() } as FinalAnswerInput, [{ ref: 'r1', result, info }], [three], 'en', 'IDR');
+    expect(a.chart?.categories).toEqual(['B', 'C', 'A']);
+    expect(a.chartFrom).toEqual({ records: 3 });
+  });
+  it('schema rejects top_n 21 and type line', () => {
+    const ok = { report_ids: [], text: 't', headline_aggregate: '', chart: null, records: ['q1'] };
+    expect(parseFinalAnswer({ ...ok, record_chart: rc() })).not.toBeNull();
+    expect(parseFinalAnswer({ ...ok, record_chart: rc({ top_n: 21 }) })).toBeNull();
+    expect(parseFinalAnswer({ ...ok, record_chart: rc({ type: 'line' }) })).toBeNull();
+  });
+});

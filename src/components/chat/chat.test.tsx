@@ -56,6 +56,21 @@ describe('AnswerCard', () => {
     expect(screen.getByText('Dari data Salesforce')).toBeTruthy();
   });
 
+  it('a records answer with chartFrom shows the chart and caption above the record tables', () => {
+    const a = answer({
+      headline: { label: '', value: null, formatted: '' }, table: { columns: [], rows: [] }, sources: [],
+      chartFrom: { records: 3 },
+      records: [{ ref: 'q1', title: 'Quote', columns: ['Name'], rows: [['A']] }],
+    });
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.getByTestId('chart')).toBeTruthy();
+    expect(screen.getByText('From the 3 records shown')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Table' })).toBeNull();
+    cleanup();
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />, 'id'));
+    expect(screen.getByText('Dari 3 record yang ditampilkan')).toBeTruthy();
+  });
+
   it('shows the headline, a report link that opens in a new tab, and every follow-up', async () => {
     const a = answer();
     const onAsk = vi.fn();

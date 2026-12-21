@@ -129,7 +129,8 @@ export function buildSystemPrompt(
       `${step++}. Records: Use Reports for totals and trends; use ask_salesforce for specific records, people, status and history. Pass a standalone question (resolve 'this order' from the conversation). ` +
         'At most 3 ask_salesforce calls per answer; each returns a short answer and record tables numbered q1, q2, q3 and on, in order. ' +
         'You may mention record names in text, but never write figures taken from records; use {{count@qN}} for the number of rows shown (it reads "at least N" when the limit was reached; it is not a total). ' +
-        'For a question about records only, finish with report_ids [] and records listing the refs to show.',
+        'For a question about records only, finish with report_ids [] and records listing the refs to show. ' +
+        'To compare records by one number (amount, value, days), you may add record_chart with a label column and a number column from one ask_salesforce table. Never use it for totals or counts.',
     );
   }
   lines.push(

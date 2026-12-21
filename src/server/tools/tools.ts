@@ -177,6 +177,18 @@ export const TOOL_DEFS: ToolDef[] = [
         headline_aggregate: { type: 'string', description: 'Aggregate key for the headline figure' },
         headline_ref: { type: 'string', description: 'Run (r1..r3) the headline comes from; default r1' },
         records: { type: 'array', items: { type: 'string' }, maxItems: 3, description: 'Lookup refs (q1..q3) to show as record tables' },
+        record_chart: {
+          type: 'object',
+          description: 'Optional chart of one record table: one bar per row, from a label column and a number column, never totals',
+          properties: {
+            ref: { type: 'string', description: 'Lookup ref (q1..q3) of the table' },
+            label_column: { type: 'string', description: 'Label of the column used for the bar names' },
+            value_column: { type: 'string', description: 'Label of a number column in the same table' },
+            type: { type: 'string', enum: ['bar', 'pie'] },
+            top_n: { type: 'integer', minimum: 1, maximum: 20, description: 'Show the top N rows by value (default 10)' },
+          },
+          required: ['ref', 'label_column', 'value_column', 'type'], additionalProperties: false,
+        },
         analysis: {
           type: 'object',
           description: 'Optional add-on under the answer: short insights from the data, placeholders instead of numbers',

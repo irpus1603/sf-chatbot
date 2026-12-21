@@ -972,6 +972,19 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
     for (const s of ['secret question', 'Activated', '00012345', '1500000']) expect(h.lines[0]).not.toContain(s);
   });
 
+  it('a records-only final_answer with a valid record_chart yields a chart; an invalid one yields none', async () => {
+    const tbl = { ...orderTable, rows: [['A1', 'Activated', 100], ['A2', 'Draft', 300]] };
+    const rcOk = { ref: 'q1', label_column: 'Order Number', value_column: 'Total', type: 'bar' };
+    const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal({ record_chart: rcOk })))], agentOk('ok', [tbl]));
+    const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+    expect(last.type === 'answer' && last.answer.chart?.categories).toEqual(['A2', 'A1']);
+    expect(last.type === 'answer' && last.answer.chartFrom).toEqual({ records: 2 });
+    const h2 = agentHarness([turn(ask()), turn(tc('final_answer', recFinal({ record_chart: { ...rcOk, value_column: 'Status' } })))], agentOk('ok', [tbl]));
+    const last2 = (await h2.run('q', { cfg: agentCfg })).at(-1)!;
+    expect(last2.type === 'answer' && last2.answer.chart).toBeNull();
+    expect(last2.type === 'answer' && last2.answer.records).toHaveLength(1);
+  });
+
   it('drops an agent answer text that repeats a number from a numeric cell', async () => {
     const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))], agentOk('The order total is 1,500,000.'));
     const ev = await h.run('q', { cfg: agentCfg });
