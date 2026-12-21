@@ -34,8 +34,9 @@ export function SkillsSettings({ children }: { children?: React.ReactNode } = {}
   }, []);
   useEffect(() => { void load(); }, [load]);
 
-  if (loadFailed) return <p className="g-empty" role="alert">{t('loadError')}</p>;
-  if (!view) return <p className="g-empty">{t('loading')}</p>;
+  // The agent section (children) does not depend on the catalog: shown while loading and on failure too.
+  if (loadFailed) return <div className="s-page"><p className="g-empty" role="alert">{t('loadError')}</p>{children}</div>;
+  if (!view) return <div className="s-page"><p className="g-empty">{t('loading')}</p>{children}</div>;
 
   const usable = view.reports.filter((r) => r.supported);
   const nameOf = (id: string) => view.reports.find((r) => id15(r.id) === id15(id))?.name ?? id;

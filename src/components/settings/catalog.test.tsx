@@ -150,6 +150,19 @@ describe('Reports feedback and limits', () => {
 });
 
 describe('SkillsSettings', () => {
+  it('still renders the agent section when the catalog fails to load', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => json({ code: 'SF_UNAVAILABLE' }, 502)));
+    render(wrap(<SkillsSettings><section aria-label="Agent section" /></SkillsSettings>));
+    await screen.findByRole('alert');
+    expect(screen.getByLabelText('Agent section')).toBeTruthy();
+  });
+
+  it('renders the agent section while the catalog is loading', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    render(wrap(<SkillsSettings><section aria-label="Agent section" /></SkillsSettings>));
+    expect(screen.getByLabelText('Agent section')).toBeTruthy();
+  });
+
   it('disables unchecked Reports once 5 are picked', async () => {
     const reports = Array.from({ length: 6 }, (_, i) => rep(`00O00000000010${i}AAA`, `R${i}`));
     mockApi(() => null, VIEW({ reports }));
