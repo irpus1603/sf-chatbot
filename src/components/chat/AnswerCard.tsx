@@ -37,6 +37,10 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
   // The chart instance is disposed when its view unmounts: never export from a stale handle.
   useEffect(() => { if (!showChart) chartRef.current = null; }, [showChart]);
   const analysisId = useId();
+  const notesId = useId();
+  const notes = answer.recordNotes ?? [];
+  // A records-only answer has no Report table to show or export.
+  const hasReportData = answer.table.columns.length > 0;
 
   const downloadPng = async () => {
     setPngFailed(false);
@@ -57,8 +61,12 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
 
   return (
     <article className="c-card g-glass">
-      <p className="c-card__caption">{answer.headline.label}</p>
-      <h2 className="c-card__headline">{answer.headline.formatted}</h2>
+      {answer.headline.formatted !== '' && (
+        <>
+          <p className="c-card__caption">{answer.headline.label}</p>
+          <h2 className="c-card__headline">{answer.headline.formatted}</h2>
+        </>
+      )}
       <div className="c-card__text"><RichText text={answer.text} /></div>
 
       {answer.analysis && (
@@ -79,7 +87,7 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
         </section>
       )}
 
-      <div className="c-card__bar">
+      {hasReportData && <div className="c-card__bar">
         {hasChart && (
           <div className="g-pill" role="group" aria-label={t('view')}>
             <button type="button" aria-pressed={view === 'chart'} onClick={() => setView('chart')}>{t('viewChart')}</button>
@@ -89,15 +97,22 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
         <span className="g-spacer" />
         {showChart && <button type="button" className="g-btn" onClick={downloadPng}>{t('downloadPng')}</button>}
         <button type="button" className="g-btn" onClick={downloadCsv}>{t('downloadCsv')}</button>
-      </div>
+      </div>}
 
       {pngFailed && <p className="c-card__note" role="status">{t('pngFailed')}</p>}
       {((answer.notes.includes('chart_fallback') && !answer.chart) || chartFailed) && <p className="c-card__note">{t('chartUnavailable')}</p>}
       {showChart && answer.chart
         ? <ChartView chart={answer.chart} currency={currency} onReady={onReady} onFail={onFail} />
-        : <ResultTable table={answer.table} label={t('tableLabel')} />}
+        : hasReportData && <ResultTable table={answer.table} label={t('tableLabel')} />}
 
       {answer.records.map((r) => <RecordsTable key={r.ref} records={r} />)}
+
+      {notes.length > 0 && (
+        <section className="c-analysis" aria-labelledby={notesId}>
+          <p className="c-analysis__title" id={notesId}>{t('recordNotes')}</p>
+          {notes.map((n, i) => <div key={i} className="c-card__text"><RichText text={n} /></div>)}
+        </section>
+      )}
 
       <SourceFooter sources={answer.sources} />
       {model && <p className="c-card__note c-card__model">{t('answeredBy', { provider: PROVIDER_LABELS[model.provider], model: model.model })}</p>}

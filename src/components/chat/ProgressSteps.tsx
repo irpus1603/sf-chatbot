@@ -39,7 +39,7 @@ export function ProgressSteps({ steps, state, locale, sources }: {
     const last = i === work.length - 1;
     if (s.step === 'agent') {
       const text = tp('agent');
-      return last && state === 'busy' ? busy(`w${i}`, text) : last && state === 'failed' ? plain(`w${i}`, text) : done(`w${i}`, text);
+      return last && state === 'busy' ? busy(`w${i}`, text) : last && state === 'failed' ? plain(`w${i}`, text) : done(`w${i}`, tp('agentDone'));
     }
     if (s.step === 'lookup') {
       const object = pretty(s.object);

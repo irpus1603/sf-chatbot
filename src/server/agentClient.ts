@@ -76,3 +76,60 @@ async function post(url: string, secret: string, body: unknown): Promise<AgentRe
     clearTimeout(timer);
   }
 }
+
+// ---- Admin settings (GET/PUT /v1/settings). Types and caps are declared here, not imported from agent/.
+export const AGENT_SETTINGS_TIMEOUT_MS = 10_000;
+export const SETTINGS_CAPS = { instructions: 4000, rules: 30, ruleName: 80, ruleText: 500, blockedFields: 100 } as const;
+
+const settingsSchema = z.object({
+  version: z.literal(1),
+  instructions: z.string().max(SETTINGS_CAPS.instructions),
+  rules: z.array(z.object({ name: z.string().max(SETTINGS_CAPS.ruleName), text: z.string().max(SETTINGS_CAPS.ruleText) })).max(SETTINGS_CAPS.rules),
+  blockedFields: z.array(z.string().max(200)).max(SETTINGS_CAPS.blockedFields),
+  updatedAt: z.number().optional(),
+  updatedBy: z.string().max(100).optional(),
+});
+export type AgentSettingsView = z.infer<typeof settingsSchema>;
+
+export type AgentSettingsReply =
+  | { ok: true; settings: AgentSettingsView }
+  | { ok: false; status: 400; code: string; message: string }
+  | { ok: false; status: 500; code: 'SETTINGS_CORRUPT' }
+  | { ok: false; status: 503; code: 'AGENT_UNAVAILABLE' };
+
+const SETTINGS_UNAVAILABLE: AgentSettingsReply = { ok: false, status: 503, code: 'AGENT_UNAVAILABLE' };
+
+/** Reads (GET) or saves (PUT, with the acting admin's id) the agent's settings. Never logs bodies. */
+export async function agentSettingsCall(
+  cfg: Config, method: 'GET' | 'PUT', put?: { actorUserId: string; settings: unknown },
+): Promise<AgentSettingsReply> {
+  const { agentUrl, agentSecret } = cfg;
+  if (!agentUrl || !agentSecret) return SETTINGS_UNAVAILABLE;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), AGENT_SETTINGS_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${agentUrl.replace(/\/+$/, '')}/v1/settings`, {
+      method,
+      headers: { Authorization: `Bearer ${agentSecret}`, ...(put ? { 'Content-Type': 'application/json' } : {}) },
+      ...(put ? { body: JSON.stringify(put) } : {}),
+      signal: ctl.signal,
+      redirect: 'error',
+      cache: 'no-store',
+    });
+    if (res.status === 200) {
+      const parsed = settingsSchema.safeParse(await res.json());
+      return parsed.success ? { ok: true, settings: parsed.data } : SETTINGS_UNAVAILABLE;
+    }
+    const body: unknown = await res.json().catch(() => null);
+    const b = (body && typeof body === 'object' ? body : {}) as { code?: unknown; message?: unknown };
+    if (res.status === 500 && b.code === 'SETTINGS_CORRUPT') return { ok: false, status: 500, code: 'SETTINGS_CORRUPT' };
+    if (res.status === 400 && typeof b.code === 'string') {
+      return { ok: false, status: 400, code: b.code.slice(0, 50), message: typeof b.message === 'string' ? b.message.slice(0, 300) : '' };
+    }
+    return SETTINGS_UNAVAILABLE;
+  } catch {
+    return SETTINGS_UNAVAILABLE;
+  } finally {
+    clearTimeout(timer);
+  }
+}

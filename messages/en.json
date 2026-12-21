@@ -68,7 +68,8 @@
       "ranNoPeriod": "Ran <b>{report}</b>"
     },
     "progress": {
-      "agent": "Checking Salesforce records…"
+      "agent": "Checking Salesforce records…",
+      "agentDone": "Checked Salesforce records"
     },
     "answer": {
       "viewChart": "Chart",
@@ -87,7 +88,8 @@
       "pngFailed": "The chart image could not be created. Try again, or download the CSV.",
       "analysisTitle": "Analysis",
       "analysisNote": "Calculated from the Report data above",
-      "worthChecking": "Worth checking:"
+      "worthChecking": "Worth checking:",
+      "recordNotes": "From Salesforce records"
     },
     "records": {
       "yes": "Yes",
@@ -265,6 +267,33 @@
       "error_BAD_REQUEST": "Check the values and try again.",
       "error_NOT_FOUND": "This skill no longer exists.",
       "error_other": "Could not save. Try again."
+    },
+    "agent": {
+      "title": "Salesforce agent",
+      "intro": "Settings for the agent that answers questions about Salesforce records. It is read-only and never shows contact details such as emails and phone numbers.",
+      "loading": "Loading…",
+      "instructions": "Instructions",
+      "instructionsHint": "Extra guidance added to every records question.",
+      "counter": "{left} characters left",
+      "rules": "Rules",
+      "rulesHint": "Short facts about your Salesforce data, for example which field holds a PO number.",
+      "rulesCount": "{count} of {max} rules",
+      "ruleName": "Rule name",
+      "ruleText": "Rule text",
+      "ruleCaps": "Name up to {name} characters, text up to {text}.",
+      "addRule": "Add rule",
+      "removeRule": "Remove rule {n}",
+      "maxRules": "You can add at most {max} rules.",
+      "blocked": "Blocked fields",
+      "blockedHint": "One field per line, written Object.Field (for example Account.Rating). The agent will not read these.",
+      "blockedCount": "{count} of {max} fields",
+      "save": "Save",
+      "saved": "Settings saved.",
+      "unavailable": "The Salesforce agent is not available.",
+      "corrupt": "The saved settings file on the server is unreadable. Saving will fail until it is fixed on the server.",
+      "error_other": "Could not save. Try again.",
+      "error_badField": "Each blocked field must look like Object.Field.",
+      "loadError": "Settings could not be loaded."
     }
   }
 }

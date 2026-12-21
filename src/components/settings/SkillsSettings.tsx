@@ -16,7 +16,8 @@ function slugFor(name: string, taken: Set<string>): string {
   return slug;
 }
 
-export function SkillsSettings() {
+/** `children` render at the bottom of the page (the Salesforce agent section). */
+export function SkillsSettings({ children }: { children?: React.ReactNode } = {}) {
   const t = useTranslations('settings.skills');
   const [view, setView] = useState<CatalogView | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -123,6 +124,7 @@ export function SkillsSettings() {
         </div>
         {msg && <p className={msg.ok ? 's-msg' : 's-msg s-msg--bad'} role="status">{msg.text}</p>}
       </section>
+      {children}
     </div>
   );
 }

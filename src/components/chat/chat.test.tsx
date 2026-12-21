@@ -39,6 +39,23 @@ const answer = (over: Partial<Answer> = {}): Answer => ({
 });
 
 describe('AnswerCard', () => {
+  it('a records-only answer shows the record tables and notes, no headline, chart or report table', () => {
+    const a = answer({
+      headline: { label: '', value: null, formatted: '' }, chart: null, table: { columns: [], rows: [] }, sources: [],
+      records: [{ ref: 'r1', title: 'Account', columns: ['Name'], rows: [['Acme']] }],
+      recordNotes: ['Acme is owned by **Budi**.'],
+    });
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />));
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    expect(screen.getByText('Acme')).toBeTruthy();
+    expect(screen.getByText('From Salesforce records')).toBeTruthy();
+    expect(screen.getByText('Budi').tagName).toBe('STRONG');
+    expect(screen.queryByRole('button', { name: 'Download CSV' })).toBeNull();
+    cleanup();
+    render(wrap(<AnswerCard answer={a} currency="IDR" onAsk={vi.fn()} />, 'id'));
+    expect(screen.getByText('Dari data Salesforce')).toBeTruthy();
+  });
+
   it('shows the headline, a report link that opens in a new tab, and every follow-up', async () => {
     const a = answer();
     const onAsk = vi.fn();
@@ -286,7 +303,12 @@ describe('several sources and records', () => {
     expect(screen.getByRole('status').textContent).not.toContain('Finding the right report');
     cleanup();
     render(wrap(<ProgressSteps state="done" locale="id" steps={[{ type: 'step', step: 'agent' }, { type: 'step', step: 'agent' }]} />, 'id'));
-    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['✓ Memeriksa data Salesforce…', '✓ Memeriksa data Salesforce…']);
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['✓ Data Salesforce diperiksa', '✓ Data Salesforce diperiksa']);
+  });
+
+  it('a done agent step reads "Checked Salesforce records"', () => {
+    render(wrap(<ProgressSteps state="done" locale="en" steps={[{ type: 'step', step: 'agent' }]} />));
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['✓ Checked Salesforce records']);
   });
 
   it('done progress shows each run with its own period', () => {

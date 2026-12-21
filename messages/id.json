@@ -68,7 +68,8 @@
       "ranNoPeriod": "Dijalankan: <b>{report}</b>"
     },
     "progress": {
-      "agent": "Memeriksa data Salesforce…"
+      "agent": "Memeriksa data Salesforce…",
+      "agentDone": "Data Salesforce diperiksa"
     },
     "answer": {
       "viewChart": "Grafik",
@@ -87,7 +88,8 @@
       "pngFailed": "Gambar grafik tidak dapat dibuat. Coba lagi, atau unduh CSV.",
       "analysisTitle": "Analisis",
       "analysisNote": "Dihitung dari data Report di atas",
-      "worthChecking": "Perlu dicek:"
+      "worthChecking": "Perlu dicek:",
+      "recordNotes": "Dari data Salesforce"
     },
     "records": {
       "yes": "Ya",
@@ -265,6 +267,33 @@
       "error_BAD_REQUEST": "Periksa isian lalu coba lagi.",
       "error_NOT_FOUND": "Skill ini sudah tidak ada.",
       "error_other": "Tidak dapat menyimpan. Coba lagi."
+    },
+    "agent": {
+      "title": "Agen Salesforce",
+      "intro": "Pengaturan untuk agen yang menjawab pertanyaan tentang data Salesforce. Agen hanya membaca dan tidak pernah menampilkan data kontak seperti email dan nomor telepon.",
+      "loading": "Memuat…",
+      "instructions": "Instruksi",
+      "instructionsHint": "Panduan tambahan untuk setiap pertanyaan data.",
+      "counter": "Sisa {left} karakter",
+      "rules": "Aturan",
+      "rulesHint": "Fakta singkat tentang data Salesforce Anda, misalnya kolom mana yang menyimpan nomor PO.",
+      "rulesCount": "{count} dari {max} aturan",
+      "ruleName": "Nama aturan",
+      "ruleText": "Isi aturan",
+      "ruleCaps": "Nama maksimal {name} karakter, isi maksimal {text}.",
+      "addRule": "Tambah aturan",
+      "removeRule": "Hapus aturan {n}",
+      "maxRules": "Maksimal {max} aturan.",
+      "blocked": "Kolom yang diblokir",
+      "blockedHint": "Satu kolom per baris, ditulis Objek.Kolom (misalnya Account.Rating). Agen tidak akan membaca kolom ini.",
+      "blockedCount": "{count} dari {max} kolom",
+      "save": "Simpan",
+      "saved": "Pengaturan disimpan.",
+      "unavailable": "Agen Salesforce tidak tersedia.",
+      "corrupt": "File pengaturan tersimpan di server tidak dapat dibaca. Penyimpanan akan gagal sampai file diperbaiki di server.",
+      "error_other": "Tidak dapat menyimpan. Coba lagi.",
+      "error_badField": "Setiap kolom yang diblokir harus berbentuk Objek.Kolom.",
+      "loadError": "Pengaturan tidak dapat dimuat."
     }
   }
 }
