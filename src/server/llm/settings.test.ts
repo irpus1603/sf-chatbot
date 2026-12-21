@@ -32,7 +32,7 @@ describe('llm settings store', () => {
     expect(a).toMatchObject({ active: null, source: 'env', activeProblem: null, effective: { provider: 'openai', model: 'env-model' } });
     const b = await readSettingsView(mk());
     expect(b).toMatchObject({ source: 'none', effective: null, activeProblem: null });
-    expect(Object.keys(b.providers)).toEqual(['openai', 'anthropic', 'gemini', 'deepseek', 'sahabat', 'custom']);
+    expect(Object.keys(b.providers)).toEqual(['openai', 'anthropic', 'gemini', 'deepseek', 'sahabat', 'custom', 'vertex']);
   });
 
   it('saves sealed key, shows last4, writes with 600/700 modes', async () => {

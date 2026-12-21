@@ -22,7 +22,7 @@ const empty: Prov = { model: '', hasKey: false };
 function view(over: Record<string, unknown> = {}, providers: Record<string, Prov> = {}) {
   return {
     active: null, source: 'none', activeProblem: null, effective: null,
-    providers: { openai: empty, anthropic: empty, gemini: empty, deepseek: empty, sahabat: empty, custom: empty, ...providers },
+    providers: { openai: empty, anthropic: empty, gemini: empty, deepseek: empty, sahabat: empty, custom: empty, vertex: empty, ...providers },
     ...over,
   };
 }
@@ -50,10 +50,10 @@ describe('Sidebar settings link', () => {
 });
 
 describe('LlmSettings', () => {
-  it('renders six cards in order; only Custom has a Base URL', async () => {
+  it('renders seven cards in order; only Custom has a Base URL', async () => {
     await mount(view());
     const groups = screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'));
-    expect(groups).toEqual(['OpenAI', 'Claude', 'Gemini', 'DeepSeek', 'Sahabat', 'Custom']);
+    expect(groups).toEqual(['OpenAI', 'Claude', 'Gemini', 'DeepSeek', 'Sahabat', 'Custom', 'Gemini (Vertex)']);
     expect(screen.getAllByLabelText('Base URL')).toHaveLength(1);
     expect(within(card('Custom')).getByLabelText('Base URL')).toBeTruthy();
   });
