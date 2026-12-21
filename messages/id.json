@@ -49,7 +49,7 @@
   "chat": {
     "ask": {
       "label": "Pertanyaan Anda",
-      "placeholder": "Tanyakan laporan Salesforce Anda, misalnya: pendapatan per layanan kuartal ini",
+      "placeholder": "Tanyakan data Salesforce Anda…",
       "send": "Tanya",
       "hint": "Tekan Enter untuk mengirim, Shift+Enter untuk baris baru."
     },

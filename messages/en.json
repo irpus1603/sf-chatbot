@@ -49,7 +49,7 @@
   "chat": {
     "ask": {
       "label": "Your question",
-      "placeholder": "Ask about your Salesforce reports, for example: revenue by service this quarter",
+      "placeholder": "Ask about your Salesforce data…",
       "send": "Ask",
       "hint": "Press Enter to send, Shift+Enter for a new line."
     },
