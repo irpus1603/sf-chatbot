@@ -256,10 +256,11 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   let analysisDropped: number | undefined;
   let llmTurns = 0;
   // Why a turn ended in LLM_ERROR: the AI service's HTTP status or the error's class name, never its message.
-  let failure: { where: 'llm' | 'internal'; status?: number; name?: string } | undefined;
+  let failure: { where: 'llm' | 'internal'; status?: number; net?: string; name?: string } | undefined;
   const describe = (where: 'llm' | 'internal', e: unknown) => {
-    const status = (e as { detail?: { status?: unknown } } | null)?.detail?.status;
-    return typeof status === 'number' ? { where, status } : { where, name: e instanceof Error ? e.constructor.name : typeof e };
+    const d = (e as { detail?: { status?: unknown; net?: unknown } } | null)?.detail;
+    if (typeof d?.net === 'string') return { where, net: d.net };
+    return typeof d?.status === 'number' ? { where, status: d.status } : { where, name: e instanceof Error ? e.constructor.name : typeof e };
   };
   let outcome: ChatEvent | null = null;
   let found = false; // the 'finding' step was sent

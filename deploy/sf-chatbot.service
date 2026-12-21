@@ -13,6 +13,8 @@ Group=sfchatbot
 WorkingDirectory=/opt/sf-chatbot/app
 EnvironmentFile=/opt/sf-chatbot/.env
 Environment=NODE_ENV=production
+# The server has no IPv6 route: connect over IPv4 only (DeepSeek resolves to IPv6 first).
+Environment="NODE_OPTIONS=--dns-result-order=ipv4first --no-network-family-autoselection"
 ExecStart=/opt/sf-chatbot/tools/node/bin/node /opt/sf-chatbot/app/node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3110
 Restart=on-failure
 RestartSec=5

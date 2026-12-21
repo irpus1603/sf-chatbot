@@ -122,6 +122,13 @@ describe('answerQuestion', () => {
     expect(line.failure).toEqual({ where: 'llm', status: 429 });
   });
 
+  it('logs the network code of an AI connection failure', async () => {
+    const h = harness([]);
+    (h.llm.complete as any).mockRejectedValueOnce(new AppError('LLM_ERROR', 'The AI service is unavailable', { status: 0, net: 'ETIMEDOUT' }));
+    await h.run();
+    expect(JSON.parse(h.lines.at(-1)!).failure).toEqual({ where: 'llm', net: 'ETIMEDOUT' });
+  });
+
   it('logs the error name of an internal failure, never its message', async () => {
     const h = harness([]);
     (h.llm.complete as any).mockImplementationOnce(() => { throw new TypeError('secret detail'); });
