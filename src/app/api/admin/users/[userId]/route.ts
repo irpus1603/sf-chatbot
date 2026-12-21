@@ -9,7 +9,7 @@ import { usersView } from '../view';
 
 export const dynamic = 'force-dynamic';
 
-const Body = z.object({ role: z.enum(['superadmin', 'user']) }).strict();
+const Body = z.object({ role: z.enum(['superadmin', 'technical', 'user']) }).strict();
 const hash = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 12);
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ userId: string }> }) {

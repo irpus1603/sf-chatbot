@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useFormatter, useTranslations } from 'next-intl';
 
-type Role = 'superadmin' | 'user';
+type Role = 'superadmin' | 'technical' | 'user';
 type UserRow = { userId: string; username: string; displayName: string; role: Role; effectiveRole: Role; lockedBySetting: boolean; lastSeen: number };
 const ERROR_CODES = ['LOCKED', 'LAST_SUPERADMIN', 'NOT_FOUND'];
 
@@ -69,6 +69,7 @@ export function UsersSettings() {
                       disabled={u.lockedBySetting || busyId === u.userId}
                       onChange={(e) => void change(u.userId, e.target.value as Role)}>
                       <option value="user">{t('user')}</option>
+                      <option value="technical">{t('technical')}</option>
                       <option value="superadmin">{t('superadmin')}</option>
                     </select>
                     {u.lockedBySetting && <div className="s-hint">{t('locked')}</div>}

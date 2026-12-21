@@ -189,7 +189,7 @@
     },
     "users": {
       "title": "Pengguna",
-      "intro": "Orang yang pernah masuk. Superadmin dapat membuka Pengaturan dan mengelola pengguna.",
+      "intro": "Orang yang pernah masuk. Superadmin dapat membuka Pengaturan dan mengelola pengguna. Pengguna teknis juga dapat bertanya tentang pengaturan Salesforce (objek, field, otomasi).",
       "loading": "Memuat…",
       "loadError": "Pengguna tidak dapat dimuat.",
       "empty": "Belum ada yang masuk.",
@@ -198,6 +198,7 @@
       "colLastSeen": "Terakhir terlihat",
       "roleFor": "Peran untuk {name}",
       "superadmin": "Superadmin",
+      "technical": "Teknis",
       "user": "Pengguna",
       "locked": "Ditetapkan oleh server",
       "saved": "Tersimpan",

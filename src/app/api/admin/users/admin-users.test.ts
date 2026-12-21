@@ -113,6 +113,13 @@ describe('/api/admin/users', () => {
     expect(await res.json()).toEqual({ code: 'NOT_FOUND' });
   });
 
+  it('accepts the technical role', async () => {
+    const res = await put('005OTHER', { role: 'technical' });
+    expect(res.status).toBe(200);
+    const { users } = await res.json();
+    expect(users.find((u: { userId: string }) => u.userId === '005OTHER')).toMatchObject({ role: 'technical', effectiveRole: 'technical' });
+  });
+
   it('a bad role or extra field gives 400 BAD_REQUEST', async () => {
     for (const body of [{ role: 'owner' }, {}, { role: 'user', x: 1 }]) {
       const res = await put('005OTHER', body);

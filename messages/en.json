@@ -189,7 +189,7 @@
     },
     "users": {
       "title": "Users",
-      "intro": "People who have signed in. Superadmins can open Settings and manage users.",
+      "intro": "People who have signed in. Superadmins can open Settings and manage users. Technical users can also ask about Salesforce setup (objects, fields, automation).",
       "loading": "Loading…",
       "loadError": "Users could not be loaded.",
       "empty": "No one has signed in yet.",
@@ -198,6 +198,7 @@
       "colLastSeen": "Last seen",
       "roleFor": "Role for {name}",
       "superadmin": "Superadmin",
+      "technical": "Technical",
       "user": "User",
       "locked": "Set by the server",
       "saved": "Saved",

@@ -21,6 +21,12 @@ export async function isSuperadmin(cfg: Config, tokens: Pick<StoredTokens, 'user
   return (await getStoredRole(cfg, tokens.userId)) === 'superadmin';
 }
 
+/** Superadmins and Technical users may ask about Salesforce setup. Technical does not grant Settings. */
+export async function canUseSetupTools(cfg: Config, tokens: Pick<StoredTokens, 'userId' | 'username'>): Promise<boolean> {
+  if (await isSuperadmin(cfg, tokens)) return true;
+  return (await getStoredRole(cfg, tokens.userId)) === 'technical';
+}
+
 /** 401 when signed out, 403 when signed in but not a superadmin. Other errors from getUserCtx
  *  (SF_UNAVAILABLE, AUTH_ERROR) are rethrown for the caller to map as it does today. */
 export async function requireAdmin(

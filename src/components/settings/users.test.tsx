@@ -37,6 +37,12 @@ describe('UsersSettings', () => {
     expect((screen.getByLabelText('Role for Name A') as HTMLSelectElement).value).toBe('user');
   });
 
+  it('the role select offers Superadmin, Technical and User', async () => {
+    await mount(() => json(LIST));
+    const sel = screen.getByLabelText('Role for Name A') as HTMLSelectElement;
+    expect(Array.from(sel.options).map((o) => o.textContent)).toEqual(['User', 'Technical', 'Superadmin']);
+  });
+
   it('a locked row says it is set by the server and has a disabled selector', async () => {
     await mount(() => json(LIST));
     expect(screen.getByText('Set by the server')).toBeTruthy();

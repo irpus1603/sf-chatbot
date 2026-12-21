@@ -4,8 +4,8 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { Config } from '@/server/config';
-import { isSuperadmin } from '@/server/auth/admin';
-import { listUsers, recordSignIn, setRole } from './users';
+import { canUseSetupTools, isSuperadmin } from '@/server/auth/admin';
+import { getStoredRole, listUsers, recordSignIn, setRole } from './users';
 
 let dir: string;
 const mk = (adminUsers: string[] = []) => ({ dataDir: dir, sfHomeRoot: path.join(dir, 'sfhome'), tokenKey: randomBytes(32), adminUsers }) as Config;
@@ -82,6 +82,49 @@ describe('users store', () => {
     const c = mk(['boss@x.test']);
     await recordSignIn(c, u('005B', 'Boss@X.test'), 2);
     expect(await listUsers(c)).toMatchObject([{ role: 'user', lockedBySetting: true, effectiveRole: 'superadmin' }]);
+  });
+
+  it('keeps a technical role across sign-ins and reports it', async () => {
+    const c = mk();
+    await recordSignIn(c, u('005A'), 1);
+    await setRole(c, 'actor', '005A', 'technical');
+    await recordSignIn(c, u('005A'), 2);
+    expect(await getStoredRole(c, '005A')).toBe('technical');
+    expect(await isSuperadmin(c, u('005A'))).toBe(false);
+    expect((await listUsers(c))[0]).toMatchObject({ role: 'technical', effectiveRole: 'technical' });
+  });
+
+  it('getStoredRole maps an unknown stored role to user', async () => {
+    const c = mk();
+    await fs.mkdir(path.dirname(file()), { recursive: true });
+    await fs.writeFile(file(), JSON.stringify({ version: 1, users: { '005A': { userId: '005A', username: '', displayName: 'A', role: 'owner', firstSeen: 1, lastSeen: 1 } } }));
+    expect(await getStoredRole(c, '005A')).toBe('user');
+    expect(await getStoredRole(c, '005Z')).toBe('user');
+  });
+
+  it('demoting the last superadmin to technical is refused', async () => {
+    const c = mk();
+    await recordSignIn(c, u('005A'), 1);
+    await setRole(c, 'actor', '005A', 'superadmin');
+    await expect(setRole(c, 'actor', '005A', 'technical')).rejects.toThrow('LAST_SUPERADMIN');
+  });
+
+  it('listUsers effectiveRole is superadmin when locked by ADMIN_USERS even if stored technical', async () => {
+    const c = mk(['boss@x.test']);
+    await recordSignIn(c, u('005B', 'boss@x.test'), 2);
+    await fs.writeFile(file(), JSON.stringify({ version: 1, users: { '005B': { userId: '005B', username: 'boss@x.test', displayName: 'B', role: 'technical', firstSeen: 1, lastSeen: 2 } } }));
+    expect((await listUsers(c))[0]).toMatchObject({ lockedBySetting: true, effectiveRole: 'superadmin' });
+  });
+
+  it('canUseSetupTools: superadmin, technical, ADMIN_USERS yes; user no', async () => {
+    const c = mk(['boss@x.test']);
+    for (const id of ['005A', '005B', '005C']) await recordSignIn(c, u(id), 1);
+    await setRole(c, 'actor', '005A', 'superadmin');
+    await setRole(c, 'actor', '005B', 'technical');
+    expect(await canUseSetupTools(c, u('005A'))).toBe(true);
+    expect(await canUseSetupTools(c, u('005B'))).toBe(true);
+    expect(await canUseSetupTools(c, u('005C'))).toBe(false);
+    expect(await canUseSetupTools(c, u('005D', 'boss@x.test'))).toBe(true);
   });
 
   it('concurrent sign-ins do not lose each other', async () => {

@@ -4,7 +4,8 @@ import type { StoredTokens } from '@/server/auth/tokenStore';
 import { isAdmin } from '@/server/auth/admin';
 import { readJson, updateJson, type JsonStoreOpts } from '@/server/store/jsonFile';
 
-export type Role = 'superadmin' | 'user';
+export type Role = 'superadmin' | 'technical' | 'user';
+const toRole = (r: unknown): Role => (r === 'superadmin' || r === 'technical' ? r : 'user');
 export type UserRecord = {
   userId: string; username: string; displayName: string; role: Role;
   firstSeen: number; lastSeen: number; roleUpdatedAt?: number; roleUpdatedBy?: string;
@@ -34,7 +35,7 @@ export function recordSignIn(
       userId: t.userId,
       username: t.username ?? '',
       displayName: t.displayName,
-      role: prev?.role === 'superadmin' ? 'superadmin' : 'user',
+      role: toRole(prev?.role),
       firstSeen: prev?.firstSeen ?? now,
       lastSeen: now,
     };
@@ -44,7 +45,7 @@ export function recordSignIn(
 /** The role stored in users.json, ignoring ADMIN_USERS. */
 export async function getStoredRole(cfg: Config, userId: string): Promise<Role> {
   const f = await readFile(cfg);
-  return (Object.hasOwn(f.users, userId) ? f.users[userId] : undefined)?.role === 'superadmin' ? 'superadmin' : 'user';
+  return toRole((Object.hasOwn(f.users, userId) ? f.users[userId] : undefined)?.role);
 }
 
 export async function listUsers(cfg: Config): Promise<(UserRecord & { lockedBySetting: boolean; effectiveRole: Role })[]> {
@@ -52,7 +53,7 @@ export async function listUsers(cfg: Config): Promise<(UserRecord & { lockedBySe
   return Object.values(f.users)
     .map((r) => {
       const lockedBySetting = isAdmin(cfg, r);
-      return { ...r, lockedBySetting, effectiveRole: (lockedBySetting || r.role === 'superadmin' ? 'superadmin' : 'user') as Role };
+      return { ...r, lockedBySetting, effectiveRole: lockedBySetting ? 'superadmin' : toRole(r.role) };
     })
     .sort((a, b) => b.lastSeen - a.lastSeen);
 }
@@ -65,7 +66,7 @@ export function setRole(cfg: Config, actorId: string, userId: string, role: Role
     const target = USER_ID.test(userId) && Object.hasOwn(f.users, userId) ? f.users[userId] : undefined;
     if (!target) throw new Error('NOT_FOUND');
     if (isAdmin(cfg, target)) throw new Error('LOCKED');
-    if (role === 'user' && target.role === 'superadmin') {
+    if (role !== 'superadmin' && target.role === 'superadmin') {
       const others = Object.values(f.users).filter((r) => r.userId !== userId && (r.role === 'superadmin' || isAdmin(cfg, r)));
       if (others.length === 0) throw new Error('LAST_SUPERADMIN');
     }
