@@ -16,6 +16,7 @@ beforeEach(() => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-auth-'));
   cfg = {
     dataDir: dir,
+    sfHomeRoot: path.join(dir, 'sfhome'),
     sessionSecret: 's'.repeat(40),
     tokenKey: crypto.randomBytes(32),
   } as Config;

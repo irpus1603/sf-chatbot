@@ -74,7 +74,7 @@ describe('isSuperadmin / requireAdmin with users.json', () => {
   it('ADMIN_USERS match is superadmin even with no users.json', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cb-super-'));
     try {
-      const cfg = { adminUsers: ['a@b.c'], dataDir: dir } as Config;
+      const cfg = { adminUsers: ['a@b.c'], dataDir: dir, sfHomeRoot: path.join(dir, 'sfhome') } as Config;
       expect(await isSuperadmin(cfg, { userId: ID18, username: 'A@B.C' })).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

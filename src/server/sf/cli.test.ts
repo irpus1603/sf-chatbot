@@ -35,7 +35,7 @@ function fakeExec(handler?: (c: Call) => Promise<{ stdout: string; stderr: strin
 beforeEach(async () => {
   vi.clearAllMocks();
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cb-sf-'));
-  cfg = { sfBin: 'sf', dataDir, sfApiVersion: 'v62.0' } as Config;
+  cfg = { sfBin: 'sf', dataDir, sfHomeRoot: path.join(dataDir, 'sfhome'), sfApiVersion: 'v62.0' } as Config;
   n++;
 });
 

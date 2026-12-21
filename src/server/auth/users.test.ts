@@ -8,7 +8,7 @@ import { isSuperadmin } from '@/server/auth/admin';
 import { listUsers, recordSignIn, setRole } from './users';
 
 let dir: string;
-const mk = (adminUsers: string[] = []) => ({ dataDir: dir, tokenKey: randomBytes(32), adminUsers }) as Config;
+const mk = (adminUsers: string[] = []) => ({ dataDir: dir, sfHomeRoot: path.join(dir, 'sfhome'), tokenKey: randomBytes(32), adminUsers }) as Config;
 const file = () => path.join(dir, 'settings', 'users.json');
 const u = (id: string, username = `${id}@x.test`, displayName = id) => ({ userId: id, username, displayName });
 

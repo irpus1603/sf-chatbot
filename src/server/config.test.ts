@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
-import { loadConfig } from './config';
+import path from 'node:path';
+import { loadConfig, loadAgentConfig } from './config';
 
 const key32 = Buffer.alloc(32, 7).toString('base64');
 const base = (): Record<string, string | undefined> => ({
@@ -99,5 +100,59 @@ describe('loadConfig', () => {
 
   it('drops empty folder items', () => {
     expect(load({ ...base(), CHATBOT_FOLDERS: 'A,, B,' }).chatbotFolders).toEqual(['A', 'B']);
+  });
+
+  it('defaults sfHomeRoot, and agentUrl/agentSecret are null', () => {
+    const c = load({ ...base(), DATA_DIR: '/d' });
+    expect(c.sfHomeRoot).toBe(path.join('/d', 'sfhome'));
+    expect(c.agentUrl).toBeNull();
+    expect(c.agentSecret).toBeNull();
+  });
+
+  it('reads AGENT_URL and AGENT_SECRET', () => {
+    const c = load({ ...base(), AGENT_URL: 'http://127.0.0.1:4000', AGENT_SECRET: 'a'.repeat(32) });
+    expect(c.agentUrl).toBe('http://127.0.0.1:4000');
+    expect(c.agentSecret).toBe('a'.repeat(32));
+  });
+
+  it('rejects an AGENT_SECRET shorter than 32', () => {
+    expect(() => load({ ...base(), AGENT_SECRET: 'short' })).toThrow();
+  });
+});
+
+describe('agent mode', () => {
+  const agentEnv = (): Record<string, string | undefined> => ({ TOKEN_ENC_KEY: key32, DATA_DIR: '/d', AGENT_SECRET: 'a'.repeat(32) });
+  const loadA = (env: Record<string, string | undefined>) => loadConfig(env as unknown as NodeJS.ProcessEnv, { agent: true });
+
+  it('does not need SESSION_SECRET, SF_CLIENT_ID or SF_CALLBACK_URL and uses agent/sf', () => {
+    const c = loadA(agentEnv());
+    expect(c.sfHomeRoot).toBe(path.join('/d', 'agent', 'sf'));
+    expect(c.sessionSecret).toBe('');
+    expect(c.sfClientId).toBe('');
+    expect(c.sfCallbackUrl).toBe('');
+  });
+
+  it('requires AGENT_SECRET', () => {
+    const env = agentEnv();
+    delete env.AGENT_SECRET;
+    expect(() => loadA(env)).toThrow();
+  });
+
+  it('rejects a short AGENT_SECRET', () => {
+    expect(() => loadA({ ...agentEnv(), AGENT_SECRET: 'short' })).toThrow();
+  });
+});
+
+describe('loadAgentConfig', () => {
+  const env = (port: string | undefined): NodeJS.ProcessEnv =>
+    ({ TOKEN_ENC_KEY: key32, AGENT_SECRET: 'a'.repeat(32), AGENT_PORT: port }) as unknown as NodeJS.ProcessEnv;
+
+  it('returns agentPort', () => {
+    expect(loadAgentConfig(env('4000')).agentPort).toBe(4000);
+  });
+  it('rejects port 80, abc and missing', () => {
+    expect(() => loadAgentConfig(env('80'))).toThrow();
+    expect(() => loadAgentConfig(env('abc'))).toThrow();
+    expect(() => loadAgentConfig(env(undefined))).toThrow();
   });
 });

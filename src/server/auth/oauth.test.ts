@@ -21,6 +21,7 @@ beforeEach(() => {
     sfClientId: 'client-abc',
     sfCallbackUrl: 'https://app.example/api/auth/callback',
     dataDir: dir,
+    sfHomeRoot: path.join(dir, 'sfhome'),
     sessionSecret: 's'.repeat(40),
     tokenKey: crypto.randomBytes(32),
     sfApiVersion: 'v62.0',

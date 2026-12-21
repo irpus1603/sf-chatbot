@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { z } from 'zod';
 import { log } from '@/server/log';
 import { PROVIDER_IDS, isCompleteSelection, type LlmSelection } from '@/lib/providers';
@@ -15,6 +16,9 @@ export type Config = {
   envLlm: LlmSelection | null;
   adminUsers: string[];
   currency: string;
+  sfHomeRoot: string;
+  agentUrl: string | null;
+  agentSecret: string | null;
 };
 
 const schema = z.object({
@@ -35,13 +39,23 @@ const schema = z.object({
   LLM_BASE_URL: z.string().min(1).optional(),
   ADMIN_USERS: z.string().default(''),
   CURRENCY: z.string().min(1).default('IDR'),
+  AGENT_URL: z.string().min(1).optional(),
+  AGENT_SECRET: z.string().min(32).optional(),
+});
+
+// In agent mode the web-only settings are optional and AGENT_SECRET is required.
+const agentSchema = schema.extend({
+  SF_CLIENT_ID: z.string().min(1).optional(),
+  SF_CALLBACK_URL: z.string().min(1).optional(),
+  SESSION_SECRET: z.string().min(32).optional(),
+  AGENT_SECRET: z.string().min(32),
 });
 
 const warnedIncomplete = new Set<string>();
 
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env, opts: { agent?: boolean } = {}): Config {
   const cleaned = Object.fromEntries(Object.entries(env).filter(([, v]) => v !== ''));
-  const e = schema.parse(cleaned);
+  const e = opts.agent ? agentSchema.parse(cleaned) : schema.parse(cleaned);
   const folders = e.CHATBOT_FOLDERS.split(',').map((s) => s.trim()).filter(Boolean);
   if (folders.length === 0) throw new Error('CHATBOT_FOLDERS must contain at least one folder name');
   let envLlm: LlmSelection | null = null;
@@ -62,16 +76,25 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     .map((s) => (/^[a-zA-Z0-9]{15}([a-zA-Z0-9]{3})?$/.test(s) ? s : s.toLowerCase()));
   return {
     sfLoginUrl: e.SF_LOGIN_URL,
-    sfClientId: e.SF_CLIENT_ID,
-    sfCallbackUrl: e.SF_CALLBACK_URL,
+    sfClientId: e.SF_CLIENT_ID ?? '',
+    sfCallbackUrl: e.SF_CALLBACK_URL ?? '',
     sfApiVersion: e.SF_API_VERSION,
     sfBin: e.SF_BIN,
     chatbotFolders: folders,
     dataDir: e.DATA_DIR,
-    sessionSecret: e.SESSION_SECRET,
+    sessionSecret: e.SESSION_SECRET ?? '',
     tokenKey: Buffer.from(e.TOKEN_ENC_KEY, 'base64'),
     envLlm,
     adminUsers,
     currency: e.CURRENCY,
+    sfHomeRoot: opts.agent ? path.join(e.DATA_DIR, 'agent', 'sf') : path.join(e.DATA_DIR, 'sfhome'),
+    agentUrl: e.AGENT_URL ?? null,
+    agentSecret: e.AGENT_SECRET ?? null,
   };
+}
+
+export function loadAgentConfig(env: NodeJS.ProcessEnv = process.env): Config & { agentPort: number } {
+  const cfg = loadConfig(env, { agent: true });
+  const port = z.coerce.number().int().min(1024).max(65535).parse(env.AGENT_PORT === '' ? undefined : env.AGENT_PORT);
+  return { ...cfg, agentPort: port };
 }
