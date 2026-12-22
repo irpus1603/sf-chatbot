@@ -619,6 +619,13 @@ describe('analysis add-on', () => {
       expect(rest2).toEqual(plain);
     }
   });
+  it('parseFinalAnswer accepts 4 records only when asked for the technical limit', () => {
+    const ok = { report_ids: [], text: 't', headline_aggregate: '', chart: null, records: ['q1', 'q2', 'q3', 'q4'] };
+    expect(parseFinalAnswer(ok)).toBeNull();
+    expect(parseFinalAnswer(ok, 4)?.records).toEqual(['q1', 'q2', 'q3', 'q4']);
+    expect(parseFinalAnswer({ ...ok, records: ['q1', 'q2', 'q3', 'q4', 'q5'] }, 4)).toBeNull();
+  });
+
   it('parseFinalAnswer validates analysis limits', () => {
     const ok = { report_ids: ['R1'], text: 'x', headline_aggregate: AMT, chart: null };
     expect(parseFinalAnswer({ ...ok, analysis: { insights: ['a', 'b', 'c', 'd'], worth_checking: 'w' } })).not.toBeNull();

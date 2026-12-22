@@ -58,7 +58,7 @@ export type Answer = {
 /** Filled in by composeAnswer for the log (counts only, never text). */
 export type ComposeStats = { analysisDropped: number };
 
-const finalAnswerSchema = z.strictObject({
+const finalAnswerSchema = (maxRecords: number) => z.strictObject({
   // [] = an answer from records only (the orchestrator then requires at least one records ref).
   report_ids: z.array(z.string()).min(0).max(3),
   text: z.string().max(2000),
@@ -72,7 +72,7 @@ const finalAnswerSchema = z.strictObject({
     top_n: z.number().int().min(1).max(50).optional(),
     ref: z.string().optional(),
   }).nullable(),
-  records: z.array(z.string()).max(3).optional(),
+  records: z.array(z.string()).max(maxRecords).optional(),
   record_chart: z.strictObject({
     ref: z.string(),
     label_column: z.string(),
@@ -86,8 +86,11 @@ const finalAnswerSchema = z.strictObject({
   }).optional(),
 });
 
-export function parseFinalAnswer(input: unknown): FinalAnswerInput | null {
-  const r = finalAnswerSchema.safeParse(input);
+const SCHEMAS = new Map<number, ReturnType<typeof finalAnswerSchema>>();
+/** maxRecords: record tables allowed in one answer (3; 4 for technical users). */
+export function parseFinalAnswer(input: unknown, maxRecords = 3): FinalAnswerInput | null {
+  if (!SCHEMAS.has(maxRecords)) SCHEMAS.set(maxRecords, finalAnswerSchema(maxRecords));
+  const r = SCHEMAS.get(maxRecords)!.safeParse(input);
   return r.success ? (r.data as FinalAnswerInput) : null;
 }
 

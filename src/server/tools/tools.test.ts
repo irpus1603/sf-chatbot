@@ -289,6 +289,16 @@ describe('ask_salesforce tool', () => {
     expect(await dispatchTool(agentCfg, ctx, 'ask_salesforce', { question: 'q' })).toMatchObject({ ok: true });
     expect(askSalesforce).toHaveBeenLastCalledWith(agentCfg, tokens, 'q', 'en', undefined, false);
   });
+  it('the final_answer tool allows 4 records for technical users only', () => {
+    const cat = { records: { objects: { Account: { label: 'Account', fields: {} } } } } as never;
+    const rec = (d: ReturnType<typeof toolDefs>) => {
+      const t = d.find((x) => x.name === 'final_answer')!;
+      return (t.inputSchema.properties as Record<string, { maxItems?: number; description?: string }>).records;
+    };
+    expect(rec(toolDefs(cat, { agent: true, technical: true }))).toMatchObject({ maxItems: 4, description: 'Lookup refs (q1..q4) to show as record tables' });
+    expect(rec(toolDefs(cat, { agent: true }))).toMatchObject({ maxItems: 3, description: 'Lookup refs (q1..q3) to show as record tables' });
+    expect(rec(toolDefs(cat, { agent: true, technical: false })).maxItems).toBe(3);
+  });
   it('the ask_salesforce description mentions setup only for technical users; others are byte-identical', () => {
     const SETUP = 'also for Salesforce setup: object relationships, fields, validation rules, flows, Apex triggers, workflow rules, approval processes';
     const skills = { s: { name: 'S', whenToUse: 'w', instructions: 'i', reportIds: [], enabled: true } } as never;

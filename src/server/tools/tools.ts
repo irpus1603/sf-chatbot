@@ -317,6 +317,23 @@ const AGENT_FINAL_DEF: ToolDef = {
     },
   },
 };
+// Technical users: up to 4 record tables (one agent call can return 4 setup tables).
+const recordsProp = baseProps.records as Record<string, unknown>;
+const chartProp = baseProps.record_chart as { properties: Record<string, Record<string, unknown>> };
+const AGENT_FINAL_TECH_DEF: ToolDef = {
+  ...AGENT_FINAL_DEF,
+  inputSchema: {
+    ...AGENT_FINAL_DEF.inputSchema,
+    properties: {
+      ...(AGENT_FINAL_DEF.inputSchema.properties as Record<string, unknown>),
+      records: { ...recordsProp, maxItems: 4, description: 'Lookup refs (q1..q4) to show as record tables' },
+      record_chart: {
+        ...chartProp,
+        properties: { ...chartProp.properties, ref: { ...chartProp.properties.ref, description: 'Lookup ref (q1..q4) of the table' } },
+      },
+    },
+  },
+};
 
 /**
  * TOOL_DEFS plus, before final_answer: ask_salesforce when the agent is configured (then
@@ -333,7 +350,8 @@ export function toolDefs(
   if (Object.values(catalog.skills ?? {}).some((s) => s.enabled)) extra.push(...SKILL_DEFS);
   if (extra.length === 0) return TOOL_DEFS;
   const i = TOOL_DEFS.findIndex((t) => t.name === 'final_answer');
-  const tail = TOOL_DEFS.slice(i).map((t) => (opts.agent && t.name === 'final_answer' ? AGENT_FINAL_DEF : t));
+  const finalDef = opts.agent ? (opts.technical ? AGENT_FINAL_TECH_DEF : AGENT_FINAL_DEF) : null;
+  const tail = TOOL_DEFS.slice(i).map((t) => (finalDef && t.name === 'final_answer' ? finalDef : t));
   return [...TOOL_DEFS.slice(0, i), ...extra, ...tail];
 }
 

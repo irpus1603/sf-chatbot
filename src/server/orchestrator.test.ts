@@ -1343,3 +1343,28 @@ describe('agent setup tables reach the answer (I2, M4)', () => {
     expect(a && a.type === 'answer' && a.answer.records.map((r) => [r.idColumn, r.note])).toEqual([[2, undefined], [-1, 'not readable with your access']]);
   });
 });
+
+describe('four record tables for technical users (F2)', () => {
+  const agentCfg = { ...cfg, agentUrl: 'http://127.0.0.1:4100', agentSecret: 's'.repeat(40) } as Config;
+  const cols = ['Name'].map((l) => ({ field: l, label: l, type: 'string' }));
+  const tables = ['A', 'B', 'C', 'D'].map((t) => ({ title: `T${t}`, object: 'Quote', kind: 'setup', truncated: false, columns: cols, rows: [[`r${t}`]] }));
+  const out: ToolOutput = { ok: true, data: { ok: true, answer: 'See the tables.', tables, sources: [] } };
+  const run = async (technical: boolean) => {
+    const h = harness([
+      turn(tc('ask_salesforce', { question: 'How is Quote automated?' })),
+      turn(tc('final_answer', { report_ids: [], text: 'See the tables.', headline_aggregate: '', chart: null, records: ['q1', 'q2', 'q3', 'q4'] })),
+      turn(tc('final_answer', { report_ids: [], text: 'See the tables.', headline_aggregate: '', chart: null, records: ['q1', 'q2', 'q3'] })),
+    ], { ask_salesforce: out });
+    const ev = await h.run('q', { cfg: agentCfg, isTechnical: async () => technical });
+    return ev.find((e) => e.type === 'answer');
+  };
+  it('a technical answer with 4 records renders all 4', async () => {
+    const a = await run(true);
+    expect(a && a.type === 'answer' && a.answer.records.map((r) => r.ref)).toEqual(['q1', 'q2', 'q3', 'q4']);
+  });
+  it('a non-technical answer with 4 records is rejected as today (retries, then 3 are shown)', async () => {
+    const a = await run(false);
+    expect(a && a.type === 'answer' && a.answer.records.map((r) => r.ref)).toEqual(['q1', 'q2', 'q3']);
+  });
+});
+

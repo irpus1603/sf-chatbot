@@ -546,7 +546,7 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
       const [fin, ...extra] = finals;
       for (const e of extra) messages.push(tool(e.id, e.name, { ok: false, code: 'INVALID_TOOL_INPUT', message: 'Only one final_answer allowed' }));
 
-      const parsed = parseFinalAnswer(fin.input);
+      const parsed = parseFinalAnswer(fin.input, technical ? 4 : 3);
       if (!parsed) {
         messages.push(tool(fin.id, fin.name, { ok: false, code: 'INVALID_TOOL_INPUT', message: 'final_answer did not match the schema' }));
         continue;
