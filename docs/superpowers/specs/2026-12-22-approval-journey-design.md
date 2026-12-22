@@ -135,7 +135,7 @@ Changed (small):
   - Users who cannot read the record itself still get NO_DATA, because the record check comes first.
   - Accepted cost: users without setup access can see approval step names.
 - **Which definition:** the run's own ProcessDefinition (DeveloperName from that run), not the currently active one.
-- **Matching** (my call): match ProcessNode.DeveloperName to approvalStep `name`, falling back to the label. The plan's first step checks this on the sandbox (counts only). Unmatched reached nodes are appended in time order.
+- **Matching:** checked on the sandbox. ProcessNode.Name equals approvalStep label in 32 of 37 cases, and DeveloperName equals name in only 4. So match by label first, then by name, taking planned steps in order. Unmatched reached nodes are appended in time order.
 - **Ended runs** (my call):
   - Approved: steps never reached are drawn as "skipped" (muted, dashed).
   - Rejected: the rejected step gets ✗ and later steps are "not reached".
