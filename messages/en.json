@@ -131,6 +131,22 @@
       "loadError": "This chat could not be loaded.",
       "newChat": "Start a new chat",
       "asOf": "As of {time}"
+    },
+    "journey": {
+      "title": "Approval journey",
+      "status": {
+        "done": "Approved",
+        "rejected": "Rejected",
+        "pending": "In progress",
+        "removed": "Recalled",
+        "skipped": "Skipped",
+        "not_reached": "Not reached"
+      },
+      "maySkip": "may be skipped",
+      "waitingDays": "{count, plural, one {waiting # day} other {waiting # days}}",
+      "waitingToday": "waiting since today",
+      "attempt": "Attempt {n}: {status}{hasStep, select, yes { at {step}} other {}}",
+      "plannedUnknown": "Showing steps taken so far; planned steps are not readable with your access."
     }
   },
   "boundary": {

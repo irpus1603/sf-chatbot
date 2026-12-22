@@ -131,6 +131,22 @@
       "loadError": "Obrolan ini tidak dapat dimuat.",
       "newChat": "Mulai obrolan baru",
       "asOf": "Per {time}"
+    },
+    "journey": {
+      "title": "Alur persetujuan",
+      "status": {
+        "done": "Disetujui",
+        "rejected": "Ditolak",
+        "pending": "Sedang diproses",
+        "removed": "Ditarik",
+        "skipped": "Dilewati",
+        "not_reached": "Belum dicapai"
+      },
+      "maySkip": "mungkin dilewati",
+      "waitingDays": "{count, plural, other {menunggu # hari}}",
+      "waitingToday": "menunggu sejak hari ini",
+      "attempt": "Percobaan {n}: {status}{hasStep, select, yes { di {step}} other {}}",
+      "plannedUnknown": "Menampilkan langkah yang sudah dilalui; langkah yang direncanakan tidak dapat dibaca dengan akses Anda."
     }
   },
   "boundary": {

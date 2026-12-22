@@ -6,6 +6,7 @@ import type { Answer } from '@/server/answer/compose';
 import { ChartView, type ChartHandle } from './ChartView';
 import { ResultTable } from './ResultTable';
 import { DiagramView } from './DiagramView';
+import { JourneyView } from './journey/JourneyView';
 import { RecordsTable } from './RecordsTable';
 import { RichText } from './RichText';
 import { SourceFooter } from './SourceFooter';
@@ -125,6 +126,8 @@ export function AnswerCard({ answer, model, currency, onAsk, busy = false }: { a
           </div>
         </>
       )}
+
+      {answer.journey && <JourneyView journey={answer.journey} />}
 
       {answer.records.map((r) => <RecordsTable key={r.ref} records={r} />)}
 

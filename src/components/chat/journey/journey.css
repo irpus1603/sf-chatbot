@@ -1,0 +1,56 @@
+/* Approval journey (JourneyView). Glass look; colours come from tokens only.
+   Wide containers: a row of steps. Under 520px: a column (container query). */
+.c-journey {
+  --j-gap: 14px;
+  --j-icon: 26px;
+  container-type: inline-size;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.c-journey__earlier { margin: 0; font-size: 12.5px; color: var(--g-muted); }
+
+.c-journey__steps {
+  list-style: none; margin: 4px 0 0; padding: 12px 14px;
+  display: flex; flex-direction: row; gap: var(--j-gap);
+  border: 1px solid var(--g-hair); border-radius: 14px; background: var(--g-glass-thin);
+}
+.c-journey__step {
+  position: relative; flex: 1 1 0; min-width: 0;
+  display: flex; flex-direction: column; gap: 6px;
+}
+
+/* Connector to the next step, CSS only. Dashed when the next step was skipped or not reached. */
+.c-journey__step:not(:last-child)::after {
+  content: ''; position: absolute;
+  top: calc(var(--j-icon) / 2 - 1px); left: calc(var(--j-icon) + 6px); right: calc(-1 * var(--j-gap) + 4px);
+  border-top: 2px solid var(--g-muted); opacity: 0.45;
+}
+.c-journey__step:has(+ .c-journey__step--dashed)::after { border-top-style: dashed; }
+
+.c-journey__icon {
+  flex: none; width: var(--j-icon); height: var(--j-icon); border-radius: 999px;
+  display: grid; place-items: center; font-size: 13px; line-height: 1;
+  border: 2px solid currentColor; background: var(--g-glass-strong);
+}
+.c-journey__step--dashed .c-journey__icon { border-style: dashed; }
+.c-journey__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.c-journey__name { font-size: 14px; font-weight: 600; color: var(--g-ink); }
+.c-journey__status { font-size: 12.5px; font-weight: 600; }
+.c-journey__meta { font-size: 12.5px; color: var(--g-muted); }
+.c-journey__wait { font-weight: 600; }
+
+.c-journey__step--ok .c-journey__icon, .c-journey__step--ok .c-journey__status { color: var(--ok-text); }
+.c-journey__step--fail .c-journey__icon, .c-journey__step--fail .c-journey__status { color: var(--fail-text); }
+.c-journey__step--active .c-journey__icon, .c-journey__step--active .c-journey__status { color: var(--accent); }
+.c-journey__step--muted .c-journey__icon, .c-journey__step--muted .c-journey__status { color: var(--g-muted); }
+.c-journey__step--muted .c-journey__name { color: var(--g-ink-2); }
+
+@container (width < 520px) {
+  .c-journey__steps { flex-direction: column; }
+  .c-journey__step { flex-direction: row; align-items: flex-start; gap: 10px; }
+  .c-journey__step:not(:last-child)::after {
+    top: calc(var(--j-icon) + 4px); bottom: calc(-1 * var(--j-gap) + 4px);
+    left: calc(var(--j-icon) / 2 - 1px); right: auto;
+    border-top: 0; border-left: 2px solid var(--g-muted);
+  }
+  .c-journey__step:has(+ .c-journey__step--dashed)::after { border-left-style: dashed; }
+}
