@@ -55,7 +55,8 @@ describe('JourneyView', () => {
     const items = screen.getAllByRole('listitem');
     expect(items[0].textContent).toContain('Ani');
     expect(items[0].textContent).toContain(dayMonth('2026-12-02T10:00:00Z'));
-    expect(items[1].textContent).toContain('Budi, Citra');
+    expect(items[1].textContent).toContain('2 approvers: Budi and Citra');
+    expect(items[0].textContent).not.toContain('approver');
     expect(items[1].textContent).toContain('waiting 3 days');
     expect(items[0].textContent).not.toContain('waiting');
   });
@@ -105,10 +106,32 @@ describe('JourneyView', () => {
     expect(items.map((li) => li.className.match(/c-journey__step--(ok|fail|active|muted)/)?.[1])).toEqual(['ok', 'active', 'muted', 'muted']);
   });
 
+  it('lays out more than 5 steps as a column at every width, and 5 or fewer as a row', () => {
+    const j = journey();
+    const nine = Array.from({ length: 9 }, (_, i) => ({ ...j.steps[0], name: `Step ${i + 1}` }));
+    const { container } = render(wrap(<JourneyView journey={{ ...j, steps: nine }} />));
+    expect(screen.getAllByRole('listitem')).toHaveLength(9);
+    expect(container.querySelector('.c-journey')?.classList.contains('c-journey--many')).toBe(true);
+    cleanup();
+    const five = render(wrap(<JourneyView journey={{ ...j, steps: nine.slice(0, 5) }} />));
+    expect(five.container.querySelector('.c-journey')?.classList.contains('c-journey--many')).toBe(false);
+    const css = fs.readFileSync(path.join(__dirname, 'journey.css'), 'utf8');
+    expect(css).toMatch(/\.c-journey--many \.c-journey__steps\s*\{[^}]*flex-direction:\s*column/);
+  });
+
+  it('leaves no dangling separator in the caption when the process name is empty', () => {
+    const { container } = render(wrap(<JourneyView journey={journey({ process: '' })} />));
+    expect(container.querySelector('.c-card__caption')?.textContent).toBe('Approval journey');
+    cleanup();
+    const r = render(wrap(<JourneyView journey={journey()} />));
+    expect(r.container.querySelector('.c-card__caption')?.textContent).toBe('Approval journey · Quote approval');
+  });
+
   it('renders in Indonesian', () => {
     render(wrap(<JourneyView journey={journey()} />, 'id'));
     expect(screen.getByRole('list', { name: 'Alur persetujuan' })).toBeTruthy();
     expect(screen.getAllByRole('listitem')[1].textContent).toContain('menunggu 3 hari');
+    expect(screen.getAllByRole('listitem')[1].textContent).toContain('2 pemberi persetujuan: Budi dan Citra');
   });
 
   it('journey.css lays the steps out in a column under 520px with a container query, using tokens only', () => {
@@ -144,7 +167,7 @@ describe('AnswerCard with a journey', () => {
 });
 
 describe('journey messages', () => {
-  const KEYS = ['title', 'status.done', 'status.rejected', 'status.pending', 'status.removed', 'status.skipped', 'status.not_reached', 'maySkip', 'waitingDays', 'waitingToday', 'attempt', 'plannedUnknown'];
+  const KEYS = ['title', 'status.done', 'status.rejected', 'status.pending', 'status.removed', 'status.skipped', 'status.not_reached', 'maySkip', 'waitingDays', 'waitingToday', 'attempt', 'plannedUnknown', 'approvers'];
   const get = (o: unknown, k: string) => k.split('.').reduce<unknown>((a, p) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[p] : undefined), o);
   it.each([['en', en], ['id', id]])('%s has every chat.journey key', (_, m) => {
     for (const k of KEYS) expect(typeof get(m, `chat.journey.${k}`), k).toBe('string');

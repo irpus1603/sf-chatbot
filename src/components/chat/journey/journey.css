@@ -1,5 +1,6 @@
 /* Approval journey (JourneyView). Glass look; colours come from tokens only.
-   Wide containers: a row of steps. Under 520px: a column (container query). */
+   Up to 5 steps: a row on wide containers, a column under 520px (container query).
+   More than 5 steps (.c-journey--many): a column at every width, so names never break mid-word. */
 .c-journey {
   --j-gap: 14px;
   --j-icon: 26px;
@@ -43,6 +44,16 @@
 .c-journey__step--active .c-journey__icon, .c-journey__step--active .c-journey__status { color: var(--accent); }
 .c-journey__step--muted .c-journey__icon, .c-journey__step--muted .c-journey__status { color: var(--g-muted); }
 .c-journey__step--muted .c-journey__name { color: var(--g-ink-2); }
+
+/* Column layout: under 520px, or always when there are more than 5 steps. */
+.c-journey--many .c-journey__steps { flex-direction: column; }
+.c-journey--many .c-journey__step { flex-direction: row; align-items: flex-start; gap: 10px; }
+.c-journey--many .c-journey__step:not(:last-child)::after {
+  top: calc(var(--j-icon) + 4px); bottom: calc(-1 * var(--j-gap) + 4px);
+  left: calc(var(--j-icon) / 2 - 1px); right: auto;
+  border-top: 0; border-left: 2px solid var(--g-muted);
+}
+.c-journey--many .c-journey__step:has(+ .c-journey__step--dashed)::after { border-left-style: dashed; }
 
 @container (width < 520px) {
   .c-journey__steps { flex-direction: column; }
