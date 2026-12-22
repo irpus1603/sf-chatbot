@@ -3,7 +3,7 @@ import { parseApprovalSteps, readApprovalSteps } from './metadataRead';
 
 const XML = `<soapenv:Envelope><soapenv:Body><readMetadataResponse><result><records xsi:type="ApprovalProcess">
 <active>true</active><label>Proc</label>
-<approvalStep><allowDelegate>false</allowDelegate><label>Manager &amp; Finance</label><name>Step_1</name></approvalStep>
+<approvalStep><allowDelegate>false</allowDelegate><approvalActions><action><name>Alert_X</name><type>Alert</type></action></approvalActions><assignedApprover><approver><name>bob.user</name><type>user</type></approver><whenMultipleApprovers>FirstResponse</whenMultipleApprovers></assignedApprover><label>Manager &amp; Finance</label><name>Step_1</name></approvalStep>
 <approvalStep><entryCriteria><criteriaItems><field>Quote.X</field></criteriaItems></entryCriteria><label>Director</label><name>Step_2</name></approvalStep>
 <approvalStep><label>CEO</label><name>Step_3</name></approvalStep>
 </records></result></readMetadataResponse></soapenv:Body></soapenv:Envelope>`;
@@ -18,6 +18,11 @@ describe('parseApprovalSteps', () => {
       { name: 'Step_2', label: 'Director', conditional: true },
       { name: 'Step_3', label: 'CEO', conditional: false },
     ]);
+  });
+  it('never leaks nested names', () => {
+    const j = JSON.stringify(parseApprovalSteps(XML));
+    expect(j).not.toContain('bob.user');
+    expect(j).not.toContain('Alert_X');
   });
   it('cuts to 120 chars and scrubs', () => {
     const x = `<approvalStep><label>${'a'.repeat(200)} bob@x.com</label><name>N</name></approvalStep>`;
@@ -41,6 +46,10 @@ describe('readApprovalSteps', () => {
     expect(body).toContain('<m:sessionId>TOK123</m:sessionId>');
     expect(body).toContain('<m:fullNames>Quote.Foo</m:fullNames>');
   });
+  it('refused result carries no xml', async () => {
+    const r = await readApprovalSteps(ctx, 'v62.0', 'Quote.Foo', (() => resp(fault('sf:INSUFFICIENT_ACCESS'))) as any);
+    expect(JSON.stringify(r)).not.toMatch(/secret|<faultstring/);
+  });
   it('refused on other fault, non-200 and no steps', async () => {
     expect(await readApprovalSteps(ctx, 'v62.0', 'Quote.Foo', (() => resp(fault('sf:INSUFFICIENT_ACCESS'), 500)) as any)).toBe('refused');
     expect(await readApprovalSteps(ctx, 'v62.0', 'Quote.Foo', (() => resp(fault('sf:INSUFFICIENT_ACCESS'))) as any)).toBe('refused');
@@ -48,11 +57,15 @@ describe('readApprovalSteps', () => {
     expect(await readApprovalSteps(ctx, 'v62.0', 'Quote.Foo', (() => resp('<a/>')) as any)).toBe('refused');
   });
   it('SESSION_EXPIRED on invalid session or 401', async () => {
-    await expect(readApprovalSteps(ctx, 'v62.0', 'Quote.Foo', (() => resp(fault('sf:INVALID_SESSION_ID'), 500)) as any)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
+    const err = await readApprovalSteps(ctx, 'v62.0', 'Quote.Foo', (() => resp(fault('sf:INVALID_SESSION_ID'), 500)) as any).catch((e) => e);
+    expect(err).toMatchObject({ code: 'SESSION_EXPIRED' });
+    expect(err.message).not.toMatch(/secret|TOK123|<faultstring|<soapenv/);
     await expect(readApprovalSteps(ctx, 'v62.0', 'Quote.Foo', (() => resp('x', 401)) as any)).rejects.toMatchObject({ code: 'SESSION_EXPIRED' });
   });
   it('SF_UNAVAILABLE on fetch rejection', async () => {
-    await expect(readApprovalSteps(ctx, 'v62.0', 'Quote.Foo', (() => Promise.reject(new Error('boom TOK123'))) as any)).rejects.toMatchObject({ code: 'SF_UNAVAILABLE' });
+    const err = await readApprovalSteps(ctx, 'v62.0', 'Quote.Foo', (() => Promise.reject(new Error('boom TOK123'))) as any).catch((e) => e);
+    expect(err).toMatchObject({ code: 'SF_UNAVAILABLE' });
+    expect(err.message).not.toMatch(/secret|TOK123|<faultstring|<soapenv/);
   });
   it('rejects bad fullName before fetch', async () => {
     const f = vi.fn();

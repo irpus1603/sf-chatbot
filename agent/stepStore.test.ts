@@ -47,6 +47,13 @@ describe('stepStore', () => {
     expect(await s.get('Quote.K500')).toEqual(steps);
     expect(Object.keys(JSON.parse(await fs.readFile(file, 'utf8')))).toHaveLength(500);
   });
+  it('two instances on one file keep both concurrent puts', async () => {
+    const a = createStepStore(file);
+    const b = createStepStore(file);
+    await Promise.all([a.put('Quote.A', steps), b.put('Quote.B', steps)]);
+    expect(await a.get('Quote.A')).toEqual(steps);
+    expect(await a.get('Quote.B')).toEqual(steps);
+  });
   it('rejects bad keys', async () => {
     const s = createStepStore(file);
     await expect(s.put("Quote.x'y", steps)).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });

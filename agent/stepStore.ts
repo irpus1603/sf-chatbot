@@ -35,9 +35,10 @@ async function load(file: string): Promise<Record<string, Entry>> {
   }
 }
 
-export function createStepStore(file: string, now: () => number = () => Date.now()) {
-  let chain: Promise<unknown> = Promise.resolve();
+// One write chain per file path, shared by every store instance on that file.
+const chains = new Map<string, Promise<unknown>>();
 
+export function createStepStore(file: string, now: () => number = () => Date.now()) {
   async function doPut(key: string, steps: PlannedStep[]): Promise<void> {
     const all = await load(file);
     delete all[key];
@@ -65,8 +66,9 @@ export function createStepStore(file: string, now: () => number = () => Date.now
     },
     async put(key: string, steps: PlannedStep[]): Promise<void> {
       checkKey(key);
-      const run = chain.then(() => doPut(key, steps));
-      chain = run.catch(() => undefined);
+      const id = path.resolve(file);
+      const run = (chains.get(id) ?? Promise.resolve()).then(() => doPut(key, steps));
+      chains.set(id, run.catch(() => undefined));
       await run;
     },
   };

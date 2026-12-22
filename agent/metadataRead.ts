@@ -23,22 +23,42 @@ function clean(raw: string): string {
   return scrubText(unescapeXml(raw.trim())).slice(0, MAX_LEN);
 }
 
-function tag(block: string, name: string): string {
-  // Strip nested entryCriteria so its inner tags never match the step's own name/label.
-  const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(block);
-  return m ? clean(m[1]) : '';
+// Walks the children of one <approvalStep> and keeps only direct leaf children (name, label).
+// Nested containers (approvalActions, assignedApprover, entryCriteria, ...) are skipped whole, so their
+// inner <name> values never reach the result.
+function parseStep(block: string): PlannedStep {
+  const leaves: Record<string, string> = {};
+  let conditional = false;
+  const re = /<(\/?)([A-Za-z][\w.:-]*)([^>]*?)(\/?)>|([^<]+)/g;
+  let depth = 0;
+  let current = '';
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block))) {
+    if (m[5] !== undefined) {
+      if (depth === 1) leaves[current] = (leaves[current] ?? '') + m[5];
+      continue;
+    }
+    const [, closing, tagName, , selfClose] = m;
+    if (closing) {
+      depth--;
+    } else if (selfClose) {
+      if (depth === 0 && tagName === 'entryCriteria') conditional = true;
+    } else {
+      if (depth === 0) {
+        current = tagName;
+        if (tagName === 'entryCriteria') conditional = true;
+      }
+      depth++;
+    }
+  }
+  return { name: clean(leaves.name ?? ''), label: clean(leaves.label ?? ''), conditional };
 }
 
 export function parseApprovalSteps(xml: string): PlannedStep[] {
   const out: PlannedStep[] = [];
   const re = /<approvalStep>([\s\S]*?)<\/approvalStep>/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(xml))) {
-    const block = m[1];
-    const conditional = /<entryCriteria[\s>]/.test(block);
-    const outer = block.replace(/<entryCriteria[\s>][\s\S]*?<\/entryCriteria>/g, '');
-    out.push({ name: tag(outer, 'name'), label: tag(outer, 'label'), conditional });
-  }
+  while ((m = re.exec(xml))) out.push(parseStep(m[1]));
   return out;
 }
 
