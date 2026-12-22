@@ -42,7 +42,8 @@ export type Journey = {
   status: 'Approved' | 'Rejected' | 'Pending' | 'Removed';
   plannedKnown: boolean;
   steps: { name: string; status: 'done' | 'rejected' | 'pending' | 'removed' | 'skipped' | 'not_reached'; actors: string[]; date: string | null; waitingDays: number | null; conditional: boolean }[];
-  earlier: { attempt: number; status: string; endedAt: string | null; endedStep: string | null }[];
+  /** attempt: null when older runs were not read, so no number is known (listed newest first). */
+  earlier: { attempt: number | null; status: string; endedAt: string | null; endedStep: string | null }[];
 };
 
 export type Answer = {

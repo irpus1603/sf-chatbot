@@ -354,7 +354,11 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     const dg = diagrams.find((d) => d.refs.some((r) => want.has(r.toLowerCase())));
     const jn = journeys.find((j) => j.refs.some((r) => want.has(r.toLowerCase())));
     const withDiagram = dg ? { ...out, diagram: dg.diagram } : out;
-    return jn ? { ...withDiagram, journey: jn.journey } : withDiagram;
+    if (!jn) return withDiagram;
+    // The journey view shows its own translated planned-steps line: the journey table's English note (kept for the AI) is not shown twice.
+    const drawn = new Set(jn.refs.filter((r) => lookups.some((l) => l.ref === r && l.kind === 'journey')));
+    const records = withDiagram.records.map((r) => (drawn.has(r.ref) && r.note !== undefined ? (({ note: _note, ...rest }) => rest)(r) : r));
+    return { ...withDiagram, records, journey: jn.journey };
   };
 
   // 'finding' is sent the first time the AI looks at the Reports, so small talk never shows it.

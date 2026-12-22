@@ -146,6 +146,7 @@
       "waitingDays": "{count, plural, one {waiting # day} other {waiting # days}}",
       "waitingToday": "waiting since today",
       "attempt": "Attempt {n}: {status}{hasStep, select, yes { at {step}} other {}}",
+      "attemptEarlier": "Earlier attempt: {status}{hasStep, select, yes { at {step}} other {}}",
       "plannedUnknown": "Showing steps taken so far; planned steps are not readable with your access.",
       "approvers": "{count, plural, one {# approver} other {# approvers}}"
     }

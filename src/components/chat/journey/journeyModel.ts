@@ -17,7 +17,7 @@ export type DisplayItem = {
   waitingDays: number | null;
   conditional: boolean;
 };
-export type DisplayEarlier = { attempt: number; statusKey: StepStatus; endedStep: string | null; dateIso: string | null };
+export type DisplayEarlier = { attempt: number | null; statusKey: StepStatus; endedStep: string | null; dateIso: string | null };
 export type JourneyDisplay = { items: DisplayItem[]; earlier: DisplayEarlier[] };
 
 const LOOK: Record<StepStatus, { icon: Icon; tone: Tone }> = {

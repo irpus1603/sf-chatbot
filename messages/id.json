@@ -146,6 +146,7 @@
       "waitingDays": "{count, plural, other {menunggu # hari}}",
       "waitingToday": "menunggu sejak hari ini",
       "attempt": "Percobaan {n}: {status}{hasStep, select, yes { di {step}} other {}}",
+      "attemptEarlier": "Percobaan sebelumnya: {status}{hasStep, select, yes { di {step}} other {}}",
       "plannedUnknown": "Menampilkan langkah yang sudah dilalui; langkah yang direncanakan tidak dapat dibaca dengan akses Anda.",
       "approvers": "{count, plural, other {# pemberi persetujuan}}"
     }

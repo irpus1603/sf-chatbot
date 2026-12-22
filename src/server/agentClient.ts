@@ -37,7 +37,7 @@ const journeySchema = z.object({
     waitingDays: z.number().nullable(),
     conditional: z.boolean(),
   })).max(15),
-  earlier: z.array(z.object({ attempt: z.number(), status: jstr, endedAt: jstr.nullable(), endedStep: jstr.nullable() })).max(4),
+  earlier: z.array(z.object({ attempt: z.number().nullable(), status: jstr, endedAt: jstr.nullable(), endedStep: jstr.nullable() })).max(4),
 });
 const FAIL_CODES = ['SESSION_EXPIRED', 'NO_ACCESS', 'NOT_FOUND', 'TIMEOUT', 'LLM_ERROR', 'SF_UNAVAILABLE', 'INVALID_INPUT', 'LLM_NOT_CONFIGURED'] as const;
 const resultSchema = z.discriminatedUnion('ok', [

@@ -57,4 +57,12 @@ describe('toDisplay', () => {
       { attempt: 0, statusKey: 'done', endedStep: 'Final', dateIso: null },
     ]);
   });
+
+  it('keeps an unknown attempt number as null', () => {
+    const d = toDisplay(journey({ earlier: [
+      { attempt: null, status: 'Rejected', endedAt: null, endedStep: 'Pricing' },
+      { attempt: null, status: 'Removed', endedAt: null, endedStep: null },
+    ] }));
+    expect(d.earlier.map((e) => e.attempt)).toEqual([null, null]);
+  });
 });

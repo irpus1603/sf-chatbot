@@ -39,15 +39,16 @@ export function JourneyView({ journey }: { journey: Journey }) {
     <section className={`c-journey${many ? ' c-journey--many' : ''}`} aria-labelledby={titleId}>
       <p className="c-card__caption" id={titleId}>{journey.process.trim() ? `${t('title')} · ${journey.process}` : t('title')}</p>
 
-      {earlier.map((e) => {
+      {earlier.map((e, i) => {
         const day = formatDay(e.dateIso, fmt);
-        const line = t('attempt', {
-          n: e.attempt,
+        const args = {
           status: status(e.statusKey).toLocaleLowerCase(intlLocale(locale)),
           hasStep: e.endedStep ? 'yes' : 'no',
           step: e.endedStep ?? '',
-        });
-        return <p key={e.attempt} className="c-journey__earlier">{day ? `${line} · ${day}` : line}</p>;
+        };
+        // No number when the agent could not read the full history: a guessed number could be wrong.
+        const line = e.attempt === null ? t('attemptEarlier', args) : t('attempt', { ...args, n: e.attempt });
+        return <p key={i} className="c-journey__earlier">{day ? `${line} · ${day}` : line}</p>;
       })}
 
       <ol className="c-journey__steps" aria-label={t('title')}>

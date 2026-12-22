@@ -145,6 +145,11 @@ describe('askSalesforce journey', () => {
     fetchMock.mockResolvedValueOnce(json(200, { ...okBody, tables: [{ ...okBody.tables[0], kind: 'journey', note: 'n' }], journey }));
     expect(await askSalesforce(cfg, tokens, 'q', 'en')).toMatchObject({ ok: true, journey, tables: [{ kind: 'journey' }] });
   });
+  it('accepts an earlier attempt with no number (older history not read)', async () => {
+    const j = { ...journey, earlier: [{ ...journey.earlier[0], attempt: null }] };
+    fetchMock.mockResolvedValueOnce(json(200, { ...okBody, journey: j }));
+    expect(await askSalesforce(cfg, tokens, 'q', 'en')).toMatchObject({ ok: true, journey: j });
+  });
   it('rejects 16 steps, 5 earlier over cap, 6 actors and long strings', async () => {
     const bad = [
       { ...journey, steps: Array.from({ length: 16 }, () => step) },

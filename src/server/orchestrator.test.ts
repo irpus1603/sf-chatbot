@@ -1158,6 +1158,24 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
       expect(toolContents(h).some((c) => c.includes('"journey"'))).toBe(false);
     });
 
+    it('drops the journey table\'s note from the shown records when the journey is drawn, but the model still reads it', async () => {
+      const note = 'Planned steps not readable with your access.';
+      const base = agentOk('Journey.', [{ ...orderTable, kind: 'journey', note }]) as { data: object };
+      const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))], { ok: true, data: { ...base.data, journey: { ...jn('Quote'), plannedKnown: false } } });
+      const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+      expect(last.type === 'answer' && last.answer.journey?.plannedKnown).toBe(false);
+      expect(last.type === 'answer' && last.answer.records.map((r) => r.note)).toEqual([undefined]);
+      expect(toolContents(h).some((c) => c.includes(note))).toBe(true);
+    });
+
+    it('keeps the note of a journey table shown without its journey', async () => {
+      const note = 'Planned steps not readable with your access.';
+      const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))], agentOk('Journey.', [{ ...orderTable, kind: 'journey', note }]));
+      const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+      expect(last.type === 'answer' && last.answer.journey).toBeUndefined();
+      expect(last.type === 'answer' && last.answer.records.map((r) => r.note)).toEqual([note]);
+    });
+
     it('attaches the journey on the Report path', async () => {
       const h = agentHarness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID }), ask()), turn(tc('final_answer', final({ records: ['q1'] })))], withJn('Quote'));
       const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;

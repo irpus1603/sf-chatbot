@@ -90,6 +90,20 @@ describe('JourneyView', () => {
     expect(screen.getByText('Attempt 2: recalled')).toBeTruthy();
   });
 
+  it('writes earlier attempts with no number when the count is unknown, newest first, in both locales', () => {
+    const earlier = [
+      { attempt: null, status: 'Rejected', endedAt: null, endedStep: 'Pricing' },
+      { attempt: null, status: 'Removed', endedAt: null, endedStep: null },
+    ];
+    render(wrap(<JourneyView journey={journey({ earlier })} />));
+    const lines = [...document.querySelectorAll('.c-journey__earlier')].map((p) => p.textContent);
+    expect(lines).toEqual(['Earlier attempt: rejected at Pricing', 'Earlier attempt: recalled']);
+    expect(document.body.textContent).not.toMatch(/Attempt \d/);
+    cleanup();
+    render(wrap(<JourneyView journey={journey({ earlier })} />, 'id'));
+    expect(screen.getByText('Percobaan sebelumnya: ditolak di Pricing')).toBeTruthy();
+  });
+
   it('shows the planned-steps note only when plannedKnown is false', () => {
     render(wrap(<JourneyView journey={journey()} />));
     expect(screen.queryByText(/planned steps are not readable/)).toBeNull();
@@ -167,7 +181,7 @@ describe('AnswerCard with a journey', () => {
 });
 
 describe('journey messages', () => {
-  const KEYS = ['title', 'status.done', 'status.rejected', 'status.pending', 'status.removed', 'status.skipped', 'status.not_reached', 'maySkip', 'waitingDays', 'waitingToday', 'attempt', 'plannedUnknown', 'approvers'];
+  const KEYS = ['title', 'status.done', 'status.rejected', 'status.pending', 'status.removed', 'status.skipped', 'status.not_reached', 'maySkip', 'waitingDays', 'waitingToday', 'attempt', 'attemptEarlier', 'plannedUnknown', 'approvers'];
   const get = (o: unknown, k: string) => k.split('.').reduce<unknown>((a, p) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[p] : undefined), o);
   it.each([['en', en], ['id', id]])('%s has every chat.journey key', (_, m) => {
     for (const k of KEYS) expect(typeof get(m, `chat.journey.${k}`), k).toBe('string');
