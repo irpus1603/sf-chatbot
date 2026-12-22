@@ -138,6 +138,27 @@ describe('askSalesforce', () => {
   });
 });
 
+describe('askSalesforce journey', () => {
+  const step = { name: 'Manager', status: 'done', actors: ['A'], date: '2026-01-01', waitingDays: null, conditional: false };
+  const journey = { process: 'Quote approval', status: 'Approved', plannedKnown: true, steps: [step], earlier: [{ attempt: 1, status: 'Rejected', endedAt: null, endedStep: 'Manager' }] };
+  it('accepts a journey and kind journey on tables', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { ...okBody, tables: [{ ...okBody.tables[0], kind: 'journey', note: 'n' }], journey }));
+    expect(await askSalesforce(cfg, tokens, 'q', 'en')).toMatchObject({ ok: true, journey, tables: [{ kind: 'journey' }] });
+  });
+  it('rejects 16 steps, 5 earlier over cap, 6 actors and long strings', async () => {
+    const bad = [
+      { ...journey, steps: Array.from({ length: 16 }, () => step) },
+      { ...journey, earlier: Array.from({ length: 5 }, () => journey.earlier[0]) },
+      { ...journey, steps: [{ ...step, actors: Array.from({ length: 6 }, () => 'a') }] },
+      { ...journey, steps: [{ ...step, name: 'x'.repeat(121) }] },
+    ];
+    for (const j of bad) {
+      fetchMock.mockResolvedValueOnce(json(200, { ...okBody, journey: j }));
+      expect(await askSalesforce(cfg, tokens, 'q', 'en')).toEqual({ ok: false, code: 'SF_UNAVAILABLE' });
+    }
+  });
+});
+
 describe('askSalesforce diagram', () => {
   const diagram = { nodes: [{ id: 'Order', label: 'Order' }, { id: 'Account', label: 'Account' }], edges: [{ from: 'Order', to: 'Account', label: 'AccountId', kind: 'lookup' }] };
   const tbl = { ...okBody.tables[0], kind: 'object_map', note: 'n' };

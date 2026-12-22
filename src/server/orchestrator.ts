@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Config } from '@/server/config';
 import type { LlmMessage, LlmProvider } from '@/server/llm';
 import { checkToolInput, SETUP_SCOPE, toolDefs, type dispatchTool, type ToolOutput } from '@/server/tools/tools';
-import { composeAnswer, composeRecordAnswer, leaksNumbers, parseFinalAnswer, type Answer, type ComposeStats, type Diagram, type Lookup, type Run } from '@/server/answer/compose';
+import { composeAnswer, composeRecordAnswer, leaksNumbers, parseFinalAnswer, type Answer, type ComposeStats, type Diagram, type Journey, type Lookup, type Run } from '@/server/answer/compose';
 import { leaksNumbers as leaksTableNumbers } from '@/server/answer/numberLeak';
 import { AGENT_TIMEOUT_MS, type AgentFailCode, type AgentResult, type AgentTable } from '@/server/agentClient';
 import { readCatalog, type Catalog } from '@/server/catalog/store';
@@ -287,6 +287,8 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
   const recordNotes: { text: string; refs: string[]; notFound?: boolean }[] = [];
   // The agent's relationship diagrams with the lookup refs of that call's tables (never sent to the AI).
   const diagrams: { diagram: Diagram; refs: string[] }[] = [];
+  // The agent's approval journeys, kept the same way (never sent to the AI).
+  const journeys: { journey: Journey; refs: string[] }[] = [];
   const askedBefore = !!deps.context?.at(-1)?.clarify;
 
   const closest = () => listed.slice(0, 3).map((r) => r.name);
@@ -350,7 +352,9 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
     const notes = recordNotes.filter((n) => (n.refs.length === 0 ? recordOnly : n.refs.some((r) => want.has(r.toLowerCase())))).map((n) => n.text);
     const out = notes.length ? { ...a, recordNotes: notes } : a;
     const dg = diagrams.find((d) => d.refs.some((r) => want.has(r.toLowerCase())));
-    return dg ? { ...out, diagram: dg.diagram } : out;
+    const jn = journeys.find((j) => j.refs.some((r) => want.has(r.toLowerCase())));
+    const withDiagram = dg ? { ...out, diagram: dg.diagram } : out;
+    return jn ? { ...withDiagram, journey: jn.journey } : withDiagram;
   };
 
   // 'finding' is sent the first time the AI looks at the Reports, so small talk never shows it.
@@ -477,10 +481,12 @@ export async function* answerQuestion(deps: Deps, question: string): AsyncGenera
                 return { ref, ...t };
               });
               // The AI reads at most MODEL_ROWS rows per table (faster turns); the user's table keeps all rows.
-              const forModel = tables.map((t) => (t.rows.length > MODEL_ROWS ? { ...t, rows: t.rows.slice(0, MODEL_ROWS), rowCount: t.rows.length, rowsSent: MODEL_ROWS } : t));
+              // A journey table is sent without its kind, so the word never reaches the AI.
+              const forModel = tables.map((t0) => { const { kind, ...rest } = t0; return kind === 'journey' ? rest : t0; }).map((t) => (t.rows.length > MODEL_ROWS ? { ...t, rows: t.rows.slice(0, MODEL_ROWS), rowCount: t.rows.length, rowsSent: MODEL_ROWS } : t));
               const answer = screened(r.answer, r.tables);
               if (answer) recordNotes.push({ text: answer, refs: tables.map((t) => t.ref) });
               if (r.diagram) diagrams.push({ diagram: r.diagram, refs: tables.map((t) => t.ref) });
+              if (r.journey) journeys.push({ journey: r.journey, refs: tables.map((t) => t.ref) });
               messages.push(tool(c.id, c.name, { ok: true, answer, tables: forModel }));
             } else {
               lastFailure = AGENT_FAILURE[r.code];

@@ -1144,6 +1144,37 @@ describe('answerQuestion with the Salesforce agent (ask_salesforce)', () => {
     });
   });
 
+  describe('approval journey', () => {
+    const jn = (p: string) => ({ process: p, status: 'Pending' as const, plannedKnown: true, steps: [{ name: 'SECRETSTEP', status: 'pending' as const, actors: ['x'], date: null, waitingDays: 1, conditional: false }], earlier: [] });
+    const withJn = (p: string): ToolOutput => {
+      const base = agentOk('Journey.', [{ ...orderTable, kind: 'journey' }]) as { data: object };
+      return { ok: true, data: { ...base.data, journey: jn(p) } };
+    };
+
+    it('attaches the journey on the record path and never sends it to the model', async () => {
+      const h = agentHarness([turn(ask()), turn(tc('final_answer', recFinal()))], withJn('Quote'));
+      const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+      expect(last.type === 'answer' && last.answer.journey).toEqual(jn('Quote'));
+      expect(toolContents(h).some((c) => c.includes('"journey"'))).toBe(false);
+    });
+
+    it('attaches the journey on the Report path', async () => {
+      const h = agentHarness([turn(tc('list_reports')), turn(tc('run_report', { report_id: RID }), ask()), turn(tc('final_answer', final({ records: ['q1'] })))], withJn('Quote'));
+      const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+      expect(last.type === 'answer' && last.answer.journey).toEqual(jn('Quote'));
+    });
+
+    it('omits it when the answer does not list that call\'s table', async () => {
+      const h = agentHarness([turn(ask()), turn(ask('second')), turn(tc('final_answer', recFinal({ records: ['q2'] })))]);
+      const base = h.dispatch.getMockImplementation()!;
+      let i = 0;
+      h.dispatch.mockImplementation(async (c, x, name, input) =>
+        name !== 'ask_salesforce' ? base(c, x, name, input) : ++i === 1 ? withJn('Quote') : agentOk());
+      const last = (await h.run('q', { cfg: agentCfg })).at(-1)!;
+      expect(last.type === 'answer' && last.answer.journey).toBeUndefined();
+    });
+  });
+
   it('a Report answer carries an agent note only when it lists that call\'s table', async () => {
     const steps = () => [turn(tc('list_reports')), turn(tc('run_report', { report_id: RID }), ask())];
     const without = agentHarness([...steps(), turn(tc('final_answer', final()))], agentOk('Order is Activated.'));

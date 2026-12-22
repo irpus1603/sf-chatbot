@@ -768,6 +768,9 @@ describe('setup tables in buildRecords', () => {
   it('object_map tables use the Related object column for context ids (M4)', () => {
     expect(rec(lk({ kind: 'object_map' }, ['Direction', 'Field', 'Related object', 'Relationship', 'Relationship name'])).idColumn).toBe(2);
   });
+  it('a journey table gives no context ids (idColumn -1)', () => {
+    expect(rec(lk({ kind: 'journey' }, ['Step', 'Status'])).idColumn).toBe(-1);
+  });
   it('other setup tables give no context ids (idColumn -1) (M4)', () => {
     expect(rec(lk({ kind: 'setup' }, ['Name', 'Active'])).idColumn).toBe(-1);
   });

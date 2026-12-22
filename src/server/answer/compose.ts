@@ -23,7 +23,7 @@ export type FinalAnswerInput = {
 
 export type Run = { ref: string; result: GroupedResult; info: ReportInfo };
 // note and kind come from agent setup tables: object_map (relationships) or setup (automation lists and details).
-export type Lookup = { ref: string; result: LookupResult; note?: string; kind?: 'object_map' | 'setup' };
+export type Lookup = { ref: string; result: LookupResult; note?: string; kind?: 'object_map' | 'setup' | 'journey' };
 
 export { formatValue, periodLabel };
 
@@ -34,6 +34,15 @@ type Note = 'chart_fallback' | 'text_fallback';
 export type Diagram = {
   nodes: { id: string; label: string; center?: true }[];
   edges: { from: string; to: string; label: string; kind: 'lookup' | 'master-detail' }[];
+};
+
+/** Approval journey from the agent's approval_journey tool (mirrors agent/approvalJourney.ts; the chat never imports agent/). */
+export type Journey = {
+  process: string;
+  status: 'Approved' | 'Rejected' | 'Pending' | 'Removed';
+  plannedKnown: boolean;
+  steps: { name: string; status: 'done' | 'rejected' | 'pending' | 'removed' | 'skipped' | 'not_reached'; actors: string[]; date: string | null; waitingDays: number | null; conditional: boolean }[];
+  earlier: { attempt: number; status: string; endedAt: string | null; endedStep: string | null }[];
 };
 
 export type Answer = {
@@ -54,6 +63,8 @@ export type Answer = {
   chartFrom?: { records: number };
   /** Object relationships from the agent's object_map; shown above the record tables, never sent to the AI. */
   diagram?: Diagram;
+  /** Approval journey of one record; shown above its table, never sent to the AI or kept in the follow-up context. */
+  journey?: Journey;
 };
 /** Filled in by composeAnswer for the log (counts only, never text). */
 export type ComposeStats = { analysisDropped: number };
@@ -199,14 +210,14 @@ function buildRecords(refs: string[] | undefined, lookups: Lookup[]): Answer['re
     if (!lk) continue;
     // An object map is identified by its related objects; automation lists and details give no context ids.
     const found = lk.kind === 'object_map' ? lk.result.columns.findIndex((c) => c.label === 'Related object')
-      : lk.kind === 'setup' ? -1
+      : lk.kind === 'setup' || lk.kind === 'journey' ? -1
         : lk.result.columns.findIndex((c) => c.field === 'Name' || c.field === 'OrderReferenceNumber' || c.field.endsWith('Number'));
     records.push({
       ref: lk.ref,
       title: lk.result.objectLabel,
       columns: lk.result.columns.map((c) => c.label),
       rows: lk.result.rows.map((row) => row.map((c) => (typeof c === 'boolean' ? String(c) : c))),
-      idColumn: lk.kind === 'setup' ? -1 : found < 0 ? 0 : found,
+      idColumn: lk.kind === 'setup' || lk.kind === 'journey' ? -1 : found < 0 ? 0 : found,
       ...(lk.note ? { note: lk.note } : {}),
     });
   }

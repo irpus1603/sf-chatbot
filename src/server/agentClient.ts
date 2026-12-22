@@ -16,13 +16,28 @@ const tableSchema = z.object({
   rows: z.array(z.array(cell).max(60)).max(50),
   truncated: z.boolean(),
   note: z.string().max(1000).optional(),
-  kind: z.enum(['object_map', 'setup']).optional(),
+  kind: z.enum(['object_map', 'setup', 'journey']).optional(),
 });
 const diagramSchema = z.object({
   nodes: z.array(z.object({ id: z.string().max(200), label: z.string().max(200), center: z.literal(true).optional() })).max(30),
   edges: z.array(z.object({
     from: z.string().max(200), to: z.string().max(200), label: z.string().max(300), kind: z.enum(['lookup', 'master-detail']),
   })).max(200),
+});
+const jstr = z.string().max(120);
+const journeySchema = z.object({
+  process: jstr,
+  status: z.enum(['Approved', 'Rejected', 'Pending', 'Removed']),
+  plannedKnown: z.boolean(),
+  steps: z.array(z.object({
+    name: jstr,
+    status: z.enum(['done', 'rejected', 'pending', 'removed', 'skipped', 'not_reached']),
+    actors: z.array(jstr).max(5),
+    date: jstr.nullable(),
+    waitingDays: z.number().nullable(),
+    conditional: z.boolean(),
+  })).max(15),
+  earlier: z.array(z.object({ attempt: z.number(), status: jstr, endedAt: jstr.nullable(), endedStep: jstr.nullable() })).max(4),
 });
 const FAIL_CODES = ['SESSION_EXPIRED', 'NO_ACCESS', 'NOT_FOUND', 'TIMEOUT', 'LLM_ERROR', 'SF_UNAVAILABLE', 'INVALID_INPUT', 'LLM_NOT_CONFIGURED'] as const;
 const resultSchema = z.discriminatedUnion('ok', [
@@ -32,6 +47,7 @@ const resultSchema = z.discriminatedUnion('ok', [
     tables: z.array(tableSchema).max(20),
     sources: z.array(z.object({ object: z.string().max(200), fields: z.array(z.string().max(300)).max(100) })).max(50),
     diagram: diagramSchema.optional(),
+    journey: journeySchema.optional(),
   }),
   z.object({ ok: z.literal(false), code: z.enum(FAIL_CODES), answer: z.string().max(2000).optional() }),
 ]);

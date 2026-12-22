@@ -171,6 +171,13 @@ describe('history store', () => {
     expect(ctx).not.toHaveProperty('diagram');
   });
 
+  it('toContext never carries the approval journey', () => {
+    const journey = { process: 'SECRETPROC', status: 'Pending' as const, plannedKnown: true, steps: [{ name: 'SECRETSTEP', status: 'pending' as const, actors: ['x'], date: null, waitingDays: 2, conditional: false }], earlier: [] };
+    const ctx = toContext([turn('q', 1, { ...answer, journey })])[0];
+    expect(JSON.stringify(ctx)).not.toContain('SECRET');
+    expect(ctx).not.toHaveProperty('journey');
+  });
+
   it('toContext: idColumn -1 gives no ids; an object map gives its related objects (M4)', () => {
     const setup: Answer = { ...answer, records: [{ ref: 'q1', title: 'Validation rules on Order', columns: ['Name'], rows: [['Rule_A']], idColumn: -1 }] };
     expect('records' in toContext([turn('q', 1, setup)])[0]).toBe(false);
