@@ -40,10 +40,18 @@ const SYSTEM_CHILDREN = new Set([
 // Audit lookups to User; OwnerId is kept.
 const AUDIT_FIELDS = new Set(['CreatedById', 'LastModifiedById']);
 const isSystemChild = (o: string) => SYSTEM_CHILDREN.has(o) || SYSTEM_CHILD_SUFFIX.test(o);
-// Custom objects first, then standard ones; stable inside each group. Column 2 is the related object.
-const customFirst = (rows: Cell[][]) => [
-  ...rows.filter((r) => /__c$/i.test(String(r[2]))), ...rows.filter((r) => !/__c$/i.test(String(r[2]))),
+// Core sales objects first (in this order), then custom objects, then the rest; stable inside each group.
+// Column 2 is the related object.
+const CORE_ORDER = [
+  'Opportunity', 'Quote', 'Order', 'Contract', 'OpportunityLineItem', 'QuoteLineItem', 'OrderItem', 'Account', 'Contact', 'Case', 'Asset',
+  'Product2', 'Pricebook2',
 ];
+const rank = (r: Cell[]) => {
+  const o = String(r[2]);
+  const i = CORE_ORDER.indexOf(o);
+  return i >= 0 ? i : /__c$/i.test(o) ? CORE_ORDER.length : CORE_ORDER.length + 1;
+};
+const coreFirst = (rows: Cell[][]) => rows.map((r, i) => ({ r, i, k: rank(r) })).sort((x, y) => x.k - y.k || x.i - y.i).map((x) => x.r);
 const bad = (msg: string) => new AppError('INVALID_TOOL_INPUT', msg);
 const str = (v: unknown): Cell => (typeof v === 'string' ? scrubText(v) : v === undefined ? null : (v as Cell));
 const col = (label: string) => ({ field: label, label, type: 'string' });
@@ -160,7 +168,7 @@ export function createSetupTools(deps: SetupDeps) {
       title: `${scrubText(d.label)} relationships`,
       object: d.name,
       columns: ['Direction', 'Field', 'Related object', 'Relationship', 'Relationship name'].map(col),
-      rows: [...customFirst(out).slice(0, MAX_LINKS), ...customFirst(inc).slice(0, MAX_LINKS)],
+      rows: [...coreFirst(out).slice(0, MAX_LINKS), ...coreFirst(inc).slice(0, MAX_LINKS)],
       truncated: out.length > MAX_LINKS || inc.length > MAX_LINKS,
     };
   }

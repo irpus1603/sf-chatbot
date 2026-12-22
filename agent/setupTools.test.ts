@@ -77,8 +77,8 @@ describe('objectMap', () => {
       ['outgoing', 'AccountId', 'Account', 'lookup', 'Account'],
       ['outgoing', 'OwnerId', 'Group', 'lookup', 'Owner'],
       ['outgoing', 'OwnerId', 'User', 'lookup', 'Owner'],
-      ['incoming', 'QuoteId', 'QuoteLineItem', 'master-detail', 'QuoteLineItems'],
       ['incoming', 'QuoteId', 'Order', 'lookup', 'Orders'],
+      ['incoming', 'QuoteId', 'QuoteLineItem', 'master-detail', 'QuoteLineItems'],
     ]);
     expect(JSON.stringify(t)).not.toContain('Contact');
     expect(t.truncated).toBe(false);
@@ -118,7 +118,7 @@ describe('objectMap', () => {
     await withQuote({ childRelationships: [...system, ...business] }, async () => {
       const t = await make().tools.objectMap('Quote');
       const inc = t.rows.filter((r) => r[0] === 'incoming').map((r) => r[2]);
-      expect(inc).toEqual(['Order', 'Opportunity', 'Quote']);
+      expect(inc).toEqual(['Opportunity', 'Quote', 'Order']);
       expect(t.truncated).toBe(false);
     });
   });
@@ -142,11 +142,37 @@ describe('objectMap', () => {
     }, async () => {
       const t = await make().tools.objectMap('Quote');
       expect(t.rows.map((r) => [r[0], r[1], r[2]])).toEqual([
-        ['outgoing', 'Plan__c', 'Plan__c'], ['outgoing', 'Site__c', 'Site__c'],
-        ['outgoing', 'AccountId', 'Account'], ['outgoing', 'OwnerId', 'Group'], ['outgoing', 'OwnerId', 'User'],
-        ['incoming', 'Quote__c', 'Line__c'], ['incoming', 'Quote__c', 'Step__c'],
-        ['incoming', 'QuoteId', 'Order'], ['incoming', 'SyncedQuoteId', 'Opportunity'], ['incoming', 'QuoteId', 'Timeshare'],
+        ['outgoing', 'AccountId', 'Account'], ['outgoing', 'Plan__c', 'Plan__c'], ['outgoing', 'Site__c', 'Site__c'],
+        ['outgoing', 'OwnerId', 'Group'], ['outgoing', 'OwnerId', 'User'],
+        ['incoming', 'SyncedQuoteId', 'Opportunity'], ['incoming', 'QuoteId', 'Order'],
+        ['incoming', 'Quote__c', 'Line__c'], ['incoming', 'Quote__c', 'Step__c'], ['incoming', 'QuoteId', 'Timeshare'],
       ]);
+    });
+  });
+
+  it('keeps core sales objects first in the documented order when 30 custom children crowd the cap', async () => {
+    const custom = Array.from({ length: 30 }, (_, i) => ({ childSObject: `Thing${i}__c`, field: 'Quote__c', relationshipName: `T${i}__r` }));
+    const core = ['Case', 'Quote', 'Order', 'Opportunity', 'Asset'].map((o) => ({ childSObject: o, field: 'QuoteId', relationshipName: `${o}s` }));
+    await withQuote({ childRelationships: [...custom, ...core] }, async () => {
+      const t = await make().tools.objectMap('Quote');
+      const inc = t.rows.filter((r) => r[0] === 'incoming').map((r) => r[2]);
+      expect(inc).toHaveLength(25);
+      expect(inc.slice(0, 5)).toEqual(['Opportunity', 'Quote', 'Order', 'Case', 'Asset']);
+      expect(inc[5]).toBe('Thing0__c');
+      expect(t.truncated).toBe(true);
+    });
+  });
+
+  it('orders outgoing links by the same rule, core objects first', async () => {
+    const customRefs = Array.from({ length: 30 }, (_, i) => ref(`C${i}__c`, [`Thing${i}__c`], `C${i}__r`));
+    await withQuote({
+      fields: [f('Id', { type: 'id' }), ...customRefs, ref('AccountId', ['Account'], 'Account'), ref('OpportunityId', ['Opportunity'], 'Opportunity'), ref('ContractId', ['Contract'], 'Contract')],
+      childRelationships: [],
+    }, async () => {
+      const t = await make().tools.objectMap('Quote');
+      const out = t.rows.map((r) => r[2]);
+      expect(out.slice(0, 4)).toEqual(['Opportunity', 'Contract', 'Account', 'Thing0__c']);
+      expect(out).toHaveLength(25);
     });
   });
 
