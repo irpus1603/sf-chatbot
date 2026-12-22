@@ -13,11 +13,12 @@ import { buildAgentPrompt } from './prompt';
 import { readAgentSettings, type AgentSettings } from './settings';
 import { createSfTools, type Table } from './sfTools';
 import { buildDiagram, type Diagram } from './diagram';
+import type { Journey } from './approvalJourney';
 
 export type AskInput = { question: string; locale: 'en' | 'id'; technical?: boolean };
 type FailCode = 'SESSION_EXPIRED' | 'NO_ACCESS' | 'NOT_FOUND' | 'TIMEOUT' | 'LLM_ERROR' | 'SF_UNAVAILABLE' | 'INVALID_INPUT' | 'LLM_NOT_CONFIGURED';
 export type AgentResult =
-  | { ok: true; answer: string; tables: Table[]; sources: { object: string; fields: string[] }[]; diagram?: Diagram }
+  | { ok: true; answer: string; tables: Table[]; sources: { object: string; fields: string[] }[]; diagram?: Diagram; journey?: Journey }
   // `answer` is set only with NOT_FOUND: the model's own "nothing matched" text.
   | { ok: false; code: FailCode; answer?: string };
 type Tools = ReturnType<typeof createSfTools>;
@@ -52,6 +53,7 @@ const Schemas = {
     limit: z.number().int().min(1).max(50).optional(),
   }),
   history: z.strictObject({ object: objName, record_id: z.string().regex(/^[a-zA-Z0-9]{15,18}$/) }),
+  approval_journey: z.strictObject({ object: objName, record_id: z.string().regex(/^[a-zA-Z0-9]{15,18}$/) }),
 };
 // Only offered to, and accepted from, technical users.
 const KINDS = ['validation_rules', 'flows', 'triggers', 'workflow_rules', 'approvals'] as const;
@@ -111,6 +113,11 @@ const TOOL_DEFS: ToolDef[] = [
   {
     name: 'history',
     description: 'Field changes for one record, newest first (at most 20).',
+    inputSchema: obj({ object: str(80), record_id: { type: 'string', pattern: '^[a-zA-Z0-9]{15,18}$' } }, ['object', 'record_id']),
+  },
+  {
+    name: 'approval_journey',
+    description: 'Approval progress of one record: steps done, in progress and still to come, as a journey.',
     inputSchema: obj({ object: str(80), record_id: { type: 'string', pattern: '^[a-zA-Z0-9]{15,18}$' } }, ['object', 'record_id']),
   },
 ];
@@ -223,6 +230,7 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
   ];
   const fetched: Table[] = []; // ref tN is fetched[N-1]
   let sawEmpty = false; // a search or query came back with zero rows
+  const journeys = new Map<Table, Journey>(); // journey of each approval_journey table, kept out of tool messages
   const addTable = (t: Table) => {
     fetched.push(t);
     return { ref: `t${fetched.length}`, untrusted_data: t };
@@ -247,6 +255,11 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
       }
       case 'history':
         return { ok: true, ...addTable(await wait(() => tools.history(data.object, data.record_id))) };
+      case 'approval_journey': {
+        const r = await wait(() => tools.journey(data.object, data.record_id));
+        journeys.set(r.table, r.journey);
+        return { ok: true, ...addTable(r.table) };
+      }
       case 'object_map':
         return { ok: true, ...addTable(await wait(() => tools.objectMap(data.object))) };
       case 'automation':
@@ -287,9 +300,12 @@ export async function askAgent(cfg: Config, ctx: UserCtx, input: AskInput, deps:
     // NOT_FOUND only when nothing in the run found data.
     if (!picked.length && sawEmpty && !fetched.some((t) => t.rows.length > 0)) return { ok: false, code: 'NOT_FOUND', answer: text };
     const diagram = buildDiagram(picked);
+    const jt = picked.find((t) => t.kind === 'journey' && journeys.has(t));
+    const journey = jt && journeys.get(jt);
     return {
       ok: true, answer: text, tables: picked, sources: picked.map((t) => ({ object: t.object, fields: t.columns.map((c) => c.field) })),
       ...(diagram ? { diagram } : {}),
+      ...(journey ? { journey } : {}),
     };
   }
 

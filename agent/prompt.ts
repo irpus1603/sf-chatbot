@@ -13,6 +13,7 @@ const SAFEGUARDS = [
 const TOOLS_GUIDE = [
   'How to work:',
   '- To find a record by a number or name, use search, then query the object for details. Use find_objects and describe_object to learn object and field names.',
+  '- For the approval status or progress of one record, find the record first, then call approval_journey.',
   '- query takes an object, fields (relationship paths of at most 2 hops, for example Account.Owner.Name), optional filters, order_by and limit.',
   '- Each table from search, query or history gets a ref (t1, t2, ...). Finish with the answer tool: a short text and the refs of the tables to show.',
   '- If several records match, show them all and say how they differ. If nothing matches, say so plainly.',

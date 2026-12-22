@@ -16,6 +16,10 @@ const cfg = { sfApiVersion: 'v62.0', dataDir: '/nonexistent' } as Config;
 const ctx = { userId: 'u1', instanceUrl: 'https://x.my.salesforce.com', accessToken: 'tok' } as UserCtx;
 const settings: AgentSettings = structuredClone(DEFAULT_SETTINGS);
 type Tools = ReturnType<typeof createSfTools>;
+const JOURNEY = {
+  process: 'Quote Approval', status: 'Pending', plannedKnown: true, earlier: [],
+  steps: [{ name: 'A', status: 'pending', actors: ['X'], date: '2026-12-01T00:00:00Z', waitingDays: 2, conditional: false }],
+};
 
 const orderSearch = (rows: string[][]): Table => ({
   title: 'Order', object: 'Order', truncated: false,
@@ -44,6 +48,7 @@ function fakeTools(o: Partial<Record<'findObjects' | 'describe' | 'query' | 'sea
     objectMap: wrap((o as any).objectMap ?? (() => ({ ...orderSearch([]), kind: 'object_map' }))),
     automation: wrap((o as any).automation ?? (() => [{ ...orderSearch([]), title: 'Flows' }, { ...orderSearch([]), title: 'Triggers' }])),
     automationDetail: wrap((o as any).automationDetail ?? (() => ({ ...orderSearch([]), title: 'Flow' }))),
+    journey: wrap((o as any).journey ?? (() => ({ table: { ...orderSearch([]), object: 'Quote', kind: 'journey' }, journey: JOURNEY }))),
     calls: () => n,
     sfMs: () => [],
   };
@@ -89,7 +94,7 @@ describe('askAgent', () => {
     const msgs = toolMsgs(seen[2].messages);
     expect(JSON.parse(msgs[0].content)).toMatchObject({ ok: true, tables: [{ ref: 't1', untrusted_data: { object: 'Order' } }] });
     expect(JSON.parse(msgs[1].content)).toMatchObject({ ok: true, ref: 't2', untrusted_data: { object: 'Order' } });
-    expect(seen[0].tools.sort()).toEqual(['answer', 'describe_object', 'find_objects', 'history', 'query', 'search']);
+    expect(seen[0].tools.sort()).toEqual(['answer', 'approval_journey', 'describe_object', 'find_objects', 'history', 'query', 'search']);
     expect(seen[0].messages[0]).toMatchObject({ role: 'system' });
     expect(seen[0].messages[1]).toEqual({ role: 'user', content: 'Who owns order 12345678?' });
   });
@@ -364,7 +369,7 @@ describe('buildAgentPrompt', () => {
       const tools = fakeTools();
       const { llm, seen } = fakeLlm([call('automation', { object: 'Order' }), call('object_map', { object: 'Order' }), answer('done')]);
       await ask(llm, tools as unknown as Tools);
-      expect(seen[0].tools.sort()).toEqual(['answer', 'describe_object', 'find_objects', 'history', 'query', 'search']);
+      expect(seen[0].tools.sort()).toEqual(['answer', 'approval_journey', 'describe_object', 'find_objects', 'history', 'query', 'search']);
       const msgs = toolMsgs(seen[2].messages);
       expect(JSON.parse(msgs[0].content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT', error: 'Unknown tool' });
       expect(JSON.parse(msgs[1].content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT', error: 'Unknown tool' });
@@ -399,7 +404,7 @@ describe('buildAgentPrompt', () => {
         answer('See the tables.', ['t1', 't2', 't3', 't4']),
       ]);
       const r = await askT(llm, tools as unknown as Tools);
-      expect(seen[0].tools.sort()).toEqual(['answer', 'automation', 'automation_detail', 'describe_object', 'find_objects', 'history', 'object_map', 'query', 'search']);
+      expect(seen[0].tools.sort()).toEqual(['answer', 'approval_journey', 'automation', 'automation_detail', 'describe_object', 'find_objects', 'history', 'object_map', 'query', 'search']);
       expect(tools.automation).toHaveBeenCalledWith('Order', ['flows', 'triggers']);
       expect(tools.automationDetail).toHaveBeenCalledWith('flow', 'Order', 'My_Flow');
       const msgs = toolMsgs(seen[3].messages);
@@ -416,6 +421,30 @@ describe('buildAgentPrompt', () => {
       expect(tools.describe).toHaveBeenCalledWith('Order', { technical: true });
       expect(JSON.parse(toolMsgs(seen[2].messages)[1].content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
       expect(tools.automationDetail).not.toHaveBeenCalled();
+    });
+
+    it('approval_journey: offered to everyone, returns the journey only when its table is picked', async () => {
+      const tools = fakeTools();
+      const r1 = await ask(fakeLlm([call('approval_journey', { object: 'Quote', record_id: '0Q0000000000001' }), answer('See the journey.', ['t1'])]).llm, tools as unknown as Tools);
+      expect(tools.journey).toHaveBeenCalledWith('Quote', '0Q0000000000001');
+      expect(r1.ok && r1.journey).toEqual(JOURNEY);
+      expect(r1.ok && r1.tables[0].kind).toBe('journey');
+      const { llm, seen } = fakeLlm([call('approval_journey', { object: 'Quote', record_id: '0Q0000000000001' }), answer('No table.', [])]);
+      const r2 = await ask(llm, fakeTools() as unknown as Tools);
+      expect(r2.ok && 'journey' in r2).toBe(false);
+      expect(JSON.parse(toolMsgs(seen[1].messages)[0].content)).toMatchObject({ ok: true, ref: 't1' });
+      expect(toolMsgs(seen[1].messages)[0].content).not.toContain('plannedKnown');
+      const bad = fakeTools();
+      const { llm: l3, seen: s3 } = fakeLlm([call('approval_journey', { object: 'Quote', record_id: 'x' }), answer('x')]);
+      await ask(l3, bad as unknown as Tools);
+      expect(JSON.parse(toolMsgs(s3[1].messages)[0].content)).toMatchObject({ ok: false, code: 'INVALID_TOOL_INPUT' });
+      expect(bad.journey).not.toHaveBeenCalled();
+    });
+
+    it('prompt has the approval_journey line for every user', () => {
+      const line = '- For the approval status or progress of one record, find the record first, then call approval_journey.';
+      expect(buildAgentPrompt('en', settings)).toContain(line);
+      expect(buildAgentPrompt('en', settings, { technical: true })).toContain(line);
     });
 
     it('technical prompt has the guide and the technical instructions', () => {

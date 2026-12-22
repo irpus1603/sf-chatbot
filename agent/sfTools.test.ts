@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Config } from '@/server/config';
 import type { UserCtx } from '@/server/types';
@@ -347,6 +350,34 @@ describe('sfTools', () => {
     await expect(a.tools.objectMap('Contact')).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
     expect(a.tools.calls()).toBe(2);
     expect(a.tools.sfMs()).toHaveLength(1);
+  });
+
+  it('journey counts exactly 1 call however many requests it makes; refused input counts 0', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'journey-'));
+    const log: string[] = [];
+    const run = (async (_c: unknown, _x: unknown, args: string[]) => {
+      const q = args[3];
+      log.push(q);
+      if (q.includes('FROM ProcessInstanceWorkitem')) return { records: [] };
+      if (q.includes('FROM ProcessInstanceNode')) return { records: [] };
+      if (q.includes('FROM ProcessInstance ')) {
+        return { records: [{ Id: '04g000000000001', Status: 'Pending', CreatedDate: '2026-12-01T00:00:00Z', ProcessDefinition: { Name: 'P', DeveloperName: 'P_1' } }] };
+      }
+      return { records: [{ Id: '0Q0000000000001' }] };
+    }) as never;
+    const fetchFn = (async () => new Response('denied', { status: 500 })) as typeof fetch;
+    const tools = createSfTools({ sfApiVersion: 'v62.0', dataDir: dir } as Config, { userId: 'u1', instanceUrl: 'https://x.my.salesforce.com', accessToken: 't' } as UserCtx, {
+      cacheKey: `j${n++}`, extra: new Set(), run, fetch: fetchFn,
+    });
+    const r = await tools.journey('Quote', '0Q0000000000001');
+    expect(r.table.kind).toBe('journey');
+    expect(r.journey.plannedKnown).toBe(false);
+    expect(log).toHaveLength(4);
+    expect(tools.calls()).toBe(1);
+    expect(tools.sfMs()).toHaveLength(5);
+    await expect(tools.journey('Contact', '0Q0000000000001')).rejects.toMatchObject({ code: 'INVALID_TOOL_INPUT' });
+    expect(tools.calls()).toBe(1);
+    await fs.rm(dir, { recursive: true, force: true });
   });
 
   it('global sobject cache is capped and evicts the oldest entry', async () => {

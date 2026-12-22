@@ -27,7 +27,7 @@ const KINDS: AutomationKind[] = ['validation_rules', 'flows', 'triggers', 'workf
 const MAX_ROWS = 30;
 const MAX_LINKS = 25;
 const MAX_STEPS = 40;
-const SF_ID = /^[a-zA-Z0-9]{15,18}$/;
+export const SF_ID = /^[a-zA-Z0-9]{15,18}$/;
 const NO_ACCESS_NOTE = 'not readable with your access';
 // System children that would crowd out business objects in object_map (dropped before the cap).
 // Case-sensitive on the API name's suffix; custom objects (__c) never match.
@@ -107,13 +107,13 @@ export function namesBlockedField(text: string, d: Describe, extra: Set<string>)
 export const safeFormula = (text: unknown, d: Describe, extra: Set<string>): string | null =>
   typeof text !== 'string' || !text ? null : namesBlockedField(text, d, extra) ? HIDDEN_FORMULA : scrubText(text);
 
-const checkObject = (object: unknown): string => {
+export const checkObject = (object: unknown): string => {
   if (typeof object !== 'string' || !API_NAME.test(object) || isBlockedObject(object)) throw bad('Object is not available for lookup');
   return object;
 };
-const isRefusal = (e: unknown) =>
+export const isRefusal = (e: unknown) =>
   e instanceof AppError && (e.code === 'NO_ACCESS' || typeof (e.detail as { code?: unknown } | undefined)?.code === 'string');
-const isExpired = (e: unknown) => e instanceof AppError && e.code === 'SESSION_EXPIRED';
+export const isExpired = (e: unknown) => e instanceof AppError && e.code === 'SESSION_EXPIRED';
 const noAccess = () => new AppError('NO_ACCESS', 'Setup information is not readable with your access');
 const WHEN: Record<string, string> = { RecordBeforeSave: 'before save', RecordAfterSave: 'after save', RecordBeforeDelete: 'before delete' };
 const when = (v: unknown): Cell => (typeof v === 'string' ? (WHEN[v] ?? v) : null);

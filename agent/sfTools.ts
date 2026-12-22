@@ -1,11 +1,15 @@
 // Read-only Salesforce tools for the agent. Every call goes through the injectable `run`.
+import path from 'node:path';
 import type { Config } from '@/server/config';
 import { runSf } from '@/server/sf/cli';
 import { AppError, type UserCtx } from '@/server/types';
 import { API_NAME } from '../src/server/sf/records';
+import { createApprovalJourney } from './approvalJourney';
+import { readApprovalSteps } from './metadataRead';
 import { isBlockedField, isBlockedObject, scrubText, type FieldMeta } from './policy';
 import { buildAgentQuery, type Describe, type QueryInput } from './query';
 import { createSetupTools, safeFormula, type ChildRel, type FieldTech, type FullDescribe } from './setupTools';
+import { createStepStore } from './stepStore';
 
 export type Cell = string | number | boolean | null;
 export type Table = {
@@ -15,8 +19,8 @@ export type Table = {
   rows: Cell[][];
   truncated: boolean;
   note?: string;
-  // object_map: links for the diagram; setup: automation lists and details (no record ids).
-  kind?: 'object_map' | 'setup';
+  // object_map: links for the diagram; setup: automation lists and details (no record ids); journey: approval steps.
+  kind?: 'object_map' | 'setup' | 'journey';
 };
 
 const TTL_MS = 10 * 60 * 1000;
@@ -62,7 +66,19 @@ type RawField = {
 type RawChild = { childSObject?: unknown; field?: unknown; relationshipName?: unknown; cascadeDelete?: unknown; deprecatedAndHidden?: unknown };
 const strOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 
-export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: string; extra: Set<string>; run?: typeof runSf }) {
+// One shared approval step store per file, created on first use (the store serialises writes per file).
+const stepStores = new Map<string, ReturnType<typeof createStepStore>>();
+const stepStoreFor = (cfg: Config) => {
+  // Same folder as the agent settings file (agent/settings.ts).
+  const file = path.join(cfg.dataDir, 'agent', 'approval-steps.json');
+  let s = stepStores.get(file);
+  if (!s) stepStores.set(file, (s = createStepStore(file)));
+  return s;
+};
+
+export function createSfTools(
+  cfg: Config, ctx: UserCtx, opts: { cacheKey: string; extra: Set<string>; run?: typeof runSf; fetch?: typeof fetch },
+) {
   const run = opts.run ?? runSf;
   let count = 0;
   // Duration of each Salesforce call in ms (sf CLI start-up included), for the timing log.
@@ -210,6 +226,25 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
     }
   }) as Setup[K];
 
+  // Approval journey: counts once like the setup tools (metadata read included); refused input counts 0.
+  async function journey(object: string, recordId: string) {
+    let counted = false;
+    const mark = () => { if (!counted) { counted = true; count++; } };
+    const j = createApprovalJourney({
+      request: (args) => (mark(), quiet(args)),
+      readSteps: (fullName) => (mark(), timed(() => readApprovalSteps(ctx, cfg.sfApiVersion, fullName, opts.fetch))),
+      store: { get: (k) => stepStoreFor(cfg).get(k), put: (k, s) => stepStoreFor(cfg).put(k, s) },
+    });
+    try {
+      const r = await j.journey(object, recordId);
+      mark();
+      return r;
+    } catch (e) {
+      if (!(e instanceof AppError && e.code === 'INVALID_TOOL_INPUT')) mark();
+      throw e;
+    }
+  }
+
   async function query(input: QueryInput): Promise<Table> {
     const q = await buildAgentQuery(input, describeAll, opts.extra);
     const res = await soql(q.soql);
@@ -323,6 +358,7 @@ export function createSfTools(cfg: Config, ctx: UserCtx, opts: { cacheKey: strin
   return {
     findObjects, describe, query, search, history,
     objectMap: once('objectMap'), automation: once('automation'), automationDetail: once('automationDetail'),
+    journey,
     calls: () => count, sfMs: () => [...sfMs],
   };
 }
