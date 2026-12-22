@@ -13,7 +13,6 @@ type Rec = Record<string, unknown>;
 const run = (Id: string, Status: string, CreatedDate: string, CompletedDate: string | null = null): Rec => ({
   Id, Status, CreatedDate, CompletedDate,
   ProcessDefinition: { Name: 'Quote Approval', DeveloperName: 'Quote_Approval' },
-  SubmittedBy: { Name: 'Seller' },
 });
 const node = (pi: string, name: string, dev: string, status: string, created: string, completed: string | null = null, actor = 'Boss'): Rec => ({
   ProcessInstanceId: pi, ProcessNodeName: name, ProcessNode: { DeveloperName: dev }, NodeStatus: status,
@@ -35,7 +34,7 @@ function setup(o: {
     if (q.includes('FROM ProcessInstanceWorkitem')) return { records: o.items ?? [] };
     if (q.includes('FROM ProcessInstanceNode')) return { records: o.nodes ?? [] };
     if (q.includes('FROM ProcessInstance ')) return { records: o.runs ?? [] };
-    return { records: o.access ?? [{ Id: QID }] };
+    return { records: o.access ?? [{ attributes: { type: 'Quote' }, Id: QID }] };
   });
   const readSteps = vi.fn(async (_fullName: string) => {
     const s = o.steps ?? PLAN;
@@ -109,6 +108,83 @@ describe('approval journey', () => {
     expect(table.rows[0][0]).toBe('2');
     expect(table.rows[4]).toEqual(['1', 'B', 'Rejected', null, '2026-12-03T00:00:00Z', null]);
     expect(log[2]).toContain(`IN ('${R2}', '${R1}')`);
+  });
+
+  it('five runs: the full history is known, attempts are numbered 5 to 1', async () => {
+    const ids = [5, 4, 3, 2, 1].map((n) => `04g00000000000${n}`);
+    const { j, log } = setup({
+      runs: ids.map((id, i) => run(id, i === 0 ? 'Pending' : 'Rejected', `2026-12-1${5 - i}T00:00:00Z`, i === 0 ? null : `2026-12-1${5 - i}T01:00:00Z`)),
+    });
+    const { journey, table } = await j.journey('Quote', QID);
+    expect(journey.earlier.map((e) => e.attempt)).toEqual([4, 3, 2, 1]);
+    expect(table.rows[0][0]).toBe('5');
+    expect(table.rows.slice(-4).map((r) => r[0])).toEqual(['4', '3', '2', '1']);
+    expect(table.truncated).toBe(false);
+    expect(log[2]).toContain(`IN (${ids.map((x) => `'${x}'`).join(', ')})`);
+  });
+
+  it('six runs back: keeps 5, truncated, and states no attempt number', async () => {
+    const ids = [6, 5, 4, 3, 2, 1].map((n) => `04g00000000000${n}`);
+    const { j, log } = setup({
+      runs: ids.map((id, i) => run(id, i === 0 ? 'Pending' : 'Rejected', `2026-12-1${6 - i}T00:00:00Z`, i === 0 ? null : `2026-12-1${6 - i}T01:00:00Z`)),
+    });
+    const { journey, table } = await j.journey('Quote', QID);
+    expect(journey.earlier).toHaveLength(4);
+    expect(journey.earlier.map((e) => e.attempt)).toEqual([null, null, null, null]);
+    expect(table.truncated).toBe(true);
+    expect(table.rows[0][0]).toBe('Latest');
+    expect(table.rows.slice(-4).map((r) => r[0])).toEqual(['Earlier', 'Earlier', 'Earlier', 'Earlier']);
+    expect(log[2]).not.toContain(ids[5]);
+  });
+
+  it('uses the canonical object name from the access row for the store key, fullName and table', async () => {
+    const { j, readSteps, store, log } = setup(pendingCase());
+    const { table } = await j.journey('quote', QID);
+    expect(log[0]).toBe(`SELECT Id FROM quote WHERE Id = '${QID}'`);
+    expect(readSteps).toHaveBeenCalledWith('Quote.Quote_Approval');
+    expect(store.put).toHaveBeenCalledWith('Quote.Quote_Approval', PLAN);
+    expect(table.object).toBe('Quote');
+  });
+
+  it('falls back to the typed object when the access row has no type', async () => {
+    const { j, readSteps } = setup({ ...pendingCase(), access: [{ Id: QID }] });
+    await j.journey('Quote', QID);
+    expect(readSteps).toHaveBeenCalledWith('Quote.Quote_Approval');
+  });
+
+  it('an unknown NodeStatus is shown as removed, never as pending', async () => {
+    const { j } = setup({
+      ...pendingCase(),
+      steps: 'refused',
+      nodes: [node(R1, 'A', 'Step_A', 'Fault', '2026-12-10T00:00:00Z', '2026-12-11T00:00:00Z', 'Manager One')],
+    });
+    const { journey, table } = await j.journey('Quote', QID);
+    expect(journey.steps[0]).toMatchObject({ status: 'removed', actors: ['Manager One'], waitingDays: null });
+    expect(table.rows[0][2]).toBe('Recalled');
+  });
+
+  it('dates over 120 characters are cut', async () => {
+    const { j } = setup({ ...pendingCase(), steps: 'refused', nodes: [node(R1, 'A', 'Step_A', 'Approved', 'D'.repeat(300), 'E'.repeat(300))] });
+    const { journey } = await j.journey('Quote', QID);
+    expect(journey.steps[0].date).toHaveLength(120);
+  });
+
+  it('reads the planned steps in parallel with the node and work item queries', async () => {
+    const order: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const s = setup(pendingCase());
+    const base = s.request.getMockImplementation()!;
+    s.request.mockImplementation(async (args: string[]) => {
+      const out = await base(args);
+      if (args[3].includes('FROM ProcessInstanceNode')) { order.push('nodes-start'); await gate; order.push('nodes-end'); }
+      return out;
+    });
+    s.readSteps.mockImplementation(async () => { order.push('steps'); release(); return PLAN; });
+    const { journey } = await s.j.journey('Quote', QID);
+    // Sequential reading would wait forever: the node query only ends once the steps read has started.
+    expect(order.indexOf('steps')).toBeLessThan(order.indexOf('nodes-end'));
+    expect(journey.steps).toHaveLength(4);
   });
 
   it('refused steps with no stored order: reached steps in time order and the note', async () => {
@@ -199,7 +275,7 @@ describe('approval journey', () => {
     await j.journey('Quote', QID);
     expect(log.map((q) => /FROM (\w+)/.exec(q)![1])).toEqual(['Quote', 'ProcessInstance', 'ProcessInstanceNode', 'ProcessInstanceWorkitem']);
     expect(log[1]).toBe(
-      `SELECT Id, Status, CreatedDate, CompletedDate, ProcessDefinition.Name, ProcessDefinition.DeveloperName, SubmittedBy.Name FROM ProcessInstance WHERE TargetObjectId = '${QID}' ORDER BY CreatedDate DESC LIMIT 5`,
+      `SELECT Id, Status, CreatedDate, CompletedDate, ProcessDefinition.Name, ProcessDefinition.DeveloperName FROM ProcessInstance WHERE TargetObjectId = '${QID}' ORDER BY CreatedDate DESC LIMIT 6`,
     );
     for (const q of log) expect(q).not.toMatch(/Comments/i);
   });

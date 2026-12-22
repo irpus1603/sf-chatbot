@@ -117,7 +117,7 @@ const TOOL_DEFS: ToolDef[] = [
   },
   {
     name: 'approval_journey',
-    description: 'Approval progress of one record: steps done, in progress and still to come, as a journey.',
+    description: 'Approval process status and history of one record: steps done, in progress and still to come, who approved and who must approve, as a journey.',
     inputSchema: obj({ object: str(80), record_id: { type: 'string', pattern: '^[a-zA-Z0-9]{15,18}$' } }, ['object', 'record_id']),
   },
 ];

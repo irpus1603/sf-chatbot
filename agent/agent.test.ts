@@ -441,10 +441,35 @@ describe('buildAgentPrompt', () => {
       expect(bad.journey).not.toHaveBeenCalled();
     });
 
-    it('prompt has the approval_journey line for every user', () => {
-      const line = '- For the approval status or progress of one record, find the record first, then call approval_journey.';
-      expect(buildAgentPrompt('en', settings)).toContain(line);
-      expect(buildAgentPrompt('en', settings, { technical: true })).toContain(line);
+    it('prompt has the approval_journey line and its ref for every user', () => {
+      const line = "- For the approval status, approval process, approval history, who approved or who must approve one record, or which approval step it is at (also when asked for the latest status of a process on a quote, order or opportunity), find the record's Id first, then call approval_journey and give its ref in the answer.";
+      const ref = '- Each table from search, query, history or approval_journey gets a ref (t1, t2, ...).';
+      for (const p of [buildAgentPrompt('en', settings), buildAgentPrompt('en', settings, { technical: true })]) {
+        expect(p).toContain(line);
+        expect(p).toContain(ref);
+        expect(p).not.toContain('approval status or progress');
+      }
+    });
+
+    it('approval_journey tool description starts with what it answers', async () => {
+      const { llm } = fakeLlm([answer('x')]);
+      await ask(llm, fakeTools() as unknown as Tools);
+      const defs = vi.mocked(llm.complete).mock.calls[0][1] as ToolDef[];
+      expect(defs.find((d) => d.name === 'approval_journey')!.description.startsWith('Approval process status and history of one record')).toBe(true);
+    });
+
+    it('scripted run: an answer that refs only the journey table returns the journey; one that refs another table does not', async () => {
+      const steps = (refs: string[]) => fakeLlm([
+        call('search', { text: 'Q-00012' }),
+        call('approval_journey', { object: 'Quote', record_id: '0Q0000000000001' }),
+        answer('The quote is waiting at step A.', refs),
+      ]).llm;
+      const r1 = await ask(steps(['t2']), fakeTools() as unknown as Tools, { question: 'What is the approval status of quote Q-00012?' });
+      expect(r1.ok && r1.journey).toEqual(JOURNEY);
+      expect(r1.ok && r1.tables.map((t) => t.kind)).toEqual(['journey']);
+      const r2 = await ask(steps(['t1']), fakeTools() as unknown as Tools, { question: 'What is the approval status of quote Q-00012?' });
+      expect(r2.ok && 'journey' in r2).toBe(false);
+      expect(r2.ok && r2.tables.map((t) => t.kind)).toEqual([undefined]);
     });
 
     it('technical prompt has the guide and the technical instructions', () => {
